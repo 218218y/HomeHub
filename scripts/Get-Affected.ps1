@@ -24,6 +24,7 @@ function CompareSource([string]$Revision) {
             foreach ($id in 'camera','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
         '^shared/ui/react/(device-ui\.tsx|AppHeader\.tsx|app-header\.css)$' { $null = $selected.Add('climate') }
+        '^shared/ui/react/useConfirmation\.tsx$' { $null = $selected.Add('dreame') }
         '^shared/ui/(bounded-json\.js|package\.json)$' { foreach ($id in $order) { $null = $selected.Add($id) } }
         '^shared/ui/(react/(device-client\.ts|HomeShortcuts\.tsx|home-shortcuts\.css|FloatingNotice\.tsx|WeekdayPicker\.tsx|weekday-picker\.css)|home-shortcuts\.js|pointer-reorder\.js|floating-notice\.css)$' {
             foreach ($id in 'climate','dreame','lighting','switcher','aircare') { $null = $selected.Add($id) }

@@ -23,7 +23,7 @@ The same file holds one scale for text (`--text-2xs` to `--text-4xl`, 10 to 24px
 
 ## Questions before an action
 
-The frame of the cloud site is sandboxed without `allow-modals`, so a browser suppresses `confirm()` there and answers no. A question before an action that the gateway allows is therefore part of the page. `useConfirmation` in `shared/ui/react` asks it for the management page, Lighting and AirCare, and its style is in `shared/ui/presentation.css`, which every page loads.
+The frame of the cloud site is sandboxed without `allow-modals`, so a browser suppresses `confirm()` there and answers no. A question before an action that the gateway allows is therefore part of the page. `useConfirmation` in `shared/ui/react` asks it for the management page, Lighting, AirCare and Dreame, and its style is in `shared/ui/presentation.css`, which every page loads. Dreame passes the labels, because it has more than one language (`useQuestion`). Unlike `confirm()`, the question leaves the page running, so a robot can finish its work or start another while it is open. An action of Dreame is therefore checked again after the answer, and one that is no longer the action that was asked about is not sent; the page says so.
 
 ## Screen readers and the keyboard
 

@@ -97,7 +97,7 @@ html[data-presentation] body { margin: 0; min-height: 100vh; }
   border-radius: var(--radius-3xl); background: var(--surface); color: var(--text);
 }
 .confirmation::backdrop { background: #101417b8; }
-.confirmation p { margin-block: 1rem; color: inherit; overflow-wrap: anywhere; }
+.confirmation p { margin-block: 1rem; color: inherit; overflow-wrap: anywhere; white-space: pre-line; }
 .confirmation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
 @media (min-width: 380px) {
   html[data-presentation]:not(:has(:fullscreen)) { scrollbar-gutter: stable; }

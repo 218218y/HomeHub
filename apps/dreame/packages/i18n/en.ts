@@ -741,6 +741,8 @@ export const en: Record<keyof typeof he, string> = {
   saveEdit: 'Save edit',
   confirmEdit: 'Save this map change?',
   cancelEdit: 'Cancel',
+  questionTitle: 'Confirm action',
+  questionConfirm: 'Confirm',
   liveEditCopy: 'This change will be saved to the active robot map.',
   demoEditCopy: 'This change will be saved to the demo map.',
   editWhenIdle: 'You can save when the robot is idle.',

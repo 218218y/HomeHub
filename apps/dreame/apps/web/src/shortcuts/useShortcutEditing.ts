@@ -1,4 +1,5 @@
 import { useRef, useState, type RefObject } from 'react';
+import type { Ask } from '../../../../../../shared/ui/react/useConfirmation.tsx';
 import type { NativeShortcutDetail, NativeShortcutEdit } from '../../../../packages/api-contracts';
 import { decodeNativeShortcutWrite } from '../../../../packages/api-contracts/decode';
 import type { TextKey } from '../../../../packages/i18n';
@@ -16,6 +17,7 @@ export function useShortcutEditing({
   mapReady,
   canStart,
   t,
+  agree,
   reads,
   names,
   details,
@@ -23,6 +25,7 @@ export function useShortcutEditing({
   starting,
   activeStart,
 }: Pick<NativeShortcutsProps, 'csrf' | 'map' | 'mapReady' | 'canStart' | 't'> & {
+  agree: Ask;
   endpoint: string;
   reads: ReturnType<typeof useShortcutCatalogue>;
   names: ReturnType<typeof useShortcutNames>;
@@ -69,22 +72,24 @@ export function useShortcutEditing({
     setDraft(shortcutDraft(kind, map, catalogue, details));
   }
 
-  function deleteShortcut() {
-    if (
-      !canDelete ||
-      !details ||
-      !map?.revision ||
-      !window.confirm(`${t('nativeDeleteConfirm')}
-${details.shortcut.name}`)
-    )
-      return;
-    void save({
-      operation: 'delete',
-      id: details.shortcut.id,
-      revision: details.revision,
-      mapId: map.id,
-      mapRevision: map.revision,
-    });
+  // The page goes on while the question is open. The deletion that was agreed to is sent only when the
+  // newest render would ask for exactly the same one.
+  const deletion: NativeShortcutEdit | undefined =
+    canDelete && details && map?.revision
+      ? {
+          operation: 'delete',
+          id: details.shortcut.id,
+          revision: details.revision,
+          mapId: map.id,
+          mapRevision: map.revision,
+        }
+      : undefined;
+  const newest = useRef({ deletion, save });
+  newest.current = { deletion, save };
+  async function deleteShortcut() {
+    if (!deletion || !details || !(await agree(`${t('nativeDeleteConfirm')}\n${details.shortcut.name}`))) return;
+    if (JSON.stringify(newest.current.deletion) === JSON.stringify(deletion)) await newest.current.save(deletion);
+    else setWriteNotice('nativeSaveRejected');
   }
 
   async function save(edit: NativeShortcutEdit) {

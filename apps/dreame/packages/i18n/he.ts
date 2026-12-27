@@ -701,6 +701,8 @@ export const he = {
   saveEdit: 'שמירת שינוי',
   confirmEdit: 'לשמור את השינוי במפה?',
   cancelEdit: 'ביטול',
+  questionTitle: 'אישור פעולה',
+  questionConfirm: 'אישור',
   liveEditCopy: 'השינוי יישמר במפה הפעילה של השואב.',
   demoEditCopy: 'השינוי יישמר במפת ההדגמה.',
   editWhenIdle: 'אפשר לשמור כשהשואב פנוי.',

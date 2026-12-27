@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import { demoMaps } from '../apps/web/src/demo';
 import { emptySnapshot } from '../packages/api-contracts';
 import type { SavedLivingKitchen, Snapshot } from '../packages/api-contracts';
-import { device, mockBridge, openShortcutEditor, zoneFixture } from './support/dreame-page';
+import { answerQuestion, device, mockBridge, openShortcutEditor, zoneFixture } from './support/dreame-page';
 
 test('the stage details stay beside the map when the temporary zone is drawn on it', async ({ page }) => {
   await zoneFixture(page);
@@ -253,8 +253,8 @@ test('a verified map hold separates native Start and Stop from removal', async (
     shortcutReview: true,
     sharedRun: { ...held.sharedRun!, state: 'cancel_review', mapHold: 'removing' },
   });
-  page.once('dialog', dialog => void dialog.accept());
   await page.getByRole('button', { name: 'Verify Stop and restore map' }).click();
+  await answerQuestion(page, 'Stop the current Dreame shortcut', 'Confirm');
   await expect.poll(() => recoveryTargets).toEqual(['shared-hold']);
   expect(sent[4]).toEqual({ kind: 'stop' });
 });

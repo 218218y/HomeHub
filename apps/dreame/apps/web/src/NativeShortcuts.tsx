@@ -8,7 +8,7 @@ import { useShortcuts } from './shortcuts/useShortcuts';
 
 export function NativeShortcuts(props: NativeShortcutsProps) {
   const model = useShortcuts(props);
-  const { t, expanded, editorOpen, asked, toggleExpanded } = model;
+  const { t, expanded, editorOpen, asked, confirmation, toggleExpanded } = model;
   const panelId = useId();
   return (
     <section className="control-group plan-card shortcuts-card" aria-label={t('nativeShortcutsTitle')}>
@@ -26,6 +26,7 @@ export function NativeShortcuts(props: NativeShortcutsProps) {
       {expanded && <ShortcutsPanel model={model} id={panelId} />}
       {editorOpen && <ShortcutManager model={model} />}
       {asked && <StartConfirmation model={model} asked={asked} />}
+      {confirmation}
     </section>
   );
 }

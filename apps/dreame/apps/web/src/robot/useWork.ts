@@ -26,7 +26,7 @@ type Input = {
   map: PlanMap;
   hasMap: boolean;
   command: RunCommand;
-  confirmStop: (text: TextKey) => boolean;
+  ask: (text: TextKey) => Promise<boolean>;
 };
 
 /** Starting, replacing and ending work, with the question that comes before each step that interrupts. */
@@ -105,6 +105,17 @@ export function useWork(input: Input) {
     const receipt = await command({ kind: 'stop' });
     if (receipt?.status === 'verified' && visit() === asked) draft.selectScope(confirmation.value);
   }
+  // The page goes on while a question is open, so the newest render decides what the answer may do.
+  const canVerifyStop = (run: string) =>
+    snapshot.shortcutReview === true && sharedRun?.id === run && robot.heldNativeStop && !plan.stopDisabled;
+  const newest = useRef({ canVerifyStop, command });
+  newest.current = { canVerifyStop, command };
+  async function verifyShortcutStop(run: string) {
+    const asked = visit();
+    if (!canVerifyStop(run) || !(await input.ask('verifyShortcutStopConfirm')) || visit() !== asked) return;
+    if (newest.current.canVerifyStop(run)) await newest.current.command({ kind: 'stop' }, false, undefined, run);
+    else setNotice('runChanged');
+  }
   return {
     requestChange,
     controlJob,
@@ -122,10 +133,7 @@ export function useWork(input: Input) {
     confirmationAllowed: confirmation !== undefined && confirmationAllowed(confirmation),
     closeConfirmation: () => setConfirmation(undefined),
     confirmWork,
-    verifyShortcutStop(run: string) {
-      if (snapshot.shortcutReview && sharedRun?.id === run && input.confirmStop('verifyShortcutStopConfirm'))
-        void command({ kind: 'stop' }, false, undefined, run);
-    },
+    verifyShortcutStop,
   };
 }
 

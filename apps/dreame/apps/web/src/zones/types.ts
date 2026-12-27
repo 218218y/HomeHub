@@ -22,5 +22,5 @@ export type PlanZonesProps = {
   canChooseArea: boolean;
   selectedArea?: SavedLivingKitchen;
   chooseArea: (entry?: SavedLivingKitchen) => void;
-  verifyShortcutStop?: (run: string) => void;
+  verifyShortcutStop?: (run: string) => Promise<void>;
 };

@@ -116,6 +116,7 @@ function RobotColumn({ dashboard }: Props) {
             disabled={plan.settingsDisabled}
             docked={robot.inactive && robot.phase === 'docked'}
             hebrew={lang === 'he'}
+            text={t}
           />
         </LazySection>
       )}

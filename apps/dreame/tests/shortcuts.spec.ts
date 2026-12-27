@@ -2,7 +2,15 @@ import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { demoMaps } from '../apps/web/src/demo';
 import type { NativeShortcutDetail, NativeShortcutEdit } from '../packages/api-contracts';
-import { approval, device, mockBridge, openShortcutEditor, startShortcut, zoneFixture } from './support/dreame-page';
+import {
+  answerQuestion,
+  approval,
+  device,
+  mockBridge,
+  openShortcutEditor,
+  startShortcut,
+  zoneFixture,
+} from './support/dreame-page';
 
 test('native shortcuts display the cloud sequence and refresh app-side edits without dispatching', async ({ page }) => {
   const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
@@ -247,7 +255,6 @@ test('native shortcut starts a combined room program without a trial toggle and 
     return route.fulfill({ json: { id, status: command.kind === 'stop' ? 'verified' : 'accepted' } });
   });
   await page.route('**/api/v1/devices/test-robot/maps/7/exclusion-plans', route => route.fulfill({ json: [] }));
-  page.on('dialog', dialog => dialog.accept());
   await page.goto('/');
   const dialog = await openShortcutEditor(page);
   await dialog.getByRole('button', { name: 'Kitchen', exact: true }).click();
@@ -255,6 +262,7 @@ test('native shortcut starts a combined room program without a trial toggle and 
   await startShortcut(page);
   await expect(start).toBeDisabled();
   await dialog.getByRole('button', { name: 'Stop and check', exact: true }).click();
+  await answerQuestion(page, 'Stop the current cleaning job', 'Confirm');
   await expect(start).toBeEnabled();
   await expect(dialog.getByRole('button', { name: 'Create shortcut' })).toBeEnabled();
   const requested = {
@@ -306,11 +314,11 @@ test('deleting a native shortcut requires confirmation and refreshes the verifie
   const panel = await openShortcutEditor(page);
   await panel.getByRole('button', { name: 'Kitchen', exact: true }).click();
   const remove = panel.getByRole('button', { name: 'Delete shortcut' });
-  page.once('dialog', dialog => dialog.dismiss());
   await remove.click();
+  await answerQuestion(page, 'Delete this shortcut from the robot?\nKitchen', 'Cancel');
   expect(edits).toEqual([]);
-  page.once('dialog', dialog => dialog.accept());
   await remove.click();
+  await answerQuestion(page, 'Delete this shortcut from the robot?\nKitchen', 'Confirm');
   await expect(panel.getByText('The shortcut was deleted from the robot.')).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Kitchen', exact: true })).toHaveCount(0);
   expect(edits).toEqual([

@@ -83,6 +83,7 @@ function Application({ dashboard, page, setPage }: ApplicationProps) {
           )}
         </div>
         <ConfirmationDialog dashboard={dashboard} />
+        {dashboard.question}
         <Notices dashboard={dashboard} openJournal={openJournal} />
       </main>
       <DriveControl dashboard={dashboard} host={driveHost} stationHost={stationHost} />

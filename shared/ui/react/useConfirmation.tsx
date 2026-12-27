@@ -1,12 +1,17 @@
 import { useRef, useState } from 'react';
 
 export type Ask = (question: string) => Promise<boolean>;
+export type ConfirmationLabels = { title: string; confirm: string; cancel: string };
+
+const hebrew: ConfirmationLabels = { title: 'אישור פעולה', confirm: 'אישור', cancel: 'ביטול' };
 
 /**
  * Asks before an action that is hard to undo. The question is part of the page, because a browser
- * suppresses its own confirm() inside the frame of the cloud site.
+ * suppresses its own confirm() inside the frame of the cloud site. Unlike confirm(), it leaves the
+ * page running: a caller whose action depends on live state checks that state again after the answer.
+ * An application with more than one language passes the labels.
  */
-export function useConfirmation() {
+export function useConfirmation(labels = hebrew) {
   const dialog = useRef<HTMLDialogElement>(null);
   const answer = useRef<(agreed: boolean) => void>(undefined);
   const [question, setQuestion] = useState('');
@@ -26,17 +31,17 @@ export function useConfirmation() {
     <dialog
       ref={dialog}
       className="confirmation"
-      aria-label="אישור פעולה"
+      aria-label={labels.title}
       onClose={event => answer.current?.(event.currentTarget.returnValue === 'confirm')}
     >
       <form method="dialog">
         <p>{question}</p>
         <div className="confirmation-actions">
           <button className="button primary" value="confirm">
-            אישור
+            {labels.confirm}
           </button>
           <button className="button" value="cancel">
-            ביטול
+            {labels.cancel}
           </button>
         </div>
       </form>

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import type { Snapshot } from '../../../../packages/api-contracts';
 import {
   decodeBootstrap,
@@ -26,7 +26,7 @@ type Input = {
   /** Opens the dashboard (or the settings) of the real robot or of the demonstration. */
   changeMode: (demo: boolean, page?: 'control' | 'settings') => void;
   setNotice: (message?: TextKey) => void;
-  confirmLogout: () => boolean;
+  ask: (text: TextKey) => Promise<boolean>;
   /** The saved maps belong to the account that is leaving. */
   forgetMaps: () => void;
 };
@@ -132,16 +132,20 @@ export function useAccount(input: Input) {
       setBusy(false);
     }
   }
+  // The session may be renewed while the question is open.
+  const newestCsrf = useRef(csrf);
+  newestCsrf.current = csrf;
   async function disconnect() {
-    if (!input.confirmLogout()) return;
+    if (!(await input.ask('logoutPrompt'))) return;
     try {
-      const result = await read('/logout', decodeLogout, 'POST', {}, csrf);
+      const result = await read('/logout', decodeLogout, 'POST', {}, newestCsrf.current);
       clearDevice();
       input.forgetMaps();
       changeMode(true);
       if (result.vaultIssue === 'cleanupPending') setNotice('vaultCleanupPending');
-    } catch {
-      setNotice('unavailable');
+    } catch (reason) {
+      // The gateway of the home computer never forwards this request, and says so.
+      setNotice(reason instanceof ApiError && reason.status === 403 ? (reason.message as TextKey) : 'unavailable');
     }
   }
   const connectLabel: TextKey = needsLogin

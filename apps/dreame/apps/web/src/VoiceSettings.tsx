@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Volume2 } from 'lucide-react';
+import type { TextKey } from '../../../packages/i18n';
 import { mount, prefix } from './api';
+import { useQuestion } from './useQuestion';
 import { boundedJson } from '../../../../../shared/ui/react/device-client.ts';
 
 type VoiceState = {
@@ -12,7 +14,15 @@ type VoiceState = {
   unresolved?: boolean;
   catalog: { id: string; name: string }[];
 };
-type Props = { device: string; model: string; csrf: string; disabled: boolean; docked: boolean; hebrew: boolean };
+type Props = {
+  device: string;
+  model: string;
+  csrf: string;
+  disabled: boolean;
+  docked: boolean;
+  hebrew: boolean;
+  text: (key: TextKey) => string;
+};
 const maxBytes = 16 * 1024 * 1024;
 const messages = {
   he: {
@@ -113,7 +123,8 @@ function decode(value: unknown): VoiceState {
     throw new Error('invalid voice response');
   return v;
 }
-export function VoiceSettings({ device, model, csrf, disabled, docked, hebrew }: Props) {
+export function VoiceSettings({ device, model, csrf, disabled, docked, hebrew, text }: Props) {
+  const { ask, confirmation } = useQuestion(text);
   const t = messages[hebrew ? 'he' : 'en'];
   const supported = ['dreame.vacuum.r2253w', 'dreame.vacuum.r2416c'].includes(model);
   const [state, setState] = useState<VoiceState>();
@@ -181,13 +192,20 @@ export function VoiceSettings({ device, model, csrf, disabled, docked, hebrew }:
     /^[A-Z0-9_]{1,16}$/.test(id) &&
     !state?.catalog.some(p => p.id === id) &&
     privateAddress(address);
+  // The page goes on while the question is open, so the newest render decides after the answer.
+  const newest = useRef({ blocked, csrf });
+  newest.current = { blocked, csrf };
   async function send(official?: string) {
     if (blocked) return;
     if (official === undefined && !valid) {
       setNotice(t.invalid);
       return;
     }
-    if (!window.confirm(official === undefined ? t.confirmCustom : t.confirm)) return;
+    if (!(await ask(official === undefined ? t.confirmCustom : t.confirm))) return;
+    if (newest.current.blocked) {
+      setNotice(t.conflict);
+      return;
+    }
     setBusy(true);
     setNotice(t.pending);
     try {
@@ -197,7 +215,7 @@ export function VoiceSettings({ device, model, csrf, disabled, docked, hebrew }:
         cache: 'no-store',
         signal: AbortSignal.timeout(45000),
         headers: {
-          'X-Dreame-CSRF': csrf,
+          'X-Dreame-CSRF': newest.current.csrf,
           'Content-Type': official === undefined ? 'application/octet-stream' : 'application/json',
         },
         body: official === undefined ? file : JSON.stringify({ id: official }),
@@ -322,6 +340,7 @@ export function VoiceSettings({ device, model, csrf, disabled, docked, hebrew }:
               {notice}
             </p>
           )}
+          {confirmation}
         </>
       )}
     </section>

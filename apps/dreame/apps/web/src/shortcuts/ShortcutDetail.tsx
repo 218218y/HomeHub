@@ -154,7 +154,7 @@ function DetailActions({ model, details }: { model: ShortcutsModel; details: Nat
         </>
       )}
       {catalogue?.deleteSupported && (
-        <button type="button" className="secondary-button" disabled={!canDelete} onClick={deleteShortcut}>
+        <button type="button" className="secondary-button" disabled={!canDelete} onClick={() => void deleteShortcut()}>
           <Trash2 size={16} aria-hidden="true" />
           {t('nativeDelete')}
         </button>

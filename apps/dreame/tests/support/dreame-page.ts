@@ -1,5 +1,8 @@
-import { expect } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { expect, test } from '@playwright/test';
+import type { Frame, Page } from '@playwright/test';
 import { demoMaps } from '../../apps/web/src/demo';
 import { emptySnapshot } from '../../packages/api-contracts';
 import type { NativeShortcutDetail, SavedLivingKitchen, Snapshot } from '../../packages/api-contracts';
@@ -33,8 +36,41 @@ export async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}, e
   );
 }
 
+/** Where a person opens the application: its own address, or the cloud site, which frames it. */
+export const sites = {
+  'on the home computer': async (page: Page) => {
+    await page.goto('/');
+    return page.mainFrame();
+  },
+  // The page that holds the frame has another origin, and the frame has the sandbox of the real site.
+  // A real server answers, because a browser keeps a page of an unknown network away from local addresses.
+  'in the frame of the cloud site': async (page: Page) => {
+    const cloudPage = await readFile(new URL('../../../../cloud-web/index.html', import.meta.url), 'utf8');
+    const sandbox = /<iframe id="gateway"[^>]* sandbox="([^"]+)"/.exec(cloudPage)![1]!;
+    const application = test.info().project.use.baseURL!;
+    const server = createServer((_, response) =>
+      response
+        .writeHead(200, { 'Content-Type': 'text/html', Connection: 'close' })
+        .end(`<iframe src="${application}" sandbox="${sandbox}" width="1380" height="880"></iframe>`),
+    );
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    await page.goto(`http://localhost:${(server.address() as AddressInfo).port}/`);
+    server.close();
+    return (await (await page.locator('iframe').elementHandle())!.contentFrame())!;
+  },
+} satisfies Record<string, (page: Page) => Promise<Frame>>;
+
+/** Answers the question that the page itself asks. A native confirm() is never answered here. */
+export async function answerQuestion(page: Page | Frame, question: string, answer: 'Confirm' | 'Cancel') {
+  const dialog = page.getByRole('dialog', { name: 'Confirm action' });
+  await expect(dialog.getByText(question)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await dialog.getByRole('button', { name: answer, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
 // The full shortcut screen is opened from the cleaning shortcuts section.
-export async function openShortcutEditor(page: Page) {
+export async function openShortcutEditor(page: Page | Frame) {
   await page.getByRole('button', { name: 'Cleaning shortcuts' }).click();
   await page.getByRole('button', { name: 'Edit shortcuts' }).click();
   return page.getByRole('dialog', { name: 'Native Dreame shortcuts' });

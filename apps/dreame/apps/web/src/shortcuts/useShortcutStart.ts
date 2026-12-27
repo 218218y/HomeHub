@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import type { Ask } from '../../../../../../shared/ui/react/useConfirmation.tsx';
 import type { NativeShortcutDetail } from '../../../../packages/api-contracts';
 import type { TextKey } from '../../../../packages/i18n';
 import { nativeShortcutStartCommand } from '../nativeShortcutObservation';
@@ -21,6 +22,7 @@ export function useShortcutStart({
   coordinationFresh,
   run,
   t,
+  agree,
   reads,
   zones,
   editing,
@@ -29,6 +31,7 @@ export function useShortcutStart({
   setStarting,
   activeStart,
 }: NativeShortcutsProps & {
+  agree: Ask;
   reads: ReturnType<typeof useShortcutCatalogue>;
   zones: ReturnType<typeof useShortcutZone>;
   editing: ReturnType<typeof useShortcutEditing>;
@@ -79,6 +82,21 @@ export function useShortcutStart({
     Boolean(snapshot.sharedRun?.mapHold && snapshot.workActive);
   const canStopShortcut = canStop && !catalogue?.writePending && (catalogue?.startBlocked || nativeWork);
 
+  // What a stop would end now. The page goes on while the question is open, so the answer ends only
+  // the run that was asked about, and only while it may still be stopped.
+  const stoppable = canStopShortcut ? { run: snapshot.sharedRun?.id } : undefined;
+  const newestStoppable = useRef(stoppable);
+  newestStoppable.current = stoppable;
+  async function agreeToStop() {
+    if (!(await agree(t('nativeStopConfirm')))) return false;
+    const now = newestStoppable.current;
+    if (now && now.run === stoppable?.run && !document.hidden && !activeStart.current && !activeWrite.current)
+      return true;
+    setReceiptReason(undefined);
+    setReceipt('runChanged');
+    return false;
+  }
+
   async function runShortcut(action: 'start' | 'stop') {
     if (document.hidden || (action === 'start' && activeRead.current) || activeStart.current || activeWrite.current)
       return;
@@ -88,7 +106,7 @@ export function useShortcutStart({
     // starts on the map as it is only when the person says so for this start.
     // A start is approved in the confirmation dialog, which states what happens to the zone.
     const underZone = action === 'start' && zoneNow === 'ready' ? zone : undefined;
-    if (action === 'stop' && !window.confirm(t('nativeStopConfirm'))) return;
+    if (action === 'stop' && !(await agreeToStop())) return;
     activeStart.current = true;
     setStarting(true);
     setReceiptReason(undefined);

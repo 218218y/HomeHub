@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { SavedLivingKitchen } from '../../../../packages/api-contracts';
+import { useQuestion } from '../useQuestion';
 import type { PlanZonesProps } from './types';
 import { useZoneEditor } from './useZoneEditor';
 import { useZoneRecords } from './useZoneRecords';
@@ -12,7 +13,8 @@ export function usePlanZones(props: PlanZonesProps) {
   const { saved, setProblem } = records;
   const zone = useZoneRun(props, records);
   const { sharedHold, current, applied, yields, perform } = zone;
-  const editor = useZoneEditor(props, records, zone);
+  const { ask, confirmation } = useQuestion(props.t);
+  const editor = useZoneEditor(props, records, zone, ask);
   const { choose } = editor;
   const [optionsOpen, setOptionsOpen] = useState(false);
   // The zone waiting for approval to stop the drying.
@@ -38,6 +40,17 @@ export function usePlanZones(props: PlanZonesProps) {
     else choose();
   }
 
-  return { ...props, ...records, ...zone, ...editor, optionsOpen, setOptionsOpen, dryingZone, setDryingZone, toggle };
+  return {
+    ...props,
+    ...records,
+    ...zone,
+    ...editor,
+    confirmation,
+    optionsOpen,
+    setOptionsOpen,
+    dryingZone,
+    setDryingZone,
+    toggle,
+  };
 }
 export type PlanZonesModel = ReturnType<typeof usePlanZones>;

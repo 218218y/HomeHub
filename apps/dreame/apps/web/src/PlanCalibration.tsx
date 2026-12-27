@@ -27,6 +27,7 @@ export function PlanCalibration(props: PlanZonesProps) {
     toggle,
     perform,
     applyAfterDrying,
+    confirmation,
   } = model;
   const optionsId = useId();
   return (
@@ -82,6 +83,7 @@ export function PlanCalibration(props: PlanZonesProps) {
         />
       )}
       {open && <ZoneEditor model={model} />}
+      {confirmation}
     </section>
   );
 }

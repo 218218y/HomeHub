@@ -43,7 +43,8 @@ function ZoneTile({ model, entry, group }: { model: PlanZonesModel; entry: Saved
     selectedArea,
     chooseArea,
     choose,
-    changeDefinition,
+    definitionLocked,
+    remove,
   } = model;
   const covered = !!map && zoneCovered(entry, map);
   const owns = owner(entry);
@@ -56,7 +57,7 @@ function ZoneTile({ model, entry, group }: { model: PlanZonesModel; entry: Saved
       : covered && !sharedHold
         ? 'planRestrictionPermanent'
         : 'planRestrictionOff';
-  const editDisabled = locked || owns || Boolean(sharedHold);
+  const editDisabled = definitionLocked(entry);
   return (
     <li className="plan-shortcut-tile">
       <div className="plan-tile-title">
@@ -84,10 +85,7 @@ function ZoneTile({ model, entry, group }: { model: PlanZonesModel; entry: Saved
           className="icon-button"
           disabled={editDisabled}
           aria-label={`${t('zoneDelete')} ${entry.name}`}
-          onClick={() => {
-            if (window.confirm(`${t('zoneDelete')} ${entry.name}?`))
-              void changeDefinition({ action: 'remove', id: entry.id, expected: entry });
-          }}
+          onClick={() => void remove(entry)}
         >
           <Trash2 size={15} />
         </button>

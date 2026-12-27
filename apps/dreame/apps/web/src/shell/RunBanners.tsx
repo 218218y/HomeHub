@@ -58,7 +58,7 @@ function HeldArea({ dashboard, run }: { dashboard: Dashboard; run: SharedRun }) 
           type="button"
           className="secondary-button"
           disabled={plan.stopDisabled}
-          onClick={() => work.verifyShortcutStop(run.id)}
+          onClick={() => void work.verifyShortcutStop(run.id)}
         >
           {t('verifyShortcutStop')}
         </button>

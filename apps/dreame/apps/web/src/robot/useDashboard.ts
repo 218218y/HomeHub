@@ -6,6 +6,7 @@ import { usePageRole } from '../../../../../../shared/ui/react/usePageRole.ts';
 import { read, runtimePath } from '../api';
 import { useCleaningDefaults } from '../CleaningDefaults';
 import { useDreameSession } from '../useDreameSession';
+import { useQuestion } from '../useQuestion';
 import { cleaningPlan } from './cleaningPlan';
 import { robotAccess, robotState } from './robotState';
 import { useAccount } from './useAccount';
@@ -83,6 +84,8 @@ export function useDashboard({ shortcut, lang, t, openPage }: Input) {
     refreshSession,
     demo: demo ? demoHome.run : undefined,
   });
+  const question = useQuestion(t);
+  const ask = (text: TextKey) => question.ask(t(text));
   const work = useWork({
     snapshot,
     demo,
@@ -94,7 +97,7 @@ export function useDashboard({ shortcut, lang, t, openPage }: Input) {
     map: maps,
     hasMap: Boolean(maps.map),
     command,
-    confirmStop: text => window.confirm(t(text)),
+    ask,
   });
   const mapRefresh = useMapRefresh({
     snapshot,
@@ -121,7 +124,7 @@ export function useDashboard({ shortcut, lang, t, openPage }: Input) {
     setBusy: setAuthBusy,
     changeMode,
     setNotice: robotView.setNotice,
-    confirmLogout: () => window.confirm(t('logoutPrompt')),
+    ask,
     forgetMaps: () => maps.repository.clear(),
   });
 
@@ -184,6 +187,8 @@ export function useDashboard({ shortcut, lang, t, openPage }: Input) {
     command,
     work,
     account,
+    /** The question of `work` or `account` that waits for an answer. */
+    question: question.confirmation,
     changeMode,
     saveMapEdit,
     acknowledgeNotice,

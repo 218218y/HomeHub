@@ -583,6 +583,11 @@ foreach ($scenario in $cases) {
         all.filter(id => id !== 'dreame'),
         'export {};',
       ),
+      changed(
+        'shared/ui/react/useConfirmation.tsx',
+        all.filter(id => id !== 'climate'),
+        'export {};',
+      ),
       changed('shared/ui/react/WeekdayPicker.tsx', all, 'export {};'),
       changed('shared/ui/react/device-client.ts', all, 'export {};'),
       changed('shared/ui/bounded-json.js', all),

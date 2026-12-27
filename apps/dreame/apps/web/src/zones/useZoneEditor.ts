@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import type { Ask } from '../../../../../../shared/ui/react/useConfirmation.tsx';
 import type { Bounds, SavedLivingKitchen } from '../../../../packages/api-contracts';
 import { decodeLivingKitchenPreview } from '../../../../packages/api-contracts/decode';
 import { ApiError, read } from '../api';
@@ -8,9 +9,10 @@ import type { ZoneRun } from './useZoneRun';
 
 /** The zone being drawn or changed, and saving or deleting its definition. */
 export function useZoneEditor(
-  { map, csrf, setOpen }: PlanZonesProps,
+  { map, csrf, t, setOpen }: PlanZonesProps,
   records: ZoneRecords,
   { locked, owner, sharedHold }: ZoneRun,
+  ask: Ask,
 ) {
   const { endpoint, setSaved, setProblem, setNotice, inFlight, exclusive } = records;
   const [editing, setEditing] = useState<SavedLivingKitchen>();
@@ -48,6 +50,16 @@ export function useZoneEditor(
       }
     });
   }
+  /** A zone that is on the map, or may be, keeps its definition. */
+  const definitionLocked = (entry: SavedLivingKitchen) => locked || owner(entry) || Boolean(sharedHold);
+  // The page goes on while the question is open, so the newest render decides after the answer.
+  const newest = useRef({ definitionLocked, changeDefinition });
+  newest.current = { definitionLocked, changeDefinition };
+  async function remove(entry: SavedLivingKitchen) {
+    if (definitionLocked(entry) || !(await ask(`${t('zoneDelete')} ${entry.name}?`))) return;
+    if (newest.current.definitionLocked(entry)) setProblem('zoneEditConflict');
+    else await newest.current.changeDefinition({ action: 'remove', id: entry.id, expected: entry });
+  }
   const clearance = margin === '' ? NaN : Number(margin);
   const marginValid = Number.isInteger(clearance) && clearance >= 0 && clearance <= 65535;
   const expanded: Bounds | undefined =
@@ -63,7 +75,7 @@ export function useZoneEditor(
     expanded[1] >= map.bounds[1] &&
     expanded[2] <= map.bounds[2] &&
     expanded[3] <= map.bounds[3];
-  const editLocked = locked || Boolean(editing && (owner(editing) || sharedHold));
+  const editLocked = editing ? definitionLocked(editing) : locked;
   const clear = () => {
     setBounds(undefined);
     setDrawing(true);
@@ -87,5 +99,7 @@ export function useZoneEditor(
     clear,
     choose,
     changeDefinition,
+    definitionLocked,
+    remove,
   };
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { zoneNeedsDecision } from '../nativeShortcutZone';
+import { useQuestion } from '../useQuestion';
 import type { NativeShortcutsProps } from './types';
 import { useShortcutCatalogue } from './useShortcutCatalogue';
 import { useShortcutEditing } from './useShortcutEditing';
@@ -9,7 +10,8 @@ import { useShortcutZone } from './useShortcutZone';
 
 /** Everything the shortcuts screen shows and does. Each part keeps its own state; this joins them. */
 export function useShortcuts(props: NativeShortcutsProps) {
-  const { device, map, mapReady, csrf, snapshot } = props;
+  const { device, map, mapReady, csrf, snapshot, t } = props;
+  const { ask: agree, confirmation } = useQuestion(t);
   const [expanded, setExpanded] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   // The shortcut whose start is waiting for the person's approval.
@@ -26,9 +28,29 @@ export function useShortcuts(props: NativeShortcutsProps) {
   const names = useShortcutNames({ device, online, csrf });
   const { setAliasDraft } = names;
   const zones = useShortcutZone({ ...props, visible, selection, details, mapMatches, activeStart });
-  const editing = useShortcutEditing({ ...props, endpoint, reads, names, details, mapMatches, starting, activeStart });
+  const editing = useShortcutEditing({
+    ...props,
+    agree,
+    endpoint,
+    reads,
+    names,
+    details,
+    mapMatches,
+    starting,
+    activeStart,
+  });
   const { draft, setDraft, activeWrite } = editing;
-  const start = useShortcutStart({ ...props, reads, zones, editing, details, starting, setStarting, activeStart });
+  const start = useShortcutStart({
+    ...props,
+    agree,
+    reads,
+    zones,
+    editing,
+    details,
+    starting,
+    setStarting,
+    activeStart,
+  });
   const { setReceipt, setReceiptReason, startFlight, waitingForLedger, runShortcut } = start;
   const { startable, zoneNow } = zones;
 
@@ -109,6 +131,7 @@ export function useShortcuts(props: NativeShortcutsProps) {
     ...start,
     expanded,
     editorOpen,
+    confirmation,
     setConfirming,
     starting,
     details,
