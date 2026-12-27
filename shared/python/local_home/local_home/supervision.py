@@ -11,6 +11,9 @@ from .task_lifecycle import cancel_tasks
 
 LOG = logging.getLogger(__name__)
 
+# A wait that ends later than this was not a wait: the computer slept, or the whole process stood still.
+SUSPENDED = 1.0
+
 
 async def serve_managed(server):
     stop_file = os.environ.get("HOMEHUB_STOP_FILE")
@@ -99,7 +102,12 @@ class Worker:
                     remaining = self.deadline - monotonic()
                     if remaining <= 0:
                         raise TimeoutError(f"{self.name} missed its heartbeat")
+                    asked = monotonic()
                     await asyncio.wait({task}, timeout=remaining)
+                    if monotonic() - asked - remaining > SUSPENDED:
+                        # The attempt could not report either. Give it a whole window again
+                        # instead of cancelling a healthy worker and the command it is sending.
+                        self.deadline = monotonic() + self.timeout
                 if task.cancelled():
                     raise RuntimeError(f"{self.name} canceled unexpectedly")
                 task.result()

@@ -1,5 +1,7 @@
 import asyncio
+import time
 import unittest
+from unittest.mock import patch
 
 from local_home.supervision import Worker, stop_workers
 from local_home.task_lifecycle import cancel_tasks, drain_tasks
@@ -126,6 +128,34 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(worker.failures, 1)
         finally:
             await stop_workers((worker,))
+
+    async def test_a_worker_survives_a_suspended_process_and_is_still_watched_after_it(self):
+        attempts, answered, resumed = [], asyncio.Event(), asyncio.Event()
+
+        async def factory(beat):
+            attempts.append(beat)
+            beat()
+            await answered.wait()  # A device that answers only after the computer is awake again.
+            beat()
+            resumed.set()
+            await asyncio.Future()
+
+        with patch("local_home.supervision.SUSPENDED", 0.1):
+            worker = Worker("test", factory, 0.2, lambda: None)
+            try:
+                await asyncio.sleep(0.05)
+                # Nothing in the process runs, as while the computer sleeps.
+                time.sleep(0.6)  # noqa: ASYNC251
+                await asyncio.sleep(0.05)
+                self.assertEqual((len(attempts), worker.failures), (1, 0))
+                answered.set()
+                await asyncio.wait_for(resumed.wait(), 1)
+                self.assertEqual(worker.health()["state"], "running")
+                with self.assertLogs("local_home.supervision", "ERROR"):
+                    await asyncio.sleep(0.4)
+                self.assertEqual(worker.failures, 1)
+            finally:
+                await stop_workers((worker,))
 
     async def test_shutdown_during_timeout_cleanup_does_not_restart_or_double_cancel(self):
         cleaning, release = asyncio.Event(), asyncio.Event()
