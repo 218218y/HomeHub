@@ -1,6 +1,6 @@
 use super::fresh;
 use super::status::{
-    CUSTOMIZED_CLEANING, MODE, ROUTE, STATE, STATION, SUCTION, SUCTION_MAX_KEY, WATER, WETNESS,
+    ACTIVITY, CUSTOMIZED_CLEANING, MODE, ROUTE, STATION, SUCTION, SUCTION_MAX_KEY, WATER, WETNESS,
     customized_cleaning_off, genius, phase, station_state,
 };
 use crate::device_settings::dnd_task_json;
@@ -319,7 +319,7 @@ pub(super) async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Resul
             ));
         }
         Verify::State(expected) => {
-            let status = fresh(robot, &[STATE]).await?;
+            let status = fresh(robot, ACTIVITY).await?;
             phase(&status) == expected || expected == "returning" && phase(&status) == "docked"
         }
         Verify::Station(expected) => {

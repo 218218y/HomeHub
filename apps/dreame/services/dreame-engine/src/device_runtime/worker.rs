@@ -83,7 +83,9 @@ impl Activity {
         Self {
             job: snapshot["cleaningJob"].as_bool().unwrap_or(false),
             scope: snapshot["cleaningScope"].as_str().map(str::to_owned),
-            moving_cleaner: snapshot["phase"] == "cleaning",
+            // A job in a state that has no name here is followed on the map all the same.
+            moving_cleaner: snapshot["phase"] == "cleaning"
+                || snapshot["phase"] == "unknown" && snapshot["cleaningJob"] == true,
             returning: super::returning_to_dock(snapshot),
             working: snapshot["workActive"] == true,
             charging: snapshot["charging"] == true,
@@ -451,5 +453,23 @@ async fn next_event(events: &mut Option<dreame::Events>) -> Option<Event> {
     match events {
         Some(events) => events.next().await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_without_a_named_state_is_followed_on_the_map() {
+        let moving = |phase, job| {
+            Activity::of(&json!({ "phase": phase, "cleaningJob": job })).moving_cleaner
+        };
+        assert!(moving("cleaning", true));
+        assert!(moving("unknown", true));
+        for phase in ["paused", "returning", "stationBusy", "docked", "error"] {
+            assert!(!moving(phase, true), "{phase}");
+        }
+        assert!(!moving("unknown", false));
     }
 }

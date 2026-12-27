@@ -80,6 +80,15 @@ pub fn phase(s: &Status) -> &'static str {
     }
     match dreame::phase::phase(s) {
         Phase::Idle if state == Some(State::Idle) => "idle",
+        // The library counts a running shortcut as idle. The robot reports this one state for all of
+        // its cleaning, so only the task can say that it is paused.
+        Phase::Idle if state == Some(State::Shortcut) => {
+            if task_paused(s) {
+                "paused"
+            } else {
+                "cleaning"
+            }
+        }
         Phase::Docked => "docked",
         Phase::Paused if state == Some(State::WashingPaused) => "stationBusy",
         Phase::Paused => "paused",
@@ -89,6 +98,24 @@ pub fn phase(s: &Status) -> &'static str {
         Phase::AtStation => "stationBusy",
         _ => "unknown",
     }
+}
+
+fn task_paused(s: &Status) -> bool {
+    s.task_status
+        .and_then(|value| value.known())
+        .is_some_and(|task| {
+            matches!(
+                task,
+                TaskStatus::AutoCleaningPaused
+                    | TaskStatus::ZoneCleaningPaused
+                    | TaskStatus::SegmentCleaningPaused
+                    | TaskStatus::SpotCleaningPaused
+                    | TaskStatus::MoppingPaused
+                    | TaskStatus::SegmentMoppingPaused
+                    | TaskStatus::ZoneMoppingPaused
+                    | TaskStatus::AutoMoppingPaused
+            )
+        })
 }
 
 pub(super) fn station_state(s: &Status) -> Option<SelfWashBaseStatus> {
@@ -1123,6 +1150,30 @@ mod tests {
             status.update(TASK, &RawValue::Int(task.code()));
             assert_eq!(cleaning_scope(&status), expected);
         }
+    }
+
+    #[test]
+    fn a_running_shortcut_is_a_cleaning_that_can_be_followed_and_paused() {
+        let mut status = Status::default();
+        status.update(STATE, &RawValue::Int(State::Shortcut.code()));
+        assert_eq!(phase(&status), "cleaning");
+        for (task, expected) in [
+            (TaskStatus::SegmentCleaning, "cleaning"),
+            (TaskStatus::SegmentCleaningPaused, "paused"),
+            (TaskStatus::ZoneMoppingPaused, "paused"),
+            (TaskStatus::AutoCleaning, "cleaning"),
+        ] {
+            status.update(TASK, &RawValue::Int(task.code()));
+            assert_eq!(phase(&status), expected);
+            assert!(cleaning_job(&status) && active_work(&status) && !free_for_work(&status));
+        }
+        // The station still explains what it does in the middle of the shortcut.
+        status.update(STATION, &RawValue::Int(SelfWashBaseStatus::Washing.code()));
+        assert_eq!(phase(&status), "stationBusy");
+        // A state that nobody classified is not called cleaning.
+        let mut other = Status::default();
+        other.update(STATE, &RawValue::Int(State::RemoteControl.code()));
+        assert_eq!(phase(&other), "unknown");
     }
 
     #[test]
