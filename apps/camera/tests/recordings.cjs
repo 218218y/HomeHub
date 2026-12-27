@@ -1288,6 +1288,7 @@ async function exerciseRecordingControl(browser, mount = '') {
     let powered = true;
     const powerCommands = [];
     let tracking = false;
+    let speakerVolume = 90;
     let sensitivity = 0;
     let nightShot = 2;
     const settingCommands = [];
@@ -1296,7 +1297,10 @@ async function exerciseRecordingControl(browser, mount = '') {
       if (route.request().method() === 'POST') {
         assert.equal(route.request().headers()['x-camera-action'], 'settings');
         const change = route.request().postDataJSON();
-        if (change.setting === 'detectionSensitivity') {
+        if (change.setting === 'speakerVolume') {
+          assert.deepEqual(change, { setting: 'speakerVolume', expected: speakerVolume, value: 75 });
+          speakerVolume = change.value;
+        } else if (change.setting === 'detectionSensitivity') {
           assert.deepEqual(change, { setting: 'detectionSensitivity', expected: sensitivity, value: 2 });
           sensitivity = change.value;
         } else if (change.setting === 'nightShot') {
@@ -1317,8 +1321,25 @@ async function exerciseRecordingControl(browser, mount = '') {
             nightShot,
             detectionSensitivity: sensitivity,
             alarmInterval: 10,
+            speakerVolume,
           },
-          writable: ['humanTracking', 'indicatorLight', 'nightShot', 'detectionSensitivity', 'alarmInterval'],
+          writable: [
+            'humanTracking',
+            'indicatorLight',
+            'nightShot',
+            'detectionSensitivity',
+            'alarmInterval',
+            'speakerVolume',
+          ],
+          observations: {
+            recordingMode: 'motion',
+            sdStatus: 'ready',
+            sdFreePercent: 0,
+            surveillanceStart: '20:00:00',
+            surveillanceEnd: '06:30:00',
+            detectPeople: true,
+            detectMotion: false,
+          },
           options: {
             detectionSensitivity: [
               { value: 0, label: 'low' },
@@ -1492,6 +1513,18 @@ async function exerciseRecordingControl(browser, mount = '') {
       () => document.querySelector('select[name=detectionSensitivity]:enabled')?.value === '2',
     );
     assert.equal(settingCommands.length, 3);
+    const storage = deviceSettings.getByRole('region', { name: 'הקלטה ואחסון' });
+    await storage.getByText('לפי תנועה', { exact: true }).waitFor();
+    assert.equal(await storage.getByRole('meter').getAttribute('value'), '0');
+    const report = deviceSettings.getByRole('region', { name: 'מצב הניטור' });
+    await report.getByText('20:00–06:30', { exact: true }).waitFor();
+    assert.equal(await report.getByText('זיהוי קול', { exact: true }).count(), 0);
+    const volume = deviceSettings.getByRole('slider', { name: 'עוצמת רמקול' });
+    await volume.fill('75');
+    assert.equal(settingCommands.length, 3, 'sliding does not write to the camera');
+    await deviceSettings.getByRole('button', { name: 'שמירת עוצמה' }).click();
+    await page.waitForFunction(() => document.querySelector('input[name=speakerVolume]:enabled')?.value === '75');
+    assert.equal(settingCommands.length, 4);
     await power.click();
     await page.locator('#camera-power-confirm[open] button[value=cancel]').click();
     await power.waitFor({ state: 'attached' });

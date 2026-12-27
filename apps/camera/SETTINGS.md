@@ -32,7 +32,7 @@ read back and restored on the owner's installed models:
 | mxiang.camera.moc006 | Indicator light, time watermark, distortion correction, AI frame |
 
 The C500 Dual WDR property was not reported during qualification and is only
-shown read-only if it becomes readable. Recording policy and notification schedules remain outside the settings dialog.
+shown read-only if it becomes readable.
 
 ### Detection controls
 
@@ -55,6 +55,31 @@ A sensitivity change and an interval change (10 to 5 minutes) were
 read back and restored separately on a camera of each listed model.
 The interval range is 1–30 minutes in the MIoT profiles. The camera's
 readback is authoritative if firmware rejects or normalizes a choice.
+
+### Speaker volume
+
+C500 Pro (061a03), C301 and C500 Dual report speaker volume at 6.1.
+The control accepts 0–100%, compares the previously read value and sends
+one write only after Save. On four cameras a five-point decrease was
+verified and reversed with readback. This is the camera speaker setting,
+independent of the HomeHub playback volume.
+
+### Recording and monitoring report
+
+The camera reports local recording policy at 2.7 (HLC7, HLC9A, SE+, C500 Pro)
+or 2.11 (C301, CW300, C500 Dual). Code 0 means continuous on the Isa and
+SE+ profiles and off on the other profiles. It is a policy value, so it
+does not confirm that a specific recording exists or that recording is
+underway. The SD service is 4 on the older profiles and 3 on the newer
+mxiang profiles. Card status text requires documented codes, and free
+percentage requires consistent total and free readings in the same
+response. No capacity unit is assumed.
+
+The monitoring report shows the observed 5.4/5.5 time window, motion
+and people switches where reported on C301, CW300 and C500 Dual, and sound
+detection on C500 Pro. Detection and tracking are separate vendor settings.
+Recording, storage and monitoring observations are read-only. An
+unavailable supplementary service does not block the existing controls.
 
 References: [HLC7](https://home.miot-spec.com/spec/isa.camera.hlc7),
 [AW200](https://home.miot-spec.com/en/spec/isa.camera.hlc9a),

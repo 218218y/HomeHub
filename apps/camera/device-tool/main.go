@@ -460,7 +460,11 @@ func main() {
 		if err != nil {
 			stop(openingIssue(opening, err, "cameraSettingsUnverified"))
 		}
-		_ = json.NewEncoder(os.Stdout).Encode(cameraSettingsResponse(req.Model, settings))
+		view := cameraSettingsResponse(req.Model, settings)
+		if req.Settings == nil {
+			view.Observations = cameraObservations(opening, account, req.DID, req.Model)
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(view)
 		return
 	}
 	if req.Operation == "cameraEvents" {

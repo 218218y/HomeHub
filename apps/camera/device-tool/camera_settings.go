@@ -22,9 +22,10 @@ var errSettingUnknown = errors.New("camera setting was not verified")
 var errSettingRejected = errors.New("camera declined the setting change")
 
 type cameraSettingsView struct {
-	Values   map[string]any            `json:"values"`
-	Writable []string                  `json:"writable"`
-	Options  map[string][]cameraOption `json:"options,omitempty"`
+	Values       map[string]any            `json:"values"`
+	Writable     []string                  `json:"writable"`
+	Options      map[string][]cameraOption `json:"options,omitempty"`
+	Observations map[string]any            `json:"observations,omitempty"`
 }
 
 type cameraOption struct {
@@ -85,6 +86,10 @@ func cameraSettingOptions(model, name string) []cameraOption {
 }
 
 func parseCameraSetting(model, name string, raw json.RawMessage) (any, bool) {
+	if name == "speakerVolume" {
+		value, valid := observationInt(raw, 100)
+		return int(value), valid
+	}
 	if options := cameraSettingOptions(model, name); len(options) > 0 {
 		var value *int
 		if json.Unmarshal(raw, &value) != nil || value == nil {
@@ -101,7 +106,7 @@ func parseCameraSetting(model, name string, raw json.RawMessage) (any, bool) {
 
 func (change *cameraSettingChange) values(model string) (any, any, bool) {
 	expected, known := parseCameraSetting(model, change.Setting, change.Expected)
-	numeric := len(cameraSettingOptions(model, change.Setting)) > 0
+	numeric := change.Setting == "speakerVolume" || len(cameraSettingOptions(model, change.Setting)) > 0
 	if numeric && len(change.On) != 0 || !numeric && len(change.Value) != 0 {
 		return nil, nil, false
 	}
@@ -178,6 +183,10 @@ func cameraSettings(model string) map[string]cloud.MiotProp {
 	default:
 		return nil
 	}
+	switch model {
+	case "chuangmi.camera.061a03", "mxiang.camera.c301", "mxiang.camera.c500os":
+		result["speakerVolume"] = cloud.MiotProp{Siid: 6, Piid: 1}
+	}
 	result["alarmInterval"] = cloud.MiotProp{Siid: 5, Piid: 2}
 	result["detectionSensitivity"] = cloud.MiotProp{Siid: 5, Piid: 3}
 	result["nightShot"] = cloud.MiotProp{Siid: 2, Piid: 3}
@@ -206,6 +215,20 @@ func validCameraSettings(req request) bool {
 }
 
 func readCameraSettings(ctx context.Context, account powerProperties, did, model string, settings map[string]cloud.MiotProp) (map[string]any, error) {
+	reported, err := readCameraProperties(ctx, account, did, settings)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]any, len(reported))
+	for name, raw := range reported {
+		if value, valid := parseCameraSetting(model, name, raw); valid {
+			result[name] = value
+		}
+	}
+	return result, nil
+}
+
+func readCameraProperties(ctx context.Context, account powerProperties, did string, settings map[string]cloud.MiotProp) (map[string]json.RawMessage, error) {
 	properties := make([]cloud.MiotProp, 0, len(settings))
 	for _, property := range settings {
 		properties = append(properties, property)
@@ -220,7 +243,7 @@ func readCameraSettings(ctx context.Context, account powerProperties, did, model
 	if json.Unmarshal(body, &replies) != nil || len(replies) > len(properties) {
 		return nil, errSettingUnknown
 	}
-	result := make(map[string]any, len(settings))
+	result := make(map[string]json.RawMessage, len(settings))
 	seen := make(map[[2]int]bool, len(replies))
 	for _, reply := range replies {
 		id := [2]int{reply.SIID, reply.PIID}
@@ -230,9 +253,7 @@ func readCameraSettings(ctx context.Context, account powerProperties, did, model
 		seen[id] = true
 		for name, property := range settings {
 			if reply.SIID == property.Siid && reply.PIID == property.Piid && *reply.Code == 0 {
-				if value, valid := parseCameraSetting(model, name, reply.Value); valid {
-					result[name] = value
-				}
+				result[name] = reply.Value
 			}
 		}
 	}

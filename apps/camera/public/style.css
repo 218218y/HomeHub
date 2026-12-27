@@ -157,7 +157,23 @@
 .camera-device-settings-fields .setting-switch input:disabled { cursor: default; opacity: .65; }
 .camera-device-settings-fields .setting-select select { flex: none; max-width: 46%; min-width: 90px; }
 #camera-device-settings-power-row { margin-block: .65rem; }
-#camera-device-settings { width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; }
+#camera-device-settings { width: min(600px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; }
+.camera-observations { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 224px), 1fr)); gap: .65rem; margin-block: .75rem; }
+.camera-observation { min-inline-size: 0; padding: 10px 12px; border-radius: var(--radius-xl); border: 1px solid var(--edge); background: var(--raised); }
+.camera-observation h3, .camera-device-settings-fields h3 { display: flex; align-items: center; gap: .5rem; color: var(--accent); font-size: var(--text-md); }
+.camera-observation h3 { margin: 0 0 .55rem; }
+.camera-observation h3 svg, .camera-device-settings-fields h3 svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.camera-observation dl { display: grid; gap: .4rem; margin: 0; }
+.camera-observation dl > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .35rem .5rem; font-size: var(--text-sm); }
+.camera-observation dt { color: var(--muted); }
+.camera-observation dd { margin: 0; font-weight: var(--weight-strong); text-align: end; }
+.camera-observation dd[data-active="true"] { color: var(--accent); }
+.camera-observation meter { grid-column: 1 / -1; width: 100%; height: 8px; }
+.camera-volume { margin-block: .65rem; }
+.camera-volume-controls { display: grid; grid-template-columns: minmax(60px, 1fr) 4ch auto; align-items: center; gap: .6rem; }
+#camera-device-settings .camera-volume input { min-height: 32px; padding: 0; border: 0; accent-color: var(--accent); background: transparent; cursor: pointer; }
+.camera-volume output { font-variant-numeric: tabular-nums; }
+#camera-speaker-volume-current { display: block; margin-block-start: .25rem; color: var(--muted); }
 #camera-device-settings-name { font-weight: var(--weight-semibold); color: var(--muted); margin: 0 0 .75rem; }
 .action-more[aria-expanded="true"] { border-color: #a2e6f9; background: #263e4c; }
 .camera-card:has(.tile-actions .action-record[aria-pressed="true"]) .action-more::after {

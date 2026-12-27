@@ -1,6 +1,9 @@
 // The settings that a camera keeps itself. A field always shows what the camera reported: a change is sent, the
 // camera is read again, and only then the field moves.
-import { createRef, useLayoutEffect, useRef, type RefObject } from 'react';
+import { createRef, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Icon } from '../../../shared/ui/react/Icon.tsx';
+import { isPercentage, validCameraObservations, type CameraObservations } from '../device-observations.mts';
+import { ObservationCards } from './camera-observations.tsx';
 import { mountView } from './mounted-view.tsx';
 
 const labels: Record<string, [string, string]> = {
@@ -18,6 +21,7 @@ const labels: Record<string, [string, string]> = {
   nightShot: ['ראיית לילה', 'מצב תאורה אינפרא־אדומה'],
   imageRollover: ['סיבוב התמונה', 'התאמת כיוון התמונה למיקום ההתקנה'],
   hdrMode: ['HDR', 'שיפור פרטים באזורים בהירים וחשוכים'],
+  speakerVolume: ['עוצמת רמקול', 'עוצמת הרמקול הפיזי במצלמה'],
 };
 const optionLabels: Partial<Record<string, string>> = {
   on: 'פעיל',
@@ -36,7 +40,12 @@ function choiceLabel(option: Option) {
 
 type Value = boolean | number;
 type Option = { value: number; label: string };
-export type DeviceReply = { values?: Record<string, unknown>; writable?: string[]; options?: Record<string, Option[]> };
+export type DeviceReply = {
+  values?: Record<string, unknown>;
+  writable?: string[];
+  options?: Record<string, Option[]>;
+  observations?: CameraObservations;
+};
 type Change = { setting: string; expected: Value } & ({ on: boolean } | { value: number });
 type Field = { key: string; label: string; detail: string; value: Value; options: Option[]; writable: boolean };
 type Host<Camera> = {
@@ -53,6 +62,7 @@ type View = {
   status: string;
   busy: boolean;
   fields: Field[];
+  observations: CameraObservations;
   /** The switch of the camera, once it was read. It may have been read without an answer. */
   power: { on: boolean | undefined } | undefined;
 };
@@ -70,6 +80,7 @@ function readFields(reply: DeviceReply | undefined) {
     const offered = reply?.options?.[key];
     const writable = reply?.writable?.includes(key) === true;
     const field = { key, label, detail: writable ? detail : `${detail} · לקריאה בלבד`, writable };
+    if (key === 'speakerVolume') return isPercentage(value) ? [{ ...field, value, options: [] }] : [];
     if (typeof value === 'boolean') return [{ ...field, value, options: [] }];
     if (typeof value !== 'number' || !Number.isSafeInteger(value) || !Array.isArray(offered)) return [];
     return offered.some(option => option.value === value) ? [{ ...field, value, options: offered }] : [];
@@ -88,7 +99,7 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     change: (field, value) => void change(field, value),
     switchPower: on => void switchPower(on),
   };
-  const blank: View = { name: '', status: '', busy: true, fields: [], power: undefined };
+  const blank: View = { name: '', status: '', busy: true, fields: [], observations: {}, power: undefined };
   const view = mountView(element, DeviceSettings, { ...blank, dialog, actions });
 
   const valid = (session: Session<Camera> | undefined): session is Session<Camera> =>
@@ -102,18 +113,26 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
   async function load(session: Session<Camera> | undefined) {
     if (!valid(session) || session.busy) return;
     const { camera, lifetime } = session;
-    hold(session, { fields: [], status: 'קורא הגדרות מהמצלמה…' });
+    hold(session, { status: 'קורא הגדרות מהמצלמה…' });
     const [settings, power] = await Promise.allSettled([
       host.settings(camera, lifetime.signal),
       host.power(camera, lifetime.signal),
     ]);
     if (!valid(session)) return;
-    const fields = settings.status === 'fulfilled' ? readFields(settings.value) : [];
+    const reply = settings.status === 'fulfilled' ? settings.value : undefined;
+    const fields = readFields(reply);
+    const observations = validCameraObservations(reply?.observations) ? reply.observations : {};
     const problem =
       settings.status === 'rejected' ? (settings.reason as Error).message : 'לא התקבלו הגדרות שניתן לאמת במצלמה זו.';
     session.power = power.status === 'fulfilled' ? power.value : undefined;
     session.busy = false;
-    view.update({ busy: false, fields, status: fields.length ? '' : problem, power: { on: session.power } });
+    view.update({
+      busy: false,
+      fields,
+      observations,
+      status: fields.length || Object.keys(observations).length ? '' : problem,
+      power: { on: session.power },
+    });
   }
 
   async function change(field: Field, value: Value) {
@@ -171,8 +190,12 @@ const detection = new Set([
   'aiFrame',
 ]);
 const sections = [
-  { heading: 'זיהוי ומעקב', matches: (field: Field) => detection.has(field.key) },
-  { heading: 'תמונה ותצוגה', matches: (field: Field) => !detection.has(field.key) },
+  { heading: 'זיהוי ומעקב', icon: 'event', matches: (field: Field) => detection.has(field.key) },
+  {
+    heading: 'תמונה ותצוגה',
+    icon: 'camera',
+    matches: (field: Field) => !detection.has(field.key) && field.key !== 'speakerVolume',
+  },
 ];
 
 function DeviceSettings({
@@ -181,9 +204,11 @@ function DeviceSettings({
   status,
   busy,
   fields,
+  observations,
   power,
   actions,
 }: View & { dialog: RefObject<HTMLDialogElement | null>; actions: Actions }) {
+  const speaker = fields.find(field => field.key === 'speakerVolume');
   return (
     <dialog
       ref={dialog}
@@ -200,13 +225,25 @@ function DeviceSettings({
         {status}
       </p>
       {power && <PowerSwitch on={power.on} busy={busy} change={actions.switchPower} />}
+      <ObservationCards report={observations} />
+      {speaker && (
+        <SpeakerVolume
+          key={String(speaker.value)}
+          field={speaker}
+          busy={busy}
+          change={value => actions.change(speaker, value)}
+        />
+      )}
       <div id="camera-device-settings-fields" className="camera-device-settings-fields">
-        {sections.map(({ heading, matches }) => {
+        {sections.map(({ heading, icon, matches }) => {
           const items = fields.filter(matches);
           if (!items.length) return null;
           return (
             <section key={heading} aria-label={heading}>
-              <h3>{heading}</h3>
+              <h3>
+                <Icon name={icon} />
+                {heading}
+              </h3>
               {items.map(field => (
                 <SettingField
                   key={field.key}
@@ -234,6 +271,46 @@ function DeviceSettings({
         </button>
       </form>
     </dialog>
+  );
+}
+
+function SpeakerVolume({ field, busy, change }: { field: Field; busy: boolean; change: (value: number) => void }) {
+  const [draft, setDraft] = useState(Number(field.value));
+  return (
+    <section className="camera-observation camera-volume" aria-label={field.label}>
+      <h3>
+        <Icon name="volume" />
+        {field.label}
+      </h3>
+      <div className="camera-volume-controls">
+        <input
+          name={field.key}
+          aria-label={field.label}
+          aria-describedby="camera-speaker-volume-current"
+          type="range"
+          min={0}
+          max={100}
+          step={1}
+          value={draft}
+          disabled={busy || !field.writable}
+          onChange={event => setDraft(Number(event.currentTarget.value))}
+        />
+        <output dir="ltr">{draft}%</output>
+        {field.writable && (
+          <button
+            type="button"
+            className="button primary"
+            disabled={busy || draft === field.value}
+            onClick={() => change(draft)}
+          >
+            שמירת עוצמה
+          </button>
+        )}
+      </div>
+      <small id="camera-speaker-volume-current">
+        נשמר במצלמה <bdi>{field.value}%</bdi>
+      </small>
+    </section>
   );
 }
 
