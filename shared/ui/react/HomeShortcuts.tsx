@@ -38,7 +38,7 @@ export function HomeShortcutSettings({ devices }: { devices: readonly { id: stri
           {selected.length}/{shortcutLimit}
         </span>
       </summary>
-      <p>בחרו את המכשירים שתרצו לשלוט בהם ישירות בדף הבית. עד {shortcutLimit} מכשירים באפליקציה.</p>
+      <p>בחרו מה יופיע במסך הבית, עד {shortcutLimit} מכשירים באפליקציה. הבחירה נשמרת במכשיר הזה בלבד.</p>
       {!items.length && <p>אין מכשירים זמינים לבחירה כרגע.</p>}
       <div className="shortcut-choices">
         {items.map(item => (

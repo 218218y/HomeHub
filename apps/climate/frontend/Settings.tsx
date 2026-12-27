@@ -85,6 +85,7 @@ export function Settings({
         <div className="settings-grid">
           <article className="plain-card">
             <h2>תצוגה וסידור</h2>
+            <p>הבחירות נשמרות במכשיר הזה בלבד.</p>
             <DisplayChoices display={data.display} change={display} />
           </article>
           <article className="plain-card">

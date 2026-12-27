@@ -114,6 +114,74 @@ test(
   },
 );
 
+test('Every remote device keeps its own climate display', { timeout: 30_000 }, async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const device = {
+    id: '000000000001',
+    name: 'מזגן בדיקה',
+    area: 'בית',
+    favorite: false,
+    online: true,
+    ip: '192.168.1.2',
+    version: 1,
+    firmware: 'fixture',
+    last_seen: 1700000000,
+    capabilities: ['power', 'mode', 'temperature', 'fan'],
+    state: { power: 0, mode: 1, temperature: 23 },
+  };
+  const overview = {
+    devices: [device],
+    schedules: [],
+    groups: [],
+    history: [],
+    discovery: null,
+    health: null,
+    display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
+  };
+  const writes = [];
+  const connect = async () => {
+    const context = await browser.newContext();
+    await context.route('http://climate.test/apps/climate/**', async route => {
+      const path = new URL(route.request().url()).pathname.replace('/apps/climate', '');
+      if (route.request().method() !== 'GET') writes.push(path);
+      if (path === '/api/overview') return route.fulfill({ json: overview });
+      if (path.startsWith('/api/')) return route.fulfill({ json: {} });
+      if (path !== '/') return route.fulfill({ path: join(web, path) });
+      const html = await readFile(join(web, 'index.html'), 'utf8');
+      const role = '<meta name="homehub-gateway-role" content="control"></head>';
+      return route.fulfill({ contentType: 'text/html', body: html.replace('</head>', role) });
+    });
+    await context.routeWebSocket('**/api/events', socket => socket.send(JSON.stringify(overview)));
+    const page = await context.newPage();
+    const size = page.getByRole('combobox', { name: 'גודל כרטיסים' });
+    const open = async () => {
+      await page.goto('http://climate.test/apps/climate/#settings');
+      await page.reload();
+      await size.waitFor();
+    };
+    await open();
+    return { page, size, open };
+  };
+  const [phone, computer] = await Promise.all([connect(), connect()]);
+  await phone.size.selectOption('large');
+  await phone.page.getByRole('combobox', { name: 'סדר מזגנים' }).selectOption('area');
+  await Promise.all([phone.open(), computer.open()]);
+  assert.equal(await phone.size.inputValue(), 'large');
+  assert.equal(await phone.page.getByRole('combobox', { name: 'סדר מזגנים' }).inputValue(), 'area');
+  assert.equal(await computer.size.inputValue(), 'normal');
+  assert.deepEqual(writes, [], 'The display of the service itself stays as it is');
+
+  // A damaged store falls back to the display of the service, one choice at a time.
+  await phone.page.evaluate(() =>
+    localStorage.setItem('climate.device-display.v1', '{"size":"huge","sort":"favorite"}'),
+  );
+  await phone.open();
+  assert.equal(await phone.size.inputValue(), 'normal');
+  assert.equal(await phone.page.getByRole('combobox', { name: 'סדר מזגנים' }).inputValue(), 'favorite');
+});
+
 test('Climate cards show live operating states and step the reported setpoint', { timeout: 60_000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
