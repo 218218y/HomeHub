@@ -865,6 +865,7 @@ test(
       [
         'shared/ui/presentation.css',
         'shared/ui/base.css',
+        'shared/ui/camera-archive.css',
         'apps/camera/public/style.css',
         'apps/camera/public/camera-layout.js',
         'apps/camera/public/camera-reorder.js',

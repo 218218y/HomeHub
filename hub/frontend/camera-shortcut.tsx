@@ -1,4 +1,3 @@
-import { AppArtwork } from './home-grid.tsx';
 import { LiveQualityControls } from '../../apps/camera/web/live-quality.tsx';
 import { MovementPad } from '../../apps/camera/web/movement-pad.tsx';
 import { CameraShortcutArchive } from './camera-shortcut-archive.tsx';
@@ -66,7 +65,6 @@ export function CameraShortcutView({
         }}
       >
         <CornerButtons tile={tile} />
-        {!playing && !inArchive && <AppArtwork art="camera" />}
         {camera && (
           <h3 className="tile-name camera-shortcut-name" dir="auto">
             {camera.name}
@@ -87,7 +85,7 @@ export function CameraShortcutView({
             local={local}
             mount={mount}
             gateway={gateway}
-            close={() => closeArchive(true)}
+            close={closeArchive}
           />
         )}
         <div className="tile-quality" data-no-reorder="" hidden={inArchive || (!showQuality && !resolution)}>

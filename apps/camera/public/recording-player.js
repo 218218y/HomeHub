@@ -238,6 +238,7 @@ export function recordingPlayer({
   else signal?.addEventListener('abort', dispose, { once: true });
   return {
     controls,
+    resumePlayback: playVideo,
     play,
     prepareSeek,
     reset,
@@ -255,6 +256,7 @@ export function recordingPlayer({
     /** @param {boolean} value */
     set sharedRate(value) {
       state.sharedRate = value;
+      renderIntent();
     },
     /** @param {boolean | undefined} value */
     set sharedPlaying(value) {

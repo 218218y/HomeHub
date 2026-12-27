@@ -222,7 +222,7 @@ function CameraPicker({ view: { rooms, count, pickerOpen, actions } }: { view: R
           </fieldset>
         ))}
       </div>
-      <p className="review-camera-limit">עד ארבע מצלמות, עדשה אחת מכל מצלמה</p>
+      <p className="review-camera-limit">עד חמש מצלמות, עדשה אחת מכל מצלמה</p>
     </details>
   );
 }

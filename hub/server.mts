@@ -18,6 +18,7 @@ const routes: Record<string, [string, string]> = {
   '/': ['index.html', 'text/html'],
   '/manage/': ['manage.html', 'text/html'],
   '/assets/style.css': ['style.css', 'text/css'],
+  '/assets/camera-archive.css': ['camera-archive.css', 'text/css'],
   '/assets/base.css': ['base.css', 'text/css'],
   '/assets/presentation.css': ['presentation.css', 'text/css'],
   '/assets/heebo-hebrew.woff2': ['heebo-hebrew.woff2', 'font/woff2'],
@@ -122,6 +123,7 @@ async function serveFile(req: IncomingMessage, res: ServerResponse, path: string
       error.code === 'ENOENT' &&
       [
         'base.css',
+        'camera-archive.css',
         'theme.js',
         'icons.svg',
         'favicon.svg',

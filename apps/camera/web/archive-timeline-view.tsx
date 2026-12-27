@@ -181,7 +181,11 @@ function Step({
 }
 
 /** @param overlay The part of a workspace that keeps the places of the ruler and of the days. */
-export function mountArchiveTimeline(overlay: Element, { chooseDate, choosePerson }: TimelineActions): TimelineView {
+export function mountArchiveTimeline(
+  overlay: Element,
+  { chooseDate, choosePerson }: TimelineActions,
+  iconAsset = icons,
+): TimelineView {
   const slot = overlay.querySelector('[data-timeline-view]');
   const dates = overlay.querySelector<HTMLElement>('[data-timeline-dates]');
   if (!slot || !dates) throw new Error('Missing archive timeline slots');
@@ -191,7 +195,7 @@ export function mountArchiveTimeline(overlay: Element, { chooseDate, choosePerso
   let disposed = false;
   const render = () => {
     root.render(
-      <IconAsset.Provider value={icons}>
+      <IconAsset.Provider value={iconAsset}>
         {createPortal(
           <DateControls
             compact={compact}

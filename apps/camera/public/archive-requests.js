@@ -2,20 +2,21 @@
 import { decodeArchiveCatalog, readArchiveJson } from './archive-contracts.js';
 import { recordingConnection } from './archive-media-lifecycle.js';
 import { checked } from './camera-http.js';
-import { mount } from './runtime.js';
 
 /** @typedef {import('./archive-controller.js').Target} Target */
 
 /**
  * @template {Target} T
  * @param {{
+ *   mount?: string, fetcher?: typeof fetch | undefined,
  *   claim?: ((group: string | undefined) => void) | undefined,
  *   liveOwner?: ((target: T) => string | undefined) | undefined,
  *   releaseLive?: ((target: T) => void) | undefined
  * }} host
  */
-export function archiveRequests({ claim, liveOwner, releaseLive }) {
-  const connection = recordingConnection(mount);
+export function archiveRequests({ claim, liveOwner, releaseLive, mount = '', fetcher }) {
+  const connection = recordingConnection(mount, fetcher ? { fetcher } : {});
+  const read = fetcher ?? fetch;
 
   /** @param {T} target */
   function pathFor(target) {
@@ -34,7 +35,7 @@ export function archiveRequests({ claim, liveOwner, releaseLive }) {
   async function lookupCache(target, params, signal) {
     params.set('cacheOnly', '1');
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
-    const response = await checked(fetch(pathFor(target) + '?' + params, { signal: deadline }));
+    const response = await checked(read(pathFor(target) + '?' + params, { signal: deadline }));
     const date = params.get('date');
     return readArchiveJson(response, deadline, value => decodeArchiveCatalog(value, date === null ? {} : { date }));
   }
@@ -58,7 +59,7 @@ export function archiveRequests({ claim, liveOwner, releaseLive }) {
       const owner = await hold(target, replace);
       deadline.throwIfAborted();
       if (owner) params.set('view', owner);
-      const response = await checked(fetch(pathFor(target) + '?' + params, { signal: deadline }));
+      const response = await checked(read(pathFor(target) + '?' + params, { signal: deadline }));
       const result = await readArchiveJson(response, deadline, value => decodeArchiveCatalog(value, query));
       deadline.throwIfAborted();
       return { result, owner };
@@ -76,5 +77,5 @@ export function archiveRequests({ claim, liveOwner, releaseLive }) {
     claim?.(undefined);
   }
 
-  return { pathFor, ownerFor, hold, lookupCache, lookup, release };
+  return { mount, pathFor, ownerFor, hold, lookupCache, lookup, release };
 }

@@ -351,8 +351,15 @@ export async function listenGateway(
           const [name, type, source] = dashboard;
           if (name === 'gateway-home.js' && !session) return fail(401);
           const body = await readFile(new URL('./' + name, import.meta.url))
-            .catch(error => {
+            .catch(async error => {
               if (error.code !== 'ENOENT' || !source) throw error;
+              if (name === 'gateway-style.css') {
+                const styles = await Promise.all([
+                  readFile(new URL('../shared/ui/camera-archive.css', import.meta.url), 'utf8'),
+                  readFile(new URL(source, import.meta.url), 'utf8'),
+                ]);
+                return Buffer.from(styles.join('\n'));
+              }
               return readFile(new URL(source, import.meta.url));
             })
             .catch(() => null);

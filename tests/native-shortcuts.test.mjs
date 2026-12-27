@@ -536,7 +536,11 @@ test(
       (await fetch(archive + 'catalog' + params + '&date=2026-11-24&refresh=1', { headers: header })).status,
       200,
     );
-    const stream = archive + '1760000000' + params + '&stream=1&receipt=1&offset=4';
+    const lookup = archive + 'catalog' + params + '&at=1760000000';
+    assert.equal((await fetch(lookup, { headers: header })).status, 200);
+    assert.equal((await fetch(lookup + '&date=2026-11-24', { headers: header })).status, 400);
+    assert.equal((await fetch(lookup + '&at=1760000001', { headers: header })).status, 400);
+    const stream = archive + '1760000000' + params + '&stream=1&receipt=1&offset=4&continuous=1';
     assert.equal((await fetch(stream + '&download=1', { headers: header })).status, 400);
     const file = await fetch(stream, { headers: header });
     assert.equal(file.headers.get('x-camera-start-offset'), '4');

@@ -767,12 +767,13 @@ async function exerciseNearestFrame(browser) {
 async function exerciseMultipleCameras(browser) {
   const context = await browser.newContext({ viewport: { width: 1240, height: 820 } });
   const page = await context.newPage();
-  const ids = ['1', '2', '3', '4'].map(value => value.repeat(24));
+  const ids = ['1', '2', '3', '4', '5', '6', '7'].map(value => value.repeat(24));
   const generation = '50f46d38-633f-4a3b-9bf0-360395cccdd6';
   const start = Date.parse('2026-11-24T10:12:30+02:00') / 1000;
   const clips = [{ start, duration: 2 }];
   const requests = [];
   const peerMedia = Promise.withResolvers();
+  const autoRefreshes = new Set();
   const file = readFileSync(join(__dirname, '../../../tests/fixtures/archive-av-red.mp4'));
   const packet = (kind, body = Buffer.alloc(0)) => {
     const header = Buffer.alloc(5);
@@ -806,6 +807,7 @@ async function exerciseMultipleCameras(browser) {
         const id = url.pathname.split('/').at(-2);
         const at = Number(url.searchParams.get('at'));
         if (at) requests.push([id, at]);
+        if (!at && url.searchParams.get('refresh') === '1') autoRefreshes.add(id);
         const date =
           url.searchParams.get('date') ??
           (at
@@ -868,6 +870,19 @@ async function exerciseMultipleCameras(browser) {
       'מצלמה 2',
       'מצלמה 3',
     ]);
+    for (const number of [5, 6]) {
+      const id = ids[number - 1];
+      const refreshed = page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname.endsWith(id + '/archive') && url.searchParams.get('refresh') === '1';
+      });
+      await page.getByRole('checkbox', { name: 'מצלמה ' + number }).check();
+      await refreshed;
+      assert.ok(autoRefreshes.has(id));
+    }
+    assert.equal(await page.locator('.review-video').count(), 5);
+    assert.equal(await page.getByRole('checkbox', { name: 'מצלמה 7' }).isDisabled(), true);
+    for (const number of [5, 6]) await page.getByRole('checkbox', { name: 'מצלמה ' + number }).uncheck();
     assert.equal(requests.length, 0);
     await page.locator('#review-date').fill('2026-11-24');
     await page.locator('#review-time').fill('10:12:30');
@@ -934,12 +949,26 @@ async function exerciseMultipleCameras(browser) {
     await page.getByRole('button', { name: 'נגן הכול' }).click();
     assert.equal(await firstVideo.evaluate(video => video.paused), false);
     assert.equal(await secondVideo.evaluate(video => video.paused), false);
+    await clickTransient(page, first.getByRole('button', { name: 'השהה', exact: true }));
+    assert.equal(await firstVideo.evaluate(video => video.paused), true);
+    assert.equal(await secondVideo.evaluate(video => video.paused), false);
+    await clickTransient(page, first.getByRole('button', { name: 'נגן', exact: true }));
     const old = await firstVideo.elementHandle();
     await page.getByRole('button', { name: 'פתח סרגל בחירה' }).click();
     await page.getByRole('checkbox', { name: 'מצלמה 3' }).uncheck();
     assert.equal(await firstVideo.evaluate((video, node) => video === node, old), true);
     assert.equal(await missing.count(), 0);
     assert.deepEqual(await page.evaluate(() => new URL(location.href).searchParams.getAll('camera')), ids.slice(0, 2));
+    const beforeLocalSeek = requests.length;
+    const sought = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname.endsWith(ids[0] + '/archive') && url.searchParams.has('at');
+    });
+    await first.locator('.day-rail-track input').press('Home');
+    await sought;
+    assert.ok(requests.length > beforeLocalSeek);
+    assert.ok(requests.slice(beforeLocalSeek).every(([id]) => id === ids[0]));
+    assert.equal(await page.locator('#review-time').inputValue(), '10:12:30');
     await page.setViewportSize({ width: 390, height: 780 });
     assert.ok((await first.boundingBox()).y < (await second.boundingBox()).y);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

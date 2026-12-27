@@ -65,11 +65,11 @@ import { noRecording } from './live-recording.js';
  * What the page shows of the player: its buttons, the line under the picture, and the text in place of a picture.
  * The video itself stays with the player.
  * @typedef {{
- *   controls: boolean, playing: boolean, shared: boolean, recovery: string | undefined, message: string,
+ *   controls: boolean, playing: boolean, grouped: boolean, recovery: string | undefined, message: string,
  *   placeholder: boolean, prompt: string | undefined, muted: boolean, silence: 'fast' | 'blocked' | undefined,
  *   volume: number, speed: number, fast: boolean, recording: import('./live-recording.js').RecordingView
  * }} PlayerView
- * `shared` means that the play button belongs to several cameras on one clock. `recovery` is what the button that
+ * `grouped` places a local play button over each picture in a grid. `recovery` is what the button that
  * continues after a stop does. Without a `prompt`, the page says what can be chosen. `silence` is why there is no sound
  * although it was asked for, and `fast` allows the speeds that only a continuous recording has.
  */
@@ -77,7 +77,7 @@ import { noRecording } from './live-recording.js';
 export const idlePlayer = {
   controls: false,
   playing: false,
-  shared: false,
+  grouped: false,
   recovery: undefined,
   message: '',
   placeholder: true,

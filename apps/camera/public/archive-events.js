@@ -2,7 +2,6 @@
 import { decodeArchiveEvents, readArchiveJson } from './archive-contracts.js';
 import { coveredPersonTimes, coveringClip, dayBounds, findPersonAcrossDays, localParts } from './archive-timeline.js';
 import { checked } from './camera-http.js';
-import { mount } from './runtime.js';
 
 /**
  * @typedef {import('./archive-contracts.js').Catalog} Catalog
@@ -31,6 +30,7 @@ export const noEvents = {
 /**
  * @template {Target} T
  * @param {{
+ *   mount?: string,
  *   show: (patch: Partial<EventsView>) => void, closePanel: () => void,
  *   rail: () => ReturnType<typeof import('./archive-timeline.js').archiveTimeline>, signal: AbortSignal,
  *   camera: () => T | undefined, catalog: () => Catalog | undefined, visible: () => boolean, blocked: () => boolean,
@@ -41,6 +41,7 @@ export const noEvents = {
  * }} host
  */
 export function archiveEvents({
+  mount = '',
   show,
   closePanel,
   rail,

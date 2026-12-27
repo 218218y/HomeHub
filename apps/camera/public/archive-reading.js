@@ -1,6 +1,5 @@
 // Reading from the camera: one read at a time, opened at a chosen moment, continued, and opened again after a fault.
 import { personPlaybackStart, dayBounds, localParts, coveringClip } from './archive-timeline.js';
-import { mount } from './runtime.js';
 import { passingFailure } from './camera-http.js';
 import { sameClip, validTime } from './archive-parts.js';
 
@@ -124,7 +123,7 @@ export function archiveReading(archive) {
       requests.pathFor(target) + '/' + match.start + '?' + params,
       at - match.start,
       reopen,
-      !mount && target.features?.archiveRecording ? target.id : undefined,
+      !requests.mount && target.features?.archiveRecording ? target.id : undefined,
       { nearestFrame },
     );
   }

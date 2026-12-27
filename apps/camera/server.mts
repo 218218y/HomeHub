@@ -76,6 +76,7 @@ const assets = new Map<string, [file: string, type: string]>([
   ['/cameras/recordings/', ['recordings.html', 'text/html']],
   ['/assets/floating-notice.css', ['floating-notice.css', 'text/css']],
   ['/assets/base.css', ['base.css', 'text/css']],
+  ['/assets/camera-archive.css', ['camera-archive.css', 'text/css']],
   ['/assets/presentation.css', ['presentation.css', 'text/css']],
   ['/assets/heebo-hebrew.woff2', ['heebo-hebrew.woff2', 'font/woff2']],
   ['/assets/heebo-latin.woff2', ['heebo-latin.woff2', 'font/woff2']],
@@ -480,6 +481,7 @@ const server = createServer((req, res) =>
           error.code === 'ENOENT' &&
           [
             'base.css',
+            'camera-archive.css',
             'theme.js',
             'icons.svg',
             'favicon.svg',

@@ -10,7 +10,7 @@ import { EventPanel } from './archive-events.tsx';
 import { ClipStrip } from './archive-export.tsx';
 import { LocalRecordingNote, Notice, TimePreview } from './archive-messages.tsx';
 import { NativePlayer } from './archive-native.tsx';
-import { Rail, TimelineDates } from './archive-timeline-view.tsx';
+import { mountArchiveTimeline, Rail, TimelineDates } from './archive-timeline-view.tsx';
 import { mountView } from './mounted-view.tsx';
 import { RecordButton, RecordingStatus } from './recording-controls.tsx';
 import { PlayButton, PlayerMessage, SoundButton, SpeedMenu, VolumeSlider } from './recording-transport.tsx';
@@ -19,6 +19,7 @@ import { PlayButton, PlayerMessage, SoundButton, SpeedMenu, VolumeSlider } from 
 export type ArchiveWorkspace = {
   /** Its classes follow the presentation: full screen, an open timeline, and controls that were just used. */
   host: HTMLElement;
+  mountTimeline: typeof mountArchiveTimeline;
   screen: HTMLElement;
   overlay: HTMLElement;
   /** Opens the timeline over a picture that has no room beside it. */
@@ -35,6 +36,7 @@ export type ArchiveWorkspace = {
 function workspace(
   host: HTMLElement,
   { update, updatePart, dispose }: Pick<ArchiveWorkspace, 'update' | 'updatePart' | 'dispose'>,
+  iconAsset?: string,
 ): ArchiveWorkspace {
   const part = (selector: string) => {
     const found = host.querySelector<HTMLElement>(selector);
@@ -43,6 +45,7 @@ function workspace(
   };
   return {
     host,
+    mountTimeline: (overlay, actions) => mountArchiveTimeline(overlay, actions, iconAsset),
     screen: part('.archive-screen'),
     overlay: part('.archive-overlay'),
     trigger: part('.archive-timeline-trigger'),
@@ -92,10 +95,14 @@ export function mountCardWorkspace(
   dock: DockView,
   dockActions: DockActions,
   initial: WorkspaceView,
+  iconAsset?: string,
 ) {
   const place = { id, card, screen, dock, dockActions };
-  const view = mountView<CardProps>(document.createElement('div'), CardWorkspace, { ...initial, ...place });
-  return { ...workspace(card, view), showDock: (patch: Partial<DockView>) => view.updatePart('dock', patch) };
+  const view = mountView<CardProps>(document.createElement('div'), CardWorkspace, { ...initial, ...place }, iconAsset);
+  return {
+    ...workspace(card, view, iconAsset),
+    showDock: (patch: Partial<DockView>) => view.updatePart('dock', patch),
+  };
 }
 
 /** The name of the timeline on a card, for the button that opens it. */
@@ -144,6 +151,16 @@ function ReviewTile(view: TileProps) {
         </time>
       </div>
       <Surface view={view} icon="sd-card" prompt="בחרו תאריך ושעה לצפייה">
+        {view.player.controls && !view.floating && view.player.grouped && (
+          <PlayButton
+            view={view.player}
+            className="tile-button recording-play review-picture-play"
+            press={() => view.actions?.player.togglePlayback()}
+          />
+        )}
+        {view.player.controls && !view.floating && view.player.grouped && (
+          <RecordButton view={view.player.recording} press={() => view.actions?.player.record()} archive />
+        )}
         <TimePreview preview={view.preview} />
         <FullscreenButton view={view} />
       </Surface>
@@ -154,7 +171,7 @@ function ReviewTile(view: TileProps) {
         header={
           <>
             <TimelineDates compact />
-            {!view.floating && <Transport view={view} focus={focus} />}
+            {!view.floating && <Transport view={view} focus={focus} pictureControls={view.player.grouped} />}
             <EventPanel
               events={view.events}
               menu={view.menu}
@@ -300,7 +317,9 @@ function Overlay({
 function Transport({
   view: { player, actions },
   focus,
+  pictureControls = false,
 }: {
+  pictureControls?: boolean;
   view: WorkspaceView;
   /** Which of the buttons had the focus when they moved. */
   focus: RefObject<number>;
@@ -315,9 +334,15 @@ function Transport({
   }, [focus]);
   return (
     <div ref={group} className="recording-controls" role="group" aria-label="פקדי ניגון" hidden={!player.controls}>
-      <PlayButton view={player} className="icon-button recording-play" press={() => actions?.player.togglePlayback()} />
+      {!pictureControls && (
+        <PlayButton
+          view={player}
+          className="icon-button recording-play"
+          press={() => actions?.player.togglePlayback()}
+        />
+      )}
       <div className="recording-side-controls">
-        <RecordButton view={player.recording} press={() => actions?.player.record()} archive />
+        {!pictureControls && <RecordButton view={player.recording} press={() => actions?.player.record()} archive />}
         <SpeedMenu
           view={player}
           className="icon-button recording-speed"

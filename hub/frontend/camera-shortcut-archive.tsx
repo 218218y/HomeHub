@@ -1,22 +1,12 @@
-import { useEffect, useReducer, useRef, useState, type FormEvent } from 'react';
-import { Icon } from '../../shared/ui/react/Icon.tsx';
-import { checked } from '../../apps/camera/public/camera-http.js';
-import { decodeArchiveCatalog, readArchiveJson } from '../../apps/camera/public/archive-contracts.js';
-import { recordingConnection } from '../../apps/camera/public/archive-media-lifecycle.js';
-import { localParts } from '../../apps/camera/public/archive-timeline-model.js';
-import { recordingPlayer } from '../../apps/camera/public/recording-player.js';
-import { idlePlayer, type PlayerView } from '../../apps/camera/public/recording-state.js';
-import {
-  PlayButton,
-  PlayerMessage,
-  SoundButton,
-  SpeedMenu,
-  VolumeSlider,
-} from '../../apps/camera/web/recording-transport.tsx';
+import { useContext, useEffect, useId, useRef } from 'react';
+import { archiveController } from '../../apps/camera/public/archive-controller.js';
+import { localParts } from '../../apps/camera/public/archive-timeline.js';
+import { emptyWorkspace } from '../../apps/camera/public/archive-view.js';
+import type { DockView } from '../../apps/camera/public/camera-card-review.js';
+import { mountCardWorkspace } from '../../apps/camera/web/archive-workspace.tsx';
+import { Icon, IconAsset } from '../../shared/ui/react/Icon.tsx';
 import { shortcutFetch } from './shortcut-request.mts';
 
-type Catalog = ReturnType<typeof decodeArchiveCatalog>;
-type Clip = Catalog['clips'][number];
 type Props = {
   camera: string;
   direct: boolean;
@@ -24,198 +14,158 @@ type Props = {
   local: string;
   mount: string;
   gateway: boolean;
-  close: () => void;
+  close: (resume: boolean) => void;
 };
-const clock = new Intl.DateTimeFormat('he-IL', {
-  timeZone: 'Asia/Jerusalem',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  timeZoneName: 'short',
-});
-const pageSize = 50;
-const updated = (view: PlayerView, patch: Partial<PlayerView>) => ({ ...view, ...patch });
 
 export function CameraShortcutArchive({ camera, direct, expanded, local, mount, gateway, close }: Props) {
+  const id = useId();
+  const iconAsset = useContext(IconAsset);
+  const card = useRef<HTMLElement>(null);
   const screen = useRef<HTMLDivElement>(null);
-  const [view, show] = useReducer(updated, idlePlayer);
-  const binding = useRef<
-    { player: ReturnType<typeof recordingPlayer>; connection: ReturnType<typeof recordingConnection> } | undefined
-  >(undefined);
-  const pending = useRef<AbortController | undefined>(undefined);
-  const selected = useRef<Clip | undefined>(undefined);
-  const [date, setDate] = useState(() => localParts(Date.now() / 1000).date);
-  const [catalog, setCatalog] = useState<Catalog>();
-  const [page, setPage] = useState(0);
-  const [playing, setPlaying] = useState<number>();
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-  const path = gateway ? mount + '/api/devices/' + camera + '/archive' : local + '/archive';
+  const binding = useRef<ReturnType<typeof archiveController> | undefined>(undefined);
+  const current = useRef({ close, expanded });
+  current.current = { close, expanded };
 
   useEffect(() => {
-    if (!screen.current) return;
-    const lifetime = new AbortController();
-    const connection = recordingConnection(gateway ? mount : '', {
-      fetcher: (address, init) => {
-        if (gateway) return shortcutFetch(address, init);
-        const upstream = new URL(String(address), location.origin);
-        const params = new URLSearchParams({ camera, view: upstream.searchParams.get('view') ?? '' });
-        return shortcutFetch(local + '/archive/session?' + params, init);
-      },
-    });
-    const player = recordingPlayer({
-      screen: screen.current,
-      show,
-      fetcher: shortcutFetch,
-      signal: lifetime.signal,
-      onSeek: (at: number) => {
-        if (selected.current) void play(selected.current, at);
-      },
-    });
-    binding.current = { player, connection };
-    return () => {
-      pending.current?.abort();
-      lifetime.abort();
-      connection.close();
-      binding.current = undefined;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- The player calls play later, when it is assigned; it reads its state from refs.
-  }, [camera, gateway, local, mount]);
-
-  useEffect(() => {
-    binding.current?.player.setZoomMode(expanded ? 'fullscreen' : 'page');
-  }, [expanded, camera, gateway, local, mount]);
-
-  async function read(event: FormEvent) {
-    event.preventDefault();
-    const active = binding.current;
-    if (!active || !date || pending.current) return;
-    const abort = new AbortController();
-    pending.current = abort;
-    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(35000)]);
-    setBusy(true);
-    setMessage('טוען הקלטות מכרטיס הזיכרון…');
-    setCatalog(undefined);
-    setPlaying(undefined);
-    selected.current = undefined;
-    active.player.reset();
-    try {
-      const params = new URLSearchParams({ date, refresh: '1' });
-      if (!gateway) params.set('camera', camera);
-      if (direct) params.set('view', await active.connection.open(camera));
-      signal.throwIfAborted();
-      const response = await checked(shortcutFetch(path + (gateway ? '?' : '/catalog?') + params, { signal }));
-      const result = await readArchiveJson(response, signal, value => decodeArchiveCatalog(value, { date }));
-      signal.throwIfAborted();
-      setPage(0);
-      setCatalog(result);
-      setMessage(
-        result.clips.length
-          ? result.catalogStatus === 'complete'
-            ? ''
-            : 'מוצגות ההקלטות שאומתו עד כה.'
-          : result.catalogStatus === 'complete'
-            ? 'אין הקלטות בתאריך שנבחר.'
-            : 'לא התקבלו הקלטות מאומתות לתאריך הזה.',
+    let dispose: (() => void) | undefined;
+    let cancelled = false;
+    // The workspace creates its own view root. Mount it after the Hub commits the card.
+    queueMicrotask(() => {
+      if (cancelled || !card.current || !screen.current) return;
+      const date = localParts(Date.now() / 1000).date;
+      const initial: DockView = {
+        shown: true,
+        picture: true,
+        phase: 'catalog',
+        ready: false,
+        working: true,
+        mode: 'הקלטות',
+        catalog: '',
+        clock: '',
+        day: date,
+      };
+      const view = mountCardWorkspace(
+        { id, card: card.current, screen: screen.current },
+        initial,
+        {
+          load: () => void load(archive.data?.date ?? date),
+          returnLive: () => {
+            archive.stop();
+            current.current.close(true);
+          },
+          browse: () => {
+            location.assign((gateway ? mount : '') + '/cameras/recordings/?camera=' + encodeURIComponent(camera));
+          },
+          day: day => {
+            if (day) void load(day);
+          },
+        },
+        emptyWorkspace,
+        iconAsset,
       );
-      if (!result.clips.length) active.connection.close();
-    } catch {
-      active.connection.close();
-      if (!abort.signal.aborted) setMessage('טעינת ההקלטות נכשלה. אפשר לנסות שוב.');
-    } finally {
-      if (pending.current === abort) {
-        pending.current = undefined;
-        if (!abort.signal.aborted) setBusy(false);
+      const archive = archiveController(view, {
+        active: false,
+        externalFullscreen: true,
+        mount: gateway ? mount : '',
+        fetcher: (address, init) => {
+          if (gateway) return shortcutFetch(address, init);
+          const url = new URL(String(address), location.origin);
+          const endpoint = url.pathname.endsWith('/session')
+            ? 'session'
+            : url.pathname.endsWith('/archive')
+              ? 'catalog'
+              : url.pathname.split('/').at(-1);
+          url.searchParams.delete('mode');
+          url.searchParams.set('camera', camera);
+          return shortcutFetch(local + '/archive/' + endpoint + '?' + url.searchParams, init);
+        },
+        beforeRead(_signal, purpose) {
+          if (purpose !== 'catalog') view.showDock({ phase: 'opening', working: false });
+        },
+        onFrame() {
+          view.showDock({ phase: 'archive', mode: 'הקלטות' });
+        },
+        onCatalog(data) {
+          view.showDock({
+            day: data.date ?? date,
+            ready: data.catalogStatus !== 'miss',
+            catalog:
+              data.catalogStatus === 'partial' ? 'רשימה חלקית' : data.catalogStatus === 'stale' ? 'רשימה שמורה' : '',
+          });
+        },
+        onTimeline(open) {
+          view.trigger.setAttribute('aria-expanded', String(open));
+        },
+        onReadOutcome(outcome) {
+          if (outcome === 'catalog' || outcome === 'catalog-error') archive.release();
+          else archive.presentation.revealTimeline();
+        },
+      });
+      binding.current = archive;
+      archive.setCamera({ id: camera, features: { direct, recordings: true } });
+      archive.presentation.setFullscreen(current.current.expanded);
+      archive.presentation.open();
+      archive.presentation.revealTimeline();
+      void load(date);
+
+      async function load(day: string) {
+        view.showDock({ phase: 'catalog', working: true });
+        await archive.load({ date: day, refresh: true });
+        if (!cancelled && binding.current === archive && archive.instant === undefined) {
+          view.showDock({ phase: 'live', working: false });
+        }
       }
-    }
+
+      dispose = () => {
+        archive.destroy();
+        view.dispose();
+      };
+    });
+    return () => {
+      cancelled = true;
+      binding.current = undefined;
+      // Remove the nested view after the outer React commit.
+      const cleanup = dispose;
+      if (cleanup) queueMicrotask(cleanup);
+    };
+  }, [id, camera, direct, local, mount, gateway, iconAsset]);
+
+  useEffect(() => {
+    const archive = binding.current;
+    archive?.presentation.setFullscreen(expanded);
+    archive?.presentation.revealTimeline();
+  }, [expanded]);
+
+  function leave() {
+    binding.current?.stop();
+    close(true);
   }
 
-  async function play(clip: Clip, at = clip.start) {
-    const active = binding.current;
-    if (!active || pending.current) return;
-    selected.current = clip;
-    setPlaying(clip.start);
-    try {
-      const params = new URLSearchParams();
-      if (!gateway) params.set('camera', camera);
-      if (direct) params.set('view', await active.connection.open(camera));
-      if (binding.current !== active || selected.current !== clip) return;
-      const reopen = direct ? () => active.connection.open(camera, true) : undefined;
-      await active.player.play(clip, path + '/' + clip.start + '?' + params, at - clip.start, reopen, undefined);
-    } catch {
-      if (binding.current === active) setMessage('פתיחת ההקלטה נכשלה. נסו שוב.');
-    }
-  }
-
-  const controls = () => binding.current?.player.controls;
   return (
-    <section className="camera-shortcut-archive" aria-label="הקלטות מכרטיס זיכרון" data-no-reorder="">
-      <div ref={screen} className="camera-shortcut-archive-screen">
-        <div className="archive-placeholder" hidden={!view.placeholder}>
-          <Icon name="play" />
-          <p>{view.prompt ?? 'בחרו הקלטה לצפייה'}</p>
-        </div>
-        <video playsInline muted preload="none" hidden />
-      </div>
-      <div className="camera-shortcut-archive-panel">
-        <form className="native-shortcut-actions" onSubmit={read}>
-          <label>
-            תאריך{' '}
-            <input
-              type="date"
-              required
-              value={date}
-              disabled={busy}
-              onChange={event => setDate(event.currentTarget.value)}
-            />
-          </label>
-          <button type="submit" disabled={busy}>
-            טען הקלטות
-          </button>
-          <button type="button" onClick={close}>
-            חזרה לשידור חי
-          </button>
-        </form>
-        <p role="status">{message}</p>
-        {catalog && catalog.clips.length > 0 && (
-          <div className="native-shortcut-actions">
-            <label>
-              תחילת הקטע{' '}
-              <select
-                value={playing ?? ''}
-                onChange={event => {
-                  const clip = catalog.clips.find(item => item.start === Number(event.currentTarget.value));
-                  if (clip) void play(clip);
-                }}
-              >
-                <option value="">בחרו הקלטה</option>
-                {catalog.clips.slice(page * pageSize, (page + 1) * pageSize).map(clip => (
-                  <option key={clip.start} value={clip.start}>
-                    {clock.format(clip.start * 1000)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {page > 0 && (
-              <button type="button" onClick={() => setPage(page - 1)}>
-                קטעים מוקדמים יותר
-              </button>
-            )}
-            {(page + 1) * pageSize < catalog.clips.length && (
-              <button type="button" onClick={() => setPage(page + 1)}>
-                קטעים מאוחרים יותר
-              </button>
-            )}
-          </div>
-        )}
-        <div className="native-shortcut-actions" role="group" aria-label="פקדי ניגון" hidden={!view.controls}>
-          <PlayButton view={view} press={() => controls()?.togglePlayback()} />
-          <SoundButton view={view} press={() => controls()?.toggleSound()} />
-          <VolumeSlider view={view} change={level => controls()?.setVolume(level)} />
-          <SpeedMenu view={view} speeds={[0.5, 1]} choose={rate => controls()?.chooseSpeed(rate)} />
-        </div>
-        <PlayerMessage view={view} recover={() => controls()?.recover()} />
-      </div>
+    <section
+      ref={card}
+      className={`camera-card camera-shortcut-archive archive-handoff${expanded ? ' viewer-fullscreen' : ''}`}
+      aria-label="הקלטות מכרטיס זיכרון"
+      data-no-reorder=""
+    >
+      <div ref={screen} className="tile-screen" />
+      <button
+        type="button"
+        className="tile-button camera-shortcut-return"
+        aria-label="סגור הקלטות"
+        title="חזרה לשידור חי"
+        onClick={leave}
+      >
+        <Icon name="camera" />
+      </button>
+      <button
+        type="button"
+        className="archive-timeline-trigger"
+        aria-label="ציר הקלטות"
+        aria-controls={'camera-timeline-' + id}
+        aria-expanded="false"
+        onClick={() => binding.current?.presentation.toggleTimeline()}
+      />
     </section>
   );
 }
