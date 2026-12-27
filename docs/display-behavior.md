@@ -21,6 +21,10 @@ Navigation from a hydrated Home page to Camera carries only the two supported pa
 
 The same file holds one scale for text (`--text-2xs` to `--text-4xl`, 10 to 24px), weight (`--weight-medium` to `--weight-bold`) and corners (`--radius-xs` to `--radius-pill`). Only sizes of 28px or more, fluid sizes (`clamp`, `em`), circles and the corners of a drawing keep a value of their own; `tests/presentation-assets.test.mjs` rejects any other. The scale is in `rem`, so text follows the text size that the browser is set to. Spacing has no scale: the dense screens of the cameras and of Dreame were tuned one by one. The typeface of every page is Heebo, under the name `--font`. Its two files lie beside `presentation.css` on every server, and browsers keep them for a week. `cloud-web/site.css` declares it again, because the cloud site does not load the shared style sheet. Only the clocks of the recordings use a monospaced font.
 
+## Questions before an action
+
+The frame of the cloud site is sandboxed without `allow-modals`, so a browser suppresses `confirm()` there and answers no. A question before an action that the gateway allows is therefore part of the page. `useConfirmation` in `shared/ui/react` asks it for the management page, Lighting and AirCare, and its style is in `shared/ui/presentation.css`, which every page loads.
+
 ## Screen readers and the keyboard
 
 `tests/accessibility.test.mjs` opens every screen in `tests/screens.mjs` in Edge, light and dark, at desktop and phone width. It refuses a broken rule of axe-core (WCAG 2.2 A and AA, and its best practices), a control that the Tab key reaches outside the screen, and a focus that cannot be seen. It also opens each menu, dialog and page that those screens offer without sending anything to a device. A new screen is added to `tests/screens.mjs`. axe-core cannot measure the contrast of text over a gradient or an image, and no check here replaces listening to a page with a real screen reader.

@@ -1,3 +1,4 @@
+import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
 import { weekOrder, weekdayNames } from '../../../shared/ui/react/WeekdayPicker.tsx';
 import { clock, status } from './contracts.ts';
 import type { Overview, Rule, Schedule } from './contracts.ts';
@@ -23,6 +24,7 @@ export function Schedules({
   mutate: (path: string, method: string, body: unknown, feedback: string) => Promise<unknown>;
   save: (body: Rule) => void;
 }) {
+  const { ask, confirmation } = useConfirmation();
   return (
     <section className="screen">
       <article className="panel">
@@ -95,8 +97,8 @@ export function Schedules({
                   </button>
                   <button
                     disabled={disabled}
-                    onClick={() => {
-                      if (confirm('למחוק את התזמון ״' + item.name + '״?'))
+                    onClick={async () => {
+                      if (await ask('למחוק את התזמון ״' + item.name + '״?'))
                         void mutate('/schedules/' + item.id, 'DELETE', undefined, 'התזמון נמחק');
                     }}
                   >
@@ -127,6 +129,7 @@ export function Schedules({
           close={() => edit(undefined)}
         />
       )}
+      {confirmation}
     </section>
   );
 }

@@ -342,8 +342,33 @@ async function assertPrimaryContrast(page, button) {
   }
 }
 
+/** Answers the question that the page itself asks. A native confirm() is never answered here. */
+async function answerQuestion(page, question, answer) {
+  const dialog = page.getByRole('dialog', { name: 'אישור פעולה' });
+  await dialog.getByText(question, { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: answer, exact: true }).click();
+  await dialog.waitFor({ state: 'hidden' });
+}
+
+/** Refuses to delete a schedule, and then deletes it. The page may be a frame of another page. */
+async function deleteLightingSchedule(page, actions) {
+  const [item] = lightingRules;
+  const question = 'למחוק את התזמון ״' + item.name + '״?';
+  const remove = page.locator('.row').filter({ hasText: item.name }).getByRole('button', { name: 'מחק', exact: true });
+  const before = actions.length;
+  await remove.click();
+  await answerQuestion(page, question, 'ביטול');
+  await remove.click();
+  await answerQuestion(page, question, 'אישור');
+  await page.locator('#notice').getByText('התזמון נמחק').waitFor();
+  assert.deepEqual(
+    actions.slice(before).map(({ method, path }) => ({ method, path })),
+    [{ method: 'DELETE', path: '/api/lighting/schedules/' + item.id }],
+    'only the agreed deletion is sent',
+  );
+}
+
 async function exerciseLighting(page, actions) {
-  page.on('dialog', dialog => dialog.accept());
   const button = name => page.getByRole('button', { name, exact: true });
   await page.getByLabel('צבע ההילה', { exact: true }).fill('#a126ce');
   await page.locator('#notice').getByText('מצב התאורה אומת').waitFor();
@@ -396,6 +421,7 @@ async function exerciseLighting(page, actions) {
   await page.locator('#notice').getByText('מצב התאורה נשמר').waitFor();
   assert.equal(actions.at(-1).path, '/api/lighting/profiles/capture');
   await profileRow.getByRole('button', { name: 'מחק' }).click();
+  await answerQuestion(page, 'למחוק את הפרופיל ״' + profile.name + '״?', 'אישור');
   await page.locator('#notice').getByText('הפרופיל נמחק').waitFor();
   assert.equal(actions.at(-1).method, 'DELETE');
 
@@ -415,6 +441,7 @@ async function exerciseLighting(page, actions) {
       end: record.end?.slice(0, 5) ?? null,
     });
   }
+  await deleteLightingSchedule(page, actions);
 
   await button('הגדרות').click();
   await page.getByText('טיימר בהתקן וברירת מחדל').click();
@@ -442,6 +469,7 @@ async function exerciseLighting(page, actions) {
   await page
     .locator('input[type=file]')
     .setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)) });
+  await answerQuestion(page, 'להחליף פרופילים ותזמונים מקומיים בנתוני הגיבוי?', 'אישור');
   await page.locator('#notice').getByText('הגיבוי שוחזר').waitFor();
   assert.deepEqual(actions.at(-1).body, saved);
 }
@@ -564,6 +592,9 @@ test(
     const key = await readFile(join(workspace, 'lan-key.pem'));
     const apps = ['lighting', 'switcher'];
     for (const app of apps) await run(process.execPath, ['scripts/build-device-web.mts', app, join(workspace, app)]);
+    // The cloud site shows the gateway in a frame from another origin. Its sandbox suppresses confirm().
+    const cloudPage = await readFile('cloud-web/index.html', 'utf8');
+    const sandbox = /<iframe id="gateway"[^>]* sandbox="([^"]+)"/.exec(cloudPage)[1];
     const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
     t.after(() => browser.close());
     for (const app of apps)
@@ -624,6 +655,12 @@ test(
               return json({ version: 1, devices: [plug], profiles: [profile], schedules: lightingRules });
             return json({});
           }
+          if (path === '/cloud')
+            return res
+              .writeHead(200, { 'Content-Type': 'text/html' })
+              .end(
+                `<iframe src="${url.searchParams.get('app')}" sandbox="${sandbox}" width="350" height="800"></iframe>`,
+              );
           const asset = path === '/' ? 'index.html' : path.slice(1);
           if (!/^(?:index\.html|assets\/[\w.-]+|lamp\.svg|lighting\.webmanifest)$/.test(asset))
             return res.writeHead(404).end();
@@ -796,6 +833,13 @@ test(
                   exact: false,
                 })
                 .waitFor();
+              if (app === 'lighting') {
+                const cloud = `http://127.0.0.1:${localPort}/cloud?app=` + encodeURIComponent(page.url());
+                await page.goto(cloud);
+                const frame = page.frameLocator('iframe');
+                await frame.getByRole('button', { name: 'תזמונים', exact: true }).click();
+                await deleteLightingSchedule(frame, actions);
+              }
             }
             assert.deepEqual(errors, []);
             await context.close();

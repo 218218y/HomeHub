@@ -1,4 +1,5 @@
 import { StatusLine } from '../../../shared/ui/react/StatusLine.tsx';
+import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
 import type { Action, Overview, Profile } from './contracts.ts';
 import { ProfileEditor } from './Editors.tsx';
 
@@ -34,6 +35,7 @@ export function Profiles({
   save: (body: Omit<Profile, 'id'>) => void;
   preview: (action: Action) => void;
 }) {
+  const { ask, confirmation } = useConfirmation();
   return (
     <section className="screen">
       <article className="panel">
@@ -94,8 +96,8 @@ export function Profiles({
                 </button>
                 <button
                   disabled={editDisabled}
-                  onClick={() => {
-                    if (confirm('למחוק את הפרופיל ״' + item.name + '״?'))
+                  onClick={async () => {
+                    if (await ask('למחוק את הפרופיל ״' + item.name + '״?'))
                       void mutate('/profiles/' + item.id, 'DELETE', undefined, 'הפרופיל נמחק');
                   }}
                 >
@@ -118,6 +120,7 @@ export function Profiles({
           preview={preview}
         />
       )}
+      {confirmation}
     </section>
   );
 }

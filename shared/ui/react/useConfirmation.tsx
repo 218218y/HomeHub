@@ -31,7 +31,7 @@ export function useConfirmation() {
     >
       <form method="dialog">
         <p>{question}</p>
-        <div className="service-actions">
+        <div className="confirmation-actions">
           <button className="button primary" value="confirm">
             אישור
           </button>

@@ -3,6 +3,8 @@ import registry from '../../config/apps.json';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
 import type { Reading } from '../../shared/ui/react/usePolling.ts';
 import { FloatingNotice, NoticeStack } from '../../shared/ui/react/FloatingNotice.tsx';
+import { useConfirmation } from '../../shared/ui/react/useConfirmation.tsx';
+import type { Ask } from '../../shared/ui/react/useConfirmation.tsx';
 import {
   labels,
   operationResult,
@@ -18,8 +20,6 @@ import {
 import type { AppStatus, JobStatus, MaintenanceJob, SystemBackup, SystemEvent, SystemStatus } from './system-client.ts';
 import { appLink } from './gateway-view.ts';
 import { SignedInDevices } from './signed-in-devices.tsx';
-import { useConfirmation } from './useConfirmation.tsx';
-import type { Ask } from './useConfirmation.tsx';
 import { useMaintenance } from './useMaintenance.ts';
 
 const date = (value: number | string | null) => (value ? new Date(value).toLocaleString('he-IL') : '—');

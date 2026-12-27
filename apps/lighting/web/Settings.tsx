@@ -1,6 +1,7 @@
 import { HomeShortcutSettings } from '../../../shared/ui/react/HomeShortcuts.tsx';
 import { downloadJson, jsonObject } from '../../../shared/ui/react/device-client.ts';
 import type { useOperation } from '../../../shared/ui/react/device-ui.tsx';
+import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
 import { api, result } from './contracts.ts';
 import type { Overview } from './contracts.ts';
 import { NativeTimer } from './NativeTimer.tsx';
@@ -23,6 +24,7 @@ export function Settings({
   operation: ReturnType<typeof useOperation>;
   mutate: (path: string, method: string, body: unknown, feedback: string) => Promise<unknown>;
 }) {
+  const { ask, confirmation } = useConfirmation();
   return (
     <section className="panel">
       <h2>הגדרות</h2>
@@ -96,10 +98,10 @@ export function Settings({
             type="file"
             accept=".json,application/json"
             disabled={editDisabled}
-            onChange={e => {
+            onChange={async e => {
               const file = e.target.files?.[0];
               e.target.value = '';
-              if (!file || !confirm('להחליף פרופילים ותזמונים מקומיים בנתוני הגיבוי?')) return;
+              if (!file || !(await ask('להחליף פרופילים ותזמונים מקומיים בנתוני הגיבוי?'))) return;
               void operation.perform(async () => {
                 if (file.size > 256 * 1024) throw new Error('קובץ הגיבוי גדול מדי');
                 await api('/backup', jsonObject, 'POST', JSON.parse(await file.text()));
@@ -126,8 +128,8 @@ export function Settings({
             readonly ||
             !data?.device?.commands.some(item => item === 'set_default' || item === 'bg_set_default')
           }
-          onClick={() => {
-            if (data?.device && confirm('לשמור בהתקן את מצב הערוצים הדולקים לאחר חזרת החשמל?'))
+          onClick={async () => {
+            if (data?.device && (await ask('לשמור בהתקן את מצב הערוצים הדולקים לאחר חזרת החשמל?')))
               void operation.perform(
                 () => api('/devices/' + data.device!.id + '/power-on-default', result, 'POST'),
                 describe,
@@ -141,6 +143,7 @@ export function Settings({
         <summary>פרופילים ותזמונים מהאפליקציה המקורית</summary>
         <p>אפשר להפעיל פרופיל באפליקציה המקורית ולשמור את המצב כאן. תזמונים מקוריים מנוהלים באפליקציה שבה נוצרו.</p>
       </details>
+      {confirmation}
     </section>
   );
 }

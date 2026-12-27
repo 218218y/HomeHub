@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
 import { gatewayDevice } from './gateway-view.ts';
-import type { Ask } from './useConfirmation.tsx';
+import type { Ask } from '../../shared/ui/react/useConfirmation.tsx';
 import { readDevices, refreshTime, removeDevice } from './system-client.ts';
 import type { SignedInDevice } from './system-client.ts';
 

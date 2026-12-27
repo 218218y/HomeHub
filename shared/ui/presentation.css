@@ -91,6 +91,14 @@ html {
 }
 html { background-color: var(--page); color: var(--text); font-family: var(--font); }
 html[data-presentation] body { margin: 0; min-height: 100vh; }
+/* The question of react/useConfirmation.tsx. Each application gives the buttons its own look. */
+.confirmation {
+  inline-size: fit-content; max-inline-size: min(90vw, 26rem); padding: 1.1rem; border: 1px solid var(--edge);
+  border-radius: var(--radius-3xl); background: var(--surface); color: var(--text);
+}
+.confirmation::backdrop { background: #101417b8; }
+.confirmation p { margin-block: 1rem; color: inherit; overflow-wrap: anywhere; }
+.confirmation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
 @media (min-width: 380px) {
   html[data-presentation]:not(:has(:fullscreen)) { scrollbar-gutter: stable; }
 }
