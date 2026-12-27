@@ -147,6 +147,7 @@ const policy = {
 } satisfies Record<string, AppPolicy>;
 
 export type LanApp = keyof typeof policy;
+export type GatewayTarget = LanApp | 'hub';
 export type Account = { apps: readonly string[]; role: 'view' | 'control' };
 export const lanApps = Object.keys(policy) as LanApp[];
 const isLanApp = (id: string | undefined): id is LanApp => id !== undefined && Object.hasOwn(policy, id);
@@ -198,5 +199,39 @@ export function appPolicy(path: string, method: string | undefined, account: Acc
         const parsed = pattern.exec(upstream);
         return parsed !== null && (!validate || validate(parsed));
       });
-  return allowed ? { id, upstream, spec } : null;
+  return allowed ? { id: id as GatewayTarget, mount: lanPath(id), upstream, spec } : null;
+}
+
+// The management page of the Hub, at the same addresses as on the home computer itself. It
+// starts, stops and restores every application, so only an account that controls all of them has it.
+export const managementPage = '/manage/';
+const system = '/api/v1/system/';
+const operationId = '[a-f0-9]{32}';
+const componentName = '[a-z][a-z0-9-]{0,31}';
+const management: AppPolicy = {
+  page: managementPage,
+  headers: ['x-homehub-client', 'prefer', 'idempotency-key'],
+  read: [
+    route(managementPage),
+    route('/assets/(?:manage\\.(?:css|js)|floating-notice\\.css|presentation\\.js|theme\\.js|hub-[\\w-]{8,32}\\.js)'),
+    route(
+      system + '(?:status|events|support|backups|devices|cluster/configuration|operations(?:/' + operationId + ')?)',
+    ),
+  ],
+  control: [
+    route(system + 'backups', 'POST'),
+    route(system + 'backups/' + operationId + '/' + componentName + '/restore', 'POST'),
+    route(system + 'apps/' + componentName + '/(?:start|stop|restart|rollback)', 'POST'),
+    route(system + 'devices/' + operationId + '/remove', 'POST'),
+  ],
+};
+export const mayManage = (account: Account) =>
+  account.role === 'control' && lanApps.every(id => account.apps.includes(id));
+
+export function managementPolicy(path: string, method: string | undefined, account: Account) {
+  if (!method || !mayManage(account)) return null;
+  const allowed = [...management.read, ...management.control].some(
+    ([pattern, methods]) => methods.includes(method) && pattern.test(path),
+  );
+  return allowed ? { id: 'hub' as GatewayTarget, mount: '', upstream: path, spec: management } : null;
 }

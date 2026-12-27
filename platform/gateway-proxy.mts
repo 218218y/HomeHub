@@ -1,8 +1,7 @@
 import { cloudFramePolicy } from './cloud-origin.mts';
 import { request } from 'node:http';
 import { pipeline } from 'node:stream/promises';
-import { cookieValue } from './gateway-access.mts';
-import { lanPath } from './gateway-policy.mts';
+import { cookieValue, sessionDevice } from './gateway-access.mts';
 import { requestHeader } from './request-log.mts';
 import { relayWebSocket } from './upstream-websocket.mts';
 
@@ -58,7 +57,7 @@ function applicationCookie(source: import('node:http').IncomingHttpHeaders, name
 }
 
 function scopedCookie(cookie: string, target: Target) {
-  return '__Secure-hh-' + cookie + '; Path=' + lanPath(target.id) + '/; Secure; HttpOnly; SameSite=Strict';
+  return '__Secure-hh-' + cookie + '; Path=' + target.mount + '/; Secure; HttpOnly; SameSite=Strict';
 }
 
 function openApplicationSession(target: Target, signal: AbortSignal) {
@@ -91,10 +90,10 @@ function responseHeaders(source: import('node:http').IncomingHttpHeaders, target
   if (source['x-homehub-dispatch'] === 'none') headers['x-homehub-dispatch'] = 'none';
   if (source.location) {
     const destination = new URL(source.location, target.origin);
-    if (destination.origin === settings.homeOrigin) headers.location = '/';
-    else if (destination.origin === target.origin && destination.pathname.startsWith('/')) {
-      headers.location = lanPath(target.id) + destination.pathname + destination.search + destination.hash;
-    } else throw new Error('Unexpected upstream redirect');
+    if (destination.origin === target.origin && destination.pathname.startsWith('/')) {
+      headers.location = target.mount + destination.pathname + destination.search + destination.hash;
+    } else if (destination.origin === settings.homeOrigin) headers.location = '/';
+    else throw new Error('Unexpected upstream redirect');
   }
   const cookie = applicationCookie(source, target.spec.cookie);
   if (cookie) headers['set-cookie'] = scopedCookie(cookie, target);
@@ -143,7 +142,7 @@ export async function forwardHttp(
   res: import('node:http').ServerResponse,
   target: Target,
   settings: ProxySettings,
-  session: { account: { role: string } },
+  session: { id: string; account: { role: string } },
   fail: (status: 401 | 502) => void,
   stillCurrent: () => boolean,
 ) {
@@ -229,7 +228,12 @@ export async function forwardHttp(
             '</head>',
             '<meta name="homehub-gateway-role" content="' +
               (session.account.role === 'control' ? 'control' : 'view') +
-              '"></head>',
+              '">' +
+              // The name of this browser in the list of signed-in devices.
+              (target.id === 'hub'
+                ? '<meta name="homehub-gateway-device" content="' + sessionDevice(session.id) + '">'
+                : '') +
+              '</head>',
           );
           res.writeHead(response.statusCode ?? 502, headers).end(body);
         } else {

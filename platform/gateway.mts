@@ -3,11 +3,18 @@ import { readFile } from 'node:fs/promises';
 import type { ServerOptions } from 'node:https';
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
-import type { Account, LanApp } from './gateway-policy.mts';
+import type { Account, GatewayTarget, LanApp } from './gateway-policy.mts';
 import { gatewayTls, sessionCookie, sessionAge } from './gateway-access.mts';
 import { gatewayBinding, gatewayPath } from './gateway-network.mts';
 import type { GatewayScope } from './gateway-network.mts';
-import { appPolicy, canonicalAppPage, refusalReason } from './gateway-policy.mts';
+import {
+  appPolicy,
+  canonicalAppPage,
+  managementPage,
+  managementPolicy,
+  mayManage,
+  refusalReason,
+} from './gateway-policy.mts';
 import { portalPage, style, script } from './gateway-page.mts';
 import { gatewayDashboardApi } from './web-ui-release.mts';
 import { cloudFramePolicy } from './cloud-origin.mts';
@@ -47,7 +54,7 @@ interface Access {
   track(session: Session, stream: ServerResponse | Duplex, close: () => void): boolean;
 }
 interface Resources {
-  target(id: LanApp): string | null | Promise<string | null>;
+  target(id: GatewayTarget): string | null | Promise<string | null>;
   status(ids: readonly LanApp[]): unknown;
   webUi?: {
     selection(): Promise<string | undefined>;
@@ -359,6 +366,9 @@ export async function listenGateway(
             ? fail(cookie)
             : send(res, 200, 'application/json', '{"ok":true}', { 'Set-Cookie': cookie });
         }
+        // After a sign-out this address, unlike an application, is what the browser reloads: show the login.
+        if (!session && safe(req.method) && url.pathname === managementPage)
+          return send(res, 302, 'text/plain', '', { Location: '/' });
         if (!session) return fail(401);
         if (req.method === 'POST' && url.pathname === '/logout' && req.headers['x-homehub-lan'] === 'portal') {
           try {
@@ -371,12 +381,19 @@ export async function listenGateway(
         if (safe(req.method) && url.pathname === '/api/v1/status') {
           const apps = await resources.status(session.account.apps);
           if (!stillCurrent(req, session)) return fail(401);
-          const body = JSON.stringify({ apiVersion: gatewayDashboardApi, role: session.account.role, apps });
+          const body = JSON.stringify({
+            apiVersion: gatewayDashboardApi,
+            role: session.account.role,
+            manage: mayManage(session.account),
+            apps,
+          });
           return send(res, 200, 'application/json', req.method === 'HEAD' ? '' : body);
         }
         const canonical = safe(req.method) ? canonicalAppPage(url.pathname, session.account) : null;
         if (canonical) return send(res, 302, 'text/plain', '', { Location: canonical + url.search });
-        const match = appPolicy(url.pathname, req.method, session.account);
+        const match =
+          appPolicy(url.pathname, req.method, session.account) ??
+          managementPolicy(url.pathname, req.method, session.account);
         if (!match) {
           const reason = refusalReason(url.pathname, req.method, session.account);
           return reason

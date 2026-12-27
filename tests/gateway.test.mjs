@@ -2635,8 +2635,145 @@ test('An application page renews the login together with its own cookie, once', 
   assert.deepEqual((await cookies('/api/v1/status')).cookies, [], 'renewed already');
   await access.end(undefined);
   assert.ok(JSON.parse(await fs.readFile(file, 'utf8')).sessions[0].expires > Date.now() + 364 * 86400000);
-  // The list and the removal belong to the home computer alone.
+  // The list and the removal belong to an account that controls everything.
   assert.equal((await cookies('/api/v1/system/devices')).code, 403);
+});
+
+test('The management page passes the gateway only for an account that controls every application', async t => {
+  let gateway, access, hub;
+  const dir = await testWorkspace(t, 'gateway-management', () => {
+    access?.shutdown();
+    gateway?.closeAllConnections();
+    gateway?.close();
+    hub?.closeAllConnections();
+    hub?.close();
+  });
+  const ca = await testCertificate(dir);
+  access = await gatewayAccess(dir);
+  const seen = [];
+  hub = createServer((req, res) => {
+    seen.push({ method: req.method, url: req.url, headers: req.headers });
+    if (req.url === '/manage/')
+      return res
+        .writeHead(200, { 'Content-Type': 'text/html', 'Content-Security-Policy': "default-src 'none'" })
+        .end('<html><head></head></html>');
+    res
+      .writeHead(req.method === 'POST' ? 202 : 200, {
+        'Content-Type': 'application/json',
+        Location: '/api/v1/system/operations/' + 'b'.repeat(32),
+      })
+      .end('{}');
+  });
+  hub.listen(0, '127.0.0.1');
+  await once(hub, 'listening');
+  const local = 'http://127.0.0.1:' + hub.address().port;
+  const settings = {
+    address: '127.0.0.1',
+    hostname: 'localhost',
+    port: 0,
+    origin: '',
+    homeOrigin: local,
+    cloudOrigin: 'https://home.example.test',
+    accepts: peer => peer === '127.0.0.1',
+  };
+  gateway = await listenGateway(settings, dir, access, {
+    target: id => (id === 'hub' ? local : null),
+    status: () => [],
+  });
+  settings.origin = 'https://localhost:' + gateway.address().port;
+  const send = (path, token, method = 'GET', headers = {}) =>
+    new Promise((resolve, reject) => {
+      const cookie = token && { Cookie: '__Host-homehub-lan=' + token };
+      const options = { ca, family: 4, agent: false, method, headers: { ...cookie, ...headers } };
+      const req = request(settings.origin + path, options, res => {
+        const chunks = [];
+        res.on('data', chunk => chunks.push(chunk));
+        res.on('end', () =>
+          resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks).toString() }),
+        );
+      });
+      req.on('error', reject);
+      req.end();
+    });
+  const sign = async (name, role, apps) => {
+    const { accessKey } = await access.update('set', name, role, apps);
+    return access.login(name, accessKey, '127.0.0.1', gatewayBinding(settings), true);
+  };
+  const owner = await sign('household', 'control', 'all');
+  const restart = '/api/v1/system/apps/camera/restart';
+  const operator = { Origin: settings.origin, 'X-HomeHub-Client': 'management', Prefer: 'respond-async' };
+  for (const [name, role, apps] of [
+    ['viewer', 'view', 'all'],
+    ['partial', 'control', 'camera,climate'],
+  ]) {
+    const token = await sign(name, role, apps);
+    assert.equal(JSON.parse((await send('/api/v1/status', token)).body).manage, false, name);
+    for (const path of ['/manage/', '/assets/manage.js', '/api/v1/system/status', '/api/v1/system/devices'])
+      assert.equal((await send(path, token)).status, 403, name + ' ' + path);
+    assert.equal((await send(restart, token, 'POST', operator)).status, 403, name);
+  }
+  // Without a login the page leads to the login, and nothing else says anything.
+  const guest = await send('/manage/');
+  assert.deepEqual([guest.status, guest.headers.location], [302, '/']);
+  assert.equal((await send('/api/v1/system/status')).status, 401);
+  assert.equal((await send(restart, undefined, 'POST', operator)).status, 401);
+  assert.equal(seen.length, 0, 'the Hub was not asked');
+
+  assert.equal(JSON.parse((await send('/api/v1/status', owner)).body).manage, true);
+  const page = await send('/manage/', owner);
+  assert.equal(page.status, 200);
+  assert.match(page.headers['content-security-policy'], /frame-ancestors 'self' https:\/\/home\.example\.test/);
+  const [device] = access.devices([]).filter(entry => entry.account === 'household');
+  assert.ok(page.body.includes('<meta name="homehub-gateway-role" content="control">'));
+  assert.ok(page.body.includes('<meta name="homehub-gateway-device" content="' + device.id + '">'));
+  assert.ok(!page.body.includes(owner));
+  // An operation reaches the Hub as its own page would send it, and never without this origin.
+  const key = 'f'.repeat(32);
+  const accepted = await send(restart, owner, 'POST', { ...operator, 'Idempotency-Key': key });
+  assert.equal(accepted.status, 202);
+  assert.equal(accepted.headers.location, '/api/v1/system/operations/' + 'b'.repeat(32));
+  const { headers } = seen.at(-1);
+  assert.deepEqual(
+    [headers.origin, headers['x-homehub-client'], headers.prefer, headers['idempotency-key'], headers.cookie],
+    [local, 'management', 'respond-async', key, undefined],
+  );
+  const count = seen.length;
+  for (const origin of [undefined, settings.cloudOrigin, 'https://evil.example'])
+    assert.equal(
+      (await send(restart, owner, 'POST', { ...operator, ...(origin ? { Origin: origin } : { Origin: '' }) })).status,
+      403,
+    );
+  for (const path of ['/api/v1/shortcuts/camera', '/api/v1/system/apps', '/cameras', '/manage', '/assets/home.js'])
+    assert.equal((await send(path, owner)).status, 403, path);
+  assert.equal(seen.length, count);
+});
+
+test('A refused login says whose key is needed and how to make another', async () => {
+  const { portalPage } = await import('../platform/gateway-page.mts');
+  for (const [scope, computer] of [
+    ['this-pc', 'מחשב זה'],
+    ['tailnet', 'מחשב הבית'],
+    [undefined, 'מחשב הבית'],
+  ]) {
+    const page = portalPage(undefined, undefined, scope);
+    assert.match(page, new RegExp('<div id="login-help" hidden><p>[^<]*המפתח של ' + computer));
+    assert.match(page, /lan-account set household control all/);
+    assert.match(page, /<a id="manage"[^>]* aria-label="ניהול מערכת"[^>]* hidden>/);
+  }
+  const views = [];
+  let code = 401;
+  const session = createPortalSession({
+    read: async () => null,
+    mutate: async () => code,
+    render: view => views.push(view),
+  });
+  await session.resume();
+  await session.action('login', {});
+  assert.equal(views.at(-1).refused, true);
+  assert.match(views.at(-1).message, /מפתח הגישה/);
+  code = 429;
+  await session.action('login', {});
+  assert.equal(views.at(-1).refused, false);
 });
 
 test('One device is removed from the home computer without touching the others', async t => {
@@ -2951,6 +3088,7 @@ const { createPortalSession, decodePortalStatus } = await import('../platform/po
 const validPortalStatus = () => ({
   apiVersion: 1,
   role: 'control',
+  manage: false,
   apps: [
     { id: 'camera', label: 'Camera', status: 'ready', available: true, url: '/apps/camera/cameras/' },
     { id: 'lighting', label: 'Lighting', status: 'degraded', available: false, url: '/apps/lighting/' },
@@ -2967,6 +3105,8 @@ const deferred = () => {
 test('portal status decoder rejects unsafe routes, duplicate IDs and malformed permission data', () => {
   const status = validPortalStatus();
   assert.deepEqual(decodePortalStatus(status), status);
+  assert.equal(decodePortalStatus({ ...status, manage: true }).manage, true);
+  assert.equal(decodePortalStatus({ ...status, manage: 'yes' }).manage, false);
   for (const value of [
     null,
     { ...status, role: 'admin' },
@@ -3135,7 +3275,17 @@ test('portal page wiring does not publish a login completed after pagehide until
   let reads = 0;
   const loginReply = deferred();
   const nodes = new Map(
-    ['#theme', '#login', '#logout', '#gateway-route', '#notice', '#apps', '#home-shortcuts'].map(id => [
+    [
+      '#theme',
+      '#login',
+      '#login-help',
+      '#manage',
+      '#logout',
+      '#gateway-route',
+      '#notice',
+      '#apps',
+      '#home-shortcuts',
+    ].map(id => [
       id,
       {
         hidden: true,
@@ -3200,7 +3350,17 @@ test('portal reports a failed signed dashboard load without switching versions o
   const { script } = await import('../platform/gateway-page.mts');
   const portal = await import('../platform/portal-session.mjs');
   const nodes = new Map(
-    ['#theme', '#login', '#logout', '#gateway-route', '#notice', '#apps', '#home-shortcuts'].map(id => [
+    [
+      '#theme',
+      '#login',
+      '#login-help',
+      '#manage',
+      '#logout',
+      '#gateway-route',
+      '#notice',
+      '#apps',
+      '#home-shortcuts',
+    ].map(id => [
       id,
       {
         hidden: true,

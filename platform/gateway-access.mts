@@ -17,6 +17,8 @@ const day = 24 * 60 * 60 * 1000;
 /** How long a remembered device may stay unused. Browsers keep a cookie for 400 days at most. */
 const rememberedLifetime = 365 * day;
 const maxSessions = 128;
+/** How the list of signed-in devices names a session: neither its token nor its whole digest. */
+export const sessionDevice = (id: string) => id.slice(0, 32);
 export const sessionAge = (remember: boolean) => (remember ? rememberedLifetime : lifetime) / 1000;
 const cookieName = '__Host-homehub-lan';
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -452,7 +454,7 @@ export async function gatewayAccess(directory: string) {
       .filter(session => session.expires > Date.now())
       .sort((a, b) => (b.seen ?? 0) - (a.seen ?? 0))
       .map(session => ({
-        id: session.id.slice(0, 32),
+        id: sessionDevice(session.id),
         account: session.name,
         device: session.device,
         address: session.peer,
@@ -465,7 +467,7 @@ export async function gatewayAccess(directory: string) {
   }
   /** Sign one device out from the home computer. Its open streams close at once. */
   async function remove(device: string) {
-    const session = [...sessions.values()].find(({ id }) => id.slice(0, 32) === device);
+    const session = [...sessions.values()].find(({ id }) => sessionDevice(id) === device);
     if (!session) throw new Error('LAN device not found');
     await end(session.id);
     return { removed: device };

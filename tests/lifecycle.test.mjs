@@ -554,8 +554,8 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       });
       await page.locator('#signed-in-devices').getByText('Edge · Windows').waitFor();
       await assertNoHorizontalOverflow(page);
-      page.once('dialog', dialog => dialog.accept());
       await page.getByRole('button', { name: 'הסר את Chrome · Android' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'אישור' }).click();
       await page.locator('#signed-in-devices').getByText('Chrome · Android').waitFor({ state: 'detached' });
       assert.equal(await page.locator('#signed-in-devices li').count(), 1);
       let invalid = true;
@@ -715,7 +715,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       assert.equal(await page.locator('#login').isVisible(), false);
       assert.equal(await page.locator('#apps .app-card').count(), gatewayApps.length);
       await page.locator('#home-shortcuts .home-shortcut-heading').waitFor();
-      assert.equal(await page.locator('a[href="/manage/"]').count(), 0);
+      assert.equal(await page.locator('a[href="/manage/"]').isVisible(), false, 'a view account does not manage');
       const bundle = await page.request.get(settings.origin + '/assets/gateway-home.js');
       assert.equal(bundle.status(), 200);
       assert.match(bundle.headers()['content-type'], /^text\/javascript/);
@@ -889,6 +889,22 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       await page.goto(settings.origin);
       await page.locator('#home-shortcuts .home-shortcut[data-app="climate"]').waitFor();
       await other.close();
+      // An account that controls every application manages the system from here as well.
+      const owner = await access.update('set', 'test-owner', 'control', 'all');
+      const manager = await browser.newPage({ ignoreHTTPSErrors: true });
+      await manager.goto(settings.origin);
+      await manager.locator('#account').fill(owner.name);
+      await manager.locator('#key').fill(owner.accessKey);
+      await manager.locator('#login button').click();
+      await manager.getByRole('link', { name: 'ניהול מערכת' }).click();
+      await manager.waitForURL(settings.origin + '/manage/');
+      await manager.locator('#services [data-app="camera"][data-state="ready"]').waitFor();
+      assert.equal(
+        await manager.locator('#services [data-app="camera"] h3 a').getAttribute('href'),
+        lanPage('camera'),
+        'its links stay on this address',
+      );
+      await manager.close();
       await access.update('revoke', credentials.name);
       const revoked = await page.request.get(settings.origin + '/api/v1/status', { failOnStatusCode: false });
       assert.equal(revoked.status(), 401);

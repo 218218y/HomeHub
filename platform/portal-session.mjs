@@ -1,8 +1,8 @@
 // @ts-check
 // Browser-side session lifecycle. Authorization itself remains on the Gateway.
 /** @typedef {{id:string, label:string, status:string, available:boolean, url:string}} PortalApp */
-/** @typedef {{apiVersion:1, role:'view'|'control', apps:PortalApp[]}} PortalStatus */
-/** @typedef {{kind:'loading'|'guest'|'unavailable'|'mutating'|'logoutFailed'|'suspended', message:string, operation?:'login'|'logout', canLogout?:boolean} | {kind:'authenticated', status:PortalStatus}} PortalView */
+/** @typedef {{apiVersion:1, role:'view'|'control', manage:boolean, apps:PortalApp[]}} PortalStatus */
+/** @typedef {{kind:'loading'|'guest'|'unavailable'|'mutating'|'logoutFailed'|'suspended', message:string, operation?:'login'|'logout', canLogout?:boolean, refused?:boolean} | {kind:'authenticated', status:PortalStatus}} PortalView */
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 /** @param {unknown} value @returns {PortalStatus} */
@@ -45,7 +45,7 @@ export function decodePortalStatus(value) {
     seen.add(row.id);
     apps.push({ id: row.id, label: row.label, status: row.status, available: row.available, url: row.url });
   }
-  return { apiVersion: 1, role: value.role, apps };
+  return { apiVersion: 1, role: value.role, manage: value.manage === true, apps };
 }
 
 /**
@@ -147,12 +147,15 @@ export function createPortalSession(io) {
         mayBeAuthenticated = false;
         publish({
           kind: 'guest',
+          refused: code === 401,
           message:
             code === 429
               ? 'המתינו לפני ניסיון נוסף.'
               : code === 503
                 ? 'לא ניתן לשמור את ההתחברות במחשב. בדקו את שירות HomeHub.'
-                : 'הכניסה נכשלה.',
+                : code === 401
+                  ? 'שם החשבון או מפתח הגישה אינם נכונים.'
+                  : 'הכניסה נכשלה.',
         });
       }
     } catch {

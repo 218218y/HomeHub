@@ -9,7 +9,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { appPolicy, lanApps, lanPath } from '../platform/gateway-policy.mts';
+import { appPolicy, lanApps, lanPath, managementPolicy } from '../platform/gateway-policy.mts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const source = path => readFile(join(root, path), 'utf8');
@@ -357,6 +357,50 @@ test('every declared route gets exactly the gateway access that was decided for 
       }
     }
   }
+});
+
+const hubRoutes = {
+  // An account that controls every application, and nobody else.
+  manage: [
+    'GET /manage/',
+    'GET /api/v1/system/status',
+    'GET /api/v1/system/cluster/configuration',
+    'GET /api/v1/system/events',
+    'GET /api/v1/system/support',
+    'GET /api/v1/system/backups',
+    'POST /api/v1/system/backups',
+    'GET /api/v1/system/devices',
+    'POST /api/v1/system/devices/{job}/remove',
+    'GET /api/v1/system/operations',
+    'GET /api/v1/system/operations/{job}',
+    ...['start', 'stop', 'restart', 'rollback'].map(action => 'POST /api/v1/system/apps/camera/' + action),
+    'POST /api/v1/system/backups/{job}/camera/restore',
+  ],
+  // The gateway has a home page, addresses and shortcuts of its own.
+  local: ['GET /', 'GET /health', 'GET /api/v1/system/apps', 'GET /cameras', 'GET /api/v1/shortcuts/camera'],
+};
+
+test('the Hub serves only its management page through the gateway, to an account that controls everything', async () => {
+  const owner = { apps: lanApps, role: 'control' };
+  const others = [
+    { apps: lanApps, role: 'view' },
+    { apps: lanApps.slice(1), role: 'control' },
+    { apps: [], role: 'control' },
+  ];
+  for (const [decision, entries] of Object.entries(hubRoutes))
+    for (const entry of entries) {
+      const [method, template] = entry.split(' ');
+      const path = template.replace('{job}', 'a'.repeat(32));
+      assert.equal(Boolean(managementPolicy(path, method, owner)), decision === 'manage', entry);
+      for (const account of others) assert.equal(managementPolicy(path, method, account), null, entry);
+      for (const other of ['PUT', 'PATCH', 'DELETE']) assert.equal(managementPolicy(path, other, owner), null, entry);
+    }
+  // A new fixed address of the Hub needs a decision here.
+  const listed = new Set(Object.values(hubRoutes).flatMap(entries => entries.map(entry => entry.split(' ')[1])));
+  const server = await source('hub/server.mts');
+  const fixed = [...server.matchAll(/\bpath === '(\/(?:api|health)[^']*)'/g)].map(match => match[1]);
+  assert.ok(fixed.length >= 8, 'the Hub routes changed shape');
+  for (const path of fixed) assert.ok(listed.has(path), 'undecided Hub path ' + path);
 });
 
 const declared = app => Object.values(routes[app]).flat().sort();

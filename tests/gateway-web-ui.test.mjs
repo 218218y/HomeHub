@@ -123,6 +123,7 @@ test(
     assert.deepEqual(JSON.parse((await send('/api/v1/status', { headers })).bytes), {
       apiVersion: 1,
       role: 'view',
+      manage: false,
       apps: [],
     });
     assert.deepEqual(

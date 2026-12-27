@@ -16,7 +16,10 @@ import {
   validId,
 } from './system-client.ts';
 import type { AppStatus, JobStatus, MaintenanceJob, SystemBackup, SystemEvent, SystemStatus } from './system-client.ts';
+import { appLink } from './gateway-view.ts';
 import { SignedInDevices } from './signed-in-devices.tsx';
+import { useConfirmation } from './useConfirmation.tsx';
+import type { Ask } from './useConfirmation.tsx';
 import { useMaintenance } from './useMaintenance.ts';
 
 const date = (value: number | string | null) => (value ? new Date(value).toLocaleString('he-IL') : '—');
@@ -165,6 +168,7 @@ function ComponentPanel({
   app,
   disabled,
   freshness,
+  ask,
   submit,
 }: {
   id: string;
@@ -172,6 +176,7 @@ function ComponentPanel({
   app?: AppStatus;
   disabled: boolean;
   freshness: Reading<unknown>['freshness'];
+  ask: Ask;
   submit: (action: Action) => void;
 }) {
   const allowed = {
@@ -185,7 +190,7 @@ function ComponentPanel({
     <article data-app={id} data-state={state} className="system-panel">
       <div className="panel-title">
         <h3>
-          <a href={app?.url}>{app?.label ?? label}</a>
+          <a href={app && appLink(app)}>{app?.label ?? label}</a>
         </h3>
         <span className="status-text">
           {app ? labels[app.status] : state === 'loading' ? 'בודק מצב…' : 'מצב לא זמין'}
@@ -211,8 +216,8 @@ function ComponentPanel({
               className="button"
               type="button"
               disabled={disabled || !allowed[action]}
-              onClick={() => {
-                if (action === 'rollback' && !confirm('לחזור לגרסה הקודמת ולעותק הנתונים שנשמר איתה?')) return;
+              onClick={async () => {
+                if (action === 'rollback' && !(await ask('לחזור לגרסה הקודמת ולעותק הנתונים שנשמר איתה?'))) return;
                 submit(action);
               }}
             >
@@ -252,11 +257,13 @@ function BackupDetails({
   entry,
   apps,
   disabled,
+  ask,
   restore,
 }: {
   entry: SystemBackup;
   apps: AppStatus[];
   disabled: (app: AppStatus) => boolean;
+  ask: Ask;
   restore: (app: AppStatus) => void;
 }) {
   return (
@@ -288,8 +295,8 @@ function BackupDetails({
                 className="button"
                 type="button"
                 disabled={disabled(app)}
-                onClick={() => {
-                  if (confirm('לשחזר את ' + app.label + ' לגרסה ולנתונים שבגיבוי?')) restore(app);
+                onClick={async () => {
+                  if (await ask('לשחזר את ' + app.label + ' לגרסה ולנתונים שבגיבוי?')) restore(app);
                 }}
               >
                 שחזר {app.label}
@@ -377,6 +384,7 @@ export function Management() {
   const backups = usePolling(readBackups, refreshTime);
   const operations = usePolling(readOperations, refreshTime);
   const maintenance = useMaintenance(system.value?.operationClock === 1);
+  const { ask, confirmation } = useConfirmation();
   const status = system.value;
   const shadow = status?.cluster?.mode === 'shadow' ? status.cluster : null;
   const apps = status?.apps ?? [];
@@ -427,6 +435,7 @@ export function Management() {
           />
         ))}
       </NoticeStack>
+      {confirmation}
       {shadow && <ShadowPanel shadow={shadow} system={system} />}
       <section aria-labelledby="services-title">
         <h2 id="services-title">רכיבים</h2>
@@ -440,6 +449,7 @@ export function Management() {
               app={app}
               disabled={!app || disabled(app)}
               freshness={system.freshness}
+              ask={ask}
               submit={action => void maintenance.submit('apps/' + id + '/' + action, id)}
             />
           ))}
@@ -478,6 +488,7 @@ export function Management() {
                     entry={entry}
                     apps={apps}
                     disabled={app => backups.freshness !== 'current' || disabled(app)}
+                    ask={ask}
                     restore={app => void maintenance.submit('backups/' + entry.id + '/' + app.id + '/restore', app.id)}
                   />
                 </li>
@@ -485,7 +496,7 @@ export function Management() {
             </ul>
           )}
         </section>
-        <SignedInDevices />
+        <SignedInDevices ask={ask} />
         <EventsPanel events={events} />
         <OperationsPanel operations={operations} jobs={jobs} />
       </div>

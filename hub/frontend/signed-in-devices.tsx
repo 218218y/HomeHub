@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
+import { gatewayDevice } from './gateway-view.ts';
+import type { Ask } from './useConfirmation.tsx';
 import { readDevices, refreshTime, removeDevice } from './system-client.ts';
 import type { SignedInDevice } from './system-client.ts';
 
@@ -9,12 +11,23 @@ const name = (entry: SignedInDevice) => entry.device ?? 'דפדפן שלא זו�
 /** A page that is open asks for its status every few seconds. */
 const inUse = (entry: SignedInDevice) => entry.lastUsedAt !== null && Date.now() - Date.parse(entry.lastUsedAt) < 60000;
 
-function Device({ entry, busy, remove }: { entry: SignedInDevice; busy: boolean; remove: () => void }) {
+function Device({
+  entry,
+  busy,
+  own,
+  remove,
+}: {
+  entry: SignedInDevice;
+  busy: boolean;
+  own: boolean;
+  remove: () => void;
+}) {
   return (
     <li className="signed-in-device">
       <div>
         <strong>
           <bdi>{name(entry)}</bdi>
+          {own && ' (המכשיר הזה)'}
         </strong>
         <div>
           {[
@@ -27,7 +40,7 @@ function Device({ entry, busy, remove }: { entry: SignedInDevice; busy: boolean;
         <div>
           חשבון <bdi>{entry.account}</bdi> ·{' '}
           {entry.address === '127.0.0.1' ? (
-            'המחשב הזה'
+            'המחשב שמריץ את HomeHub'
           ) : (
             <>
               כתובת <bdi dir="ltr">{entry.address}</bdi>
@@ -50,7 +63,7 @@ function Device({ entry, busy, remove }: { entry: SignedInDevice; busy: boolean;
 }
 
 /** The browsers that are signed in to this computer's gateway, each with its own removal. */
-export function SignedInDevices() {
+export function SignedInDevices({ ask }: { ask: Ask }) {
   const reading = usePolling(readDevices, refreshTime);
   const [busy, setBusy] = useState<string>();
   const [removed, setRemoved] = useState<readonly string[]>([]);
@@ -58,9 +71,23 @@ export function SignedInDevices() {
   const devices = reading.value?.filter(entry => !removed.includes(entry.id));
 
   async function remove(entry: SignedInDevice) {
-    if (!confirm('להסיר את ' + name(entry) + '? המכשיר ינותק מיד, וכניסה נוספת תדרוש את מפתח הגישה.')) return;
+    const own = entry.id === gatewayDevice();
+    if (
+      !(await ask(
+        'להסיר את ' +
+          name(entry) +
+          (own ? ', המכשיר שבו אתם משתמשים כעת' : '') +
+          '? המכשיר ינותק מיד, וכניסה נוספת תדרוש את מפתח הגישה.',
+      ))
+    )
+      return;
     setBusy(entry.id);
     setFailure('');
+    if (own) {
+      // The answer is cut off together with the login. The home page shows which of the two it is now.
+      await removeDevice(entry.id).catch(() => {});
+      return location.replace('/');
+    }
     try {
       await removeDevice(entry.id);
       setRemoved(current => [...current, entry.id]);
@@ -88,7 +115,13 @@ export function SignedInDevices() {
         <ul className="system-feed" id="signed-in-devices">
           {!devices.length && <li>אין מכשירים שמחוברים למחשב הזה.</li>}
           {devices.map(entry => (
-            <Device key={entry.id} entry={entry} busy={busy !== undefined} remove={() => void remove(entry)} />
+            <Device
+              key={entry.id}
+              entry={entry}
+              busy={busy !== undefined}
+              own={entry.id === gatewayDevice()}
+              remove={() => void remove(entry)}
+            />
           ))}
         </ul>
       )}

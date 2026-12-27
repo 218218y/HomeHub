@@ -299,8 +299,8 @@ async function inspect(id: ComponentId, rows: PortRows) {
     target:
       !agent.shadow &&
       health.routable &&
-      componentSpec(registry, id).gateway !== false &&
-      group?.release.gatewayPath === 1 &&
+      // The Hub keeps its own addresses behind the gateway; an application must support a mounted path.
+      (id === 'hub' || (componentSpec(registry, id).gateway !== false && group?.release.gatewayPath === 1)) &&
       !coordinator.closing
         ? local(componentPort(registry, id))
         : null,
