@@ -223,6 +223,25 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
     );
     await rename(join(folder, 'aircare-schedule-cloud.tmp'), join(folder, 'aircare-schedule-cloud.json'));
     await schedulePanel.getByText('מסונכרן', { exact: true }).waitFor();
+    await schedulePanel.getByText('ממתין לאישור', { exact: false }).waitFor({ state: 'hidden' });
+    const scheduleWrites = [];
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/schedules'))
+        scheduleWrites.push(request.postDataJSON());
+    });
+    const question = schedulePanel.getByRole('dialog', { name: 'אישור פעולה' });
+    for (const answer of ['ביטול', 'אישור']) {
+      await schedulePanel.getByRole('button', { name: 'הסרה', exact: true }).click();
+      await question.getByText('להסיר את התזמון?', { exact: true }).waitFor();
+      await question.getByRole('button', { name: answer, exact: true }).click();
+      await question.waitFor({ state: 'hidden' });
+    }
+    await schedulePanel.getByText('הסרת תזמון ממתינה לאישור בענן.', { exact: true }).waitFor();
+    assert.deepEqual(
+      scheduleWrites.map(({ id, value }) => ({ id, value })),
+      [{ id: scheduleId, value: null }],
+      'only the agreed removal is sent',
+    );
     async function externalPM(value) {
       await writeFile(join(folder, 'external-pm25.tmp'), String(value));
       await rename(join(folder, 'external-pm25.tmp'), join(folder, 'external-pm25'));

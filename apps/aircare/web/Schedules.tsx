@@ -2,6 +2,7 @@ import { WeekdayPicker, weekOrder, weekdayNames } from '../../../shared/ui/react
 import { useCallback, useState } from 'react';
 import { array, bool, decode, num, object, str } from '../../../shared/ui/react/device-client.ts';
 import { useOperation } from '../../../shared/ui/react/device-ui.tsx';
+import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
 import { usePolling } from '../../../shared/ui/react/usePolling.ts';
 import { api, modeNames, type Device } from './contracts.ts';
 import { RangeControl, coverage } from './controls.tsx';
@@ -102,6 +103,26 @@ function scheduleSummary(value: ScheduleValue) {
   );
 }
 
+function RowButtons({ busy, edit, remove }: { busy: boolean; edit: () => void; remove: () => void }) {
+  const { ask, confirmation } = useConfirmation();
+  return (
+    <div className="schedule-buttons">
+      <button disabled={busy} onClick={edit}>
+        עריכה
+      </button>
+      <button
+        disabled={busy}
+        onClick={async () => {
+          if (await ask('להסיר את התזמון?')) remove();
+        }}
+      >
+        הסרה
+      </button>
+      {confirmation}
+    </div>
+  );
+}
+
 export function Schedules({ device, control }: { device: Device; control: boolean }) {
   const [epoch, setEpoch] = useState(0);
   const [draft, setDraft] = useState<{ row?: ScheduleRow; value: ScheduleValue }>();
@@ -172,19 +193,11 @@ export function Schedules({ device, control }: { device: Device; control: boolea
                 )}
               </div>
               {control && (
-                <div className="schedule-buttons">
-                  <button disabled={operation.busy} onClick={() => setDraft({ row, value: { ...row.value! } })}>
-                    עריכה
-                  </button>
-                  <button
-                    disabled={operation.busy}
-                    onClick={() => {
-                      if (window.confirm('להסיר את התזמון?')) void change(row, null);
-                    }}
-                  >
-                    הסרה
-                  </button>
-                </div>
+                <RowButtons
+                  busy={operation.busy}
+                  edit={() => setDraft({ row, value: { ...row.value! } })}
+                  remove={() => void change(row, null)}
+                />
               )}
             </div>
           ),
