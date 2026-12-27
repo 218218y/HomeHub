@@ -72,6 +72,40 @@ func TestCameraNumericSettingOptionsAreModelSpecific(t *testing.T) {
 	}
 }
 
+func TestDetectionControlsRespectTheCameraProfile(t *testing.T) {
+	for _, test := range []struct {
+		model     string
+		low, high int
+	}{
+		{"isa.camera.hlc7", 1, 3}, {"isa.camera.hlc9a", 1, 3},
+		{"chuangmi.camera.046c04", 0, 1}, {"chuangmi.camera.061a03", 0, 2},
+		{"mxiang.camera.c301", 0, 2}, {"mxiang.camera.moc006", 0, 2}, {"mxiang.camera.c500os", 0, 2},
+	} {
+		profile := cameraSettings(test.model)
+		if profile["detectionSensitivity"].Siid != 5 || profile["detectionSensitivity"].Piid != 3 || profile["alarmInterval"].Siid != 5 || profile["alarmInterval"].Piid != 2 {
+			t.Fatalf("unexpected detection properties on %s", test.model)
+		}
+		options := cameraSettingOptions(test.model, "detectionSensitivity")
+		if options[0] != (cameraOption{test.low, "low"}) || options[len(options)-1] != (cameraOption{test.high, "high"}) {
+			t.Fatalf("wrong sensitivity range on %s", test.model)
+		}
+		for _, value := range []int{-1, 0, 1, 2, 3, 4, 5, 10, 30, 31} {
+			raw := json.RawMessage(fmt.Sprint(value))
+			_, ok := parseCameraSetting(test.model, "detectionSensitivity", raw)
+			if ok != (value >= test.low && value <= test.high && !(test.model == "chuangmi.camera.061a03" && value == 1)) {
+				t.Fatalf("wrong sensitivity acceptance %s %d", test.model, value)
+			}
+			_, ok = parseCameraSetting(test.model, "alarmInterval", raw)
+			if ok != (value >= 1 && value <= 30) {
+				t.Fatalf("wrong alarm interval acceptance %d", value)
+			}
+		}
+	}
+	if writableCameraSetting("unknown.camera", "alarmInterval") || writableCameraSetting("unknown.camera", "detectionSensitivity") {
+		t.Fatal("unexpected model")
+	}
+}
+
 func TestCameraSettingsUseModelSpecificImageAndIndicatorProperties(t *testing.T) {
 	for _, item := range []struct {
 		model, setting string

@@ -1019,6 +1019,12 @@ impl DeviceSetting {
     }
 
     pub fn validate_robot(&self, robot: &dreame::Robot) -> anyhow::Result<()> {
+        if matches!(self, Self::SmartDrying { .. }) {
+            anyhow::ensure!(
+                !l20_station(robot),
+                "no independent smart drying control on this firmware"
+            );
+        }
         if matches!(self, Self::AutoEmptyMode { .. }) {
             anyhow::ensure!(
                 native_empty_policy(robot),
@@ -1085,7 +1091,21 @@ impl DeviceSetting {
         matches!(self, Self::Volume { .. } | Self::ChildLock { .. })
     }
 
+    pub fn command_for_robot(
+        &self,
+        robot: &dreame::Robot,
+        status: &Status,
+    ) -> anyhow::Result<Command> {
+        self.validate_observation(robot, status)?;
+        self.command_with_station(status, l20_station(robot))
+    }
+
+    #[cfg(test)]
     pub fn command(&self, status: &Status) -> anyhow::Result<Command> {
+        self.command_with_station(status, false)
+    }
+
+    fn command_with_station(&self, status: &Status, l20: bool) -> anyhow::Result<Command> {
         if let Some((key, code)) = self.auto_switch_write(status)? {
             return Ok(Command::write(
                 crate::commands::ROUTE,
@@ -1104,7 +1124,7 @@ impl DeviceSetting {
             }
             SettingTarget::DryingTime(value) => {
                 anyhow::ensure!(
-                    (2..=4).contains(&value) && manual_drying_time(status).is_some(),
+                    (2..=4).contains(&value) && manual_drying_time(status, l20).is_some(),
                     "manual drying duration unavailable"
                 );
                 return Ok(Command::write(DRYING_TIME, RawValue::Int(i64::from(value))));
@@ -1436,8 +1456,12 @@ pub fn values_for_robot(robot: &dreame::Robot, status: &Status) -> Value {
     {
         settings["storedDryingTime"] = json!(hours);
     }
+    let l20 = l20_station(robot);
+    if l20 {
+        settings["smartDrying"] = Value::Null;
+    }
     if drying_profile(robot, status) {
-        settings["dryingTime"] = json!(manual_drying_time(status));
+        settings["dryingTime"] = json!(manual_drying_time(status, l20));
     }
     suppress_unobserved_task_fallback(&mut settings, status, known_task_dnd(robot));
     if robot.has(dreame_model::Feature::MopExtend) == Some(true) {

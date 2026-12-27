@@ -2,6 +2,9 @@ import { ChevronDown } from 'lucide-react';
 import type { TextKey } from '../../../../packages/i18n';
 import { DryingProgress } from '../DryingProgress';
 import { Maintenance } from '../Maintenance';
+import { SettingGroupList } from '../settings/SettingGroups';
+import { settingEntries } from '../settings/settingEntries';
+import { useSettingGroups } from '../settings/useSettingGroups';
 import type { Dashboard } from '../robot/useDashboard';
 import { CancelButton, canCancelWork } from '../shell/JobButtons';
 import { offeredStationActions, StationButtons } from '../shell/StationButtons';
@@ -40,6 +43,7 @@ export function StationPage({ dashboard }: { dashboard: Dashboard }) {
           )}
           <EmptyFrequency dashboard={dashboard} />
         </section>
+        <StationSettings key={robotView.view} dashboard={dashboard} />
         <StationMaintenanceControls
           key={`station-maintenance:${robotView.view}`}
           actions={snapshot.stationMaintenance}
@@ -58,6 +62,34 @@ export function StationPage({ dashboard }: { dashboard: Dashboard }) {
         t={t}
       />
     </div>
+  );
+}
+
+function StationSettings({ dashboard }: { dashboard: Dashboard }) {
+  const { t, snapshot, robot, plan, command } = dashboard;
+  const entries = settingEntries({
+    settings: snapshot.deviceSettings,
+    idle: robot.inactive,
+    disabled: plan.settingsDisabled || snapshot.freshness?.stationSettingsStale === true,
+    savedMapReady: snapshot.navigationMap != null && snapshot.maps.some(floor => floor.id === snapshot.navigationMap),
+    t,
+    save: setting => command({ kind: 'setting', setting }),
+  }).filter(({ group }) => group === 'washing' || group === 'drying' || group === 'emptying');
+  const groups = useSettingGroups(entries, t);
+  if (!entries.length) return null;
+  return (
+    <section className="panel detail robot-settings" aria-labelledby="station-settings-heading">
+      <div className="robot-settings-title">
+        <h2 id="station-settings-heading">{t('stationSettings')}</h2>
+      </div>
+      <SettingGroupList groups={groups} t={t} />
+      {snapshot.freshness?.stationSettingsStale && (
+        <p className="info-copy" role="status">
+          {t('stationSettingsRefresh')}
+        </p>
+      )}
+      {!robot.inactive && <p className="info-copy">{t('settingsWhenIdle')}</p>}
+    </section>
   );
 }
 

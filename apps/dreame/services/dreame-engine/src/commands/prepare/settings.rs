@@ -38,8 +38,7 @@ pub(super) fn locate(status: &Status) -> Prepared {
 }
 
 pub(super) fn write(robot: &Robot, status: Status, setting: &DeviceSetting) -> Prepared {
-    setting.validate_observation(robot, &status)?;
-    let command = setting.command(&status)?;
+    let command = setting.command_for_robot(robot, &status)?;
     if let Some((key, code)) = setting.auto_switch_write(&status)? {
         Ok((command, Verify::Route(key, code, status)))
     } else if let Some(guard) = setting.station_guard() {

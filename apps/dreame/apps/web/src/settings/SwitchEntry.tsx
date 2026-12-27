@@ -74,8 +74,9 @@ function dependents(
       settings.dryingTime != null;
     const hours = settings.storedDryingTime ?? (writable ? settings.dryingTime : undefined);
     if (hours == null) return;
+    const hint = settings.smartDrying == null ? 'manualDryingTimeHint' : 'dryingTimeHint';
     return {
-      keys: ['dryingTime', 'dryingTimeHint'],
+      keys: ['dryingTime', hint],
       content: (
         <LevelRow
           {...row}
@@ -83,7 +84,7 @@ function dependents(
           id="drying-time"
           icon={Wind}
           label="dryingTime"
-          hint="dryingTimeHint"
+          hint={hint}
           current={hours}
           options={dryingHours}
           optionLabel={value => `${value} ${t('dryingHours')}`}

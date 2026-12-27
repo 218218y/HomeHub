@@ -5,6 +5,8 @@ import { mountView } from './mounted-view.tsx';
 
 const labels: Record<string, [string, string]> = {
   surveillance: ['ניטור ביתי (Home Surveillance)', 'זיהוי אירועים במצלמה'],
+  detectionSensitivity: ['רגישות הזיהוי', 'ככל שהרגישות גבוהה יותר, המצלמה מזהה גם תנועה עדינה'],
+  alarmInterval: ['מרווח בין התראות', 'הזמן המינימלי בין שתי התראות בניטור הביתי'],
   motionTracking: ['מעקב אחר תנועה', 'מעקב אוטומטי אחר תנועה בתמונה'],
   humanTracking: ['מעקב אחר אנשים', 'מעקב אוטומטי אחר אנשים'],
   indicatorLight: ['נורית חיווי', 'נורית המצב הפיזית של המצלמה'],
@@ -17,7 +19,20 @@ const labels: Record<string, [string, string]> = {
   imageRollover: ['סיבוב התמונה', 'התאמת כיוון התמונה למיקום ההתקנה'],
   hdrMode: ['HDR', 'שיפור פרטים באזורים בהירים וחשוכים'],
 };
-const optionLabels: Partial<Record<string, string>> = { on: 'פעיל', off: 'כבוי', automatic: 'אוטומטי' };
+const optionLabels: Partial<Record<string, string>> = {
+  on: 'פעיל',
+  off: 'כבוי',
+  automatic: 'אוטומטי',
+  low: 'נמוכה',
+  medium: 'בינונית',
+  high: 'גבוהה',
+};
+
+function choiceLabel(option: Option) {
+  if (option.label === 'minutes')
+    return option.value === 1 ? 'דקה אחת' : option.value === 2 ? 'שתי דקות' : `${option.value} דקות`;
+  return optionLabels[option.label] ?? option.label;
+}
 
 type Value = boolean | number;
 type Option = { value: number; label: string };
@@ -147,6 +162,19 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
   };
 }
 
+const detection = new Set([
+  'surveillance',
+  'detectionSensitivity',
+  'alarmInterval',
+  'humanTracking',
+  'motionTracking',
+  'aiFrame',
+]);
+const sections = [
+  { heading: 'זיהוי ומעקב', matches: (field: Field) => detection.has(field.key) },
+  { heading: 'תמונה ותצוגה', matches: (field: Field) => !detection.has(field.key) },
+];
+
 function DeviceSettings({
   dialog,
   name,
@@ -173,9 +201,23 @@ function DeviceSettings({
       </p>
       {power && <PowerSwitch on={power.on} busy={busy} change={actions.switchPower} />}
       <div id="camera-device-settings-fields" className="camera-device-settings-fields">
-        {fields.map(field => (
-          <SettingField key={field.key} field={field} busy={busy} change={value => actions.change(field, value)} />
-        ))}
+        {sections.map(({ heading, matches }) => {
+          const items = fields.filter(matches);
+          if (!items.length) return null;
+          return (
+            <section key={heading} aria-label={heading}>
+              <h3>{heading}</h3>
+              {items.map(field => (
+                <SettingField
+                  key={field.key}
+                  field={field}
+                  busy={busy}
+                  change={value => actions.change(field, value)}
+                />
+              ))}
+            </section>
+          );
+        })}
       </div>
       <form method="dialog" className="camera-edit-actions">
         <button
@@ -243,7 +285,7 @@ function SettingField({ field, busy, change }: { field: Field; busy: boolean; ch
         <select {...control} value={value} onChange={event => change(Number(event.currentTarget.value))}>
           {options.map(option => (
             <option key={option.value} value={option.value}>
-              {optionLabels[option.label] ?? option.label}
+              {choiceLabel(option)}
             </option>
           ))}
         </select>

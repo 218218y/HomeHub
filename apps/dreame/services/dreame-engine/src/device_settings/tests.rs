@@ -203,7 +203,7 @@ fn drying_duration_is_bounded_and_requires_compatible_observed_settings() {
         &RawValue::Str(r#"[{"k":"AutoDry","v":1},{"k":"SmartDrying","v":0}]"#.into()),
     );
     status.update(SILENT_DRYING, &RawValue::Int(0));
-    assert_eq!(manual_drying_time(&status), Some(3));
+    assert_eq!(manual_drying_time(&status, false), Some(3));
     assert_eq!(
         request.command(&status).unwrap(),
         Command::write(DRYING_TIME, RawValue::Int(4))
@@ -276,7 +276,21 @@ fn l20_station_modes_decode_only_documented_wire_values() {
     );
     status.update(DRYING_TIME, &RawValue::Int(3));
     assert_eq!(stored_drying_time(&status), Some(3));
-    assert!(manual_drying_time(&status).is_none());
+    assert!(manual_drying_time(&status, false).is_none());
+    assert_eq!(manual_drying_time(&status, true), Some(3));
+    let hours = DeviceSetting::DryingTime { value: 4 };
+    assert_eq!(
+        hours.command_with_station(&status, true).unwrap(),
+        Command::write(DRYING_TIME, RawValue::Int(4))
+    );
+    status.update(SILENT_DRYING, &RawValue::Int(1));
+    assert!(hours.command_with_station(&status, true).is_err());
+    status.update(SILENT_DRYING, &RawValue::Int(0));
+    status.update(
+        crate::commands::ROUTE,
+        &RawValue::Str(r#"[{"k":"AutoDry","v":1},{"k":"SmartDrying","v":9}]"#.into()),
+    );
+    assert!(hours.command_with_station(&status, true).is_err());
     for (code, level) in [
         (0, MopWashLevel::WaterSaving),
         (1, MopWashLevel::Daily),

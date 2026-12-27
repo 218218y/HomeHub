@@ -194,6 +194,39 @@ test('manual drying duration sends a single setting and wash frequency is read-o
   await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dryingTime', value: 4 } }]);
 });
 
+test('the dock shares washing, manual drying and emptying controls with settings', async ({ page }) => {
+  await mockBridge(page, {
+    deviceSettings: {
+      autoDry: true,
+      smartDrying: null,
+      storedDryingTime: 4,
+      dryingTime: 4,
+      selfClean: true,
+      mopWashLevel: 'daily',
+      autoEmptyMode: 'high',
+    },
+  });
+  const sent: unknown[] = [];
+  await page.route('**/api/v1/commands', route => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+    const body = route.request().postDataJSON();
+    sent.push(body.command);
+    return route.fulfill({ json: { id: body.id, status: 'verified' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Dock station', exact: true }).click();
+  const dock = page.getByRole('region', { name: 'Dock settings' });
+  await expect(dock.locator('[data-settings-group]')).toHaveCount(3);
+  await expect(dock.locator('[aria-label="Smart drying"]')).toHaveCount(0);
+  await expect(dock.locator('[data-settings-group="emptying"]')).toHaveCount(1);
+  await expect(dock.getByRole('combobox', { name: 'Station mop wash level', exact: true })).toHaveValue('daily');
+  await dock.locator('[data-settings-group="drying"] button.robot-settings-group-toggle').click();
+  const hours = dock.getByRole('combobox', { name: 'Pad drying duration', exact: true });
+  await expect(hours).toHaveValue('4');
+  await hours.selectOption('3');
+  await expect.poll(() => sent).toEqual([{ kind: 'setting', setting: { kind: 'dryingTime', value: 3 } }]);
+});
+
 test('pad drying fills a bar by its reported percentage on the main and station pages', async ({ page }) => {
   await mockBridge(page, { phase: 'stationBusy', stationStatus: 'stationDrying', dryingProgress: 42 });
   await page.goto('/');

@@ -15,6 +15,8 @@ const cameraSettingNames = new Set([
   'aiFrame',
 ]);
 const numericCameraSettings = new Map([
+  ['detectionSensitivity', [0, 1, 2, 3]],
+  ['alarmInterval', Array.from({ length: 30 }, (_, index) => index + 1)],
   ['nightShot', [0, 1, 2]],
   ['imageRollover', [0, 180]],
   ['hdrMode', [0, 1, 2]],
@@ -43,7 +45,7 @@ export function validSettingChange(request: Record<string, unknown> | null | und
 
 // The choices of one numeric setting contain its present value, each value once.
 function validOptions(key: string, options: unknown, current: unknown) {
-  if (!Array.isArray(options) || !options.length || options.length > 5) return false;
+  if (!Array.isArray(options) || !options.length || options.length > (key === 'alarmInterval' ? 30 : 5)) return false;
   const choices = options as ({ value: unknown; label: unknown } | null)[];
   return (
     choices.every(
@@ -51,7 +53,11 @@ function validOptions(key: string, options: unknown, current: unknown) {
         option &&
         validSettingValue(key, option.value) &&
         typeof option.label === 'string' &&
-        /^(on|off|automatic|(?:0|180)°)$/.test(option.label),
+        (key === 'alarmInterval'
+          ? option.label === 'minutes'
+          : key === 'detectionSensitivity'
+            ? /^(low|medium|high)$/.test(option.label)
+            : /^(on|off|automatic|(?:0|180)°)$/.test(option.label)),
     ) &&
     new Set(choices.map(option => option!.value)).size === choices.length &&
     choices.some(option => option!.value === current)

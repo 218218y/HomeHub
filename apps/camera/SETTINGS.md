@@ -32,8 +32,30 @@ read back and restored on the owner's installed models:
 | mxiang.camera.moc006 | Indicator light, time watermark, distortion correction, AI frame |
 
 The C500 Dual WDR property was not reported during qualification and is only
-shown read-only if it becomes readable. Night vision, recording policy,
-sensitivity and notification schedules remain outside the settings dialog.
+shown read-only if it becomes readable. Recording policy and notification schedules remain outside the settings dialog.
+
+### Detection controls
+
+The MIoT home surveillance service exposes the interval in minutes (5.2)
+and sensitivity (5.3) independently of the surveillance switch. Read each
+property before editing it. Some firmware uses just two levels:
+
+| Camera | Low | Medium | High |
+| --- | --- | --- | --- |
+| HLC7 / HLC9A | 1 | 2 | 3 |
+| 046c04 | 0 | — | 1 |
+| 061a03 | 0 | — | 2 |
+| C301, C500 Dual, MOC006 | 0 | 1 | 2 |
+
+Only offer choices for a recognized current value. A change uses the
+current camera value as a precondition and requires readback. The alert
+interval controls notifications, independently of recording length.
+
+A sensitivity change and an interval change (10 to 5 minutes) were
+read back and restored separately on a camera of each listed model.
+The interval range is 1–30 minutes in the MIoT profiles. The camera's
+readback is authoritative if firmware rejects or normalizes a choice.
+
 References: [HLC7](https://home.miot-spec.com/spec/isa.camera.hlc7),
 [AW200](https://home.miot-spec.com/en/spec/isa.camera.hlc9a),
 [SE+](https://home.miot-spec.com/en/spec/chuangmi.camera.046c04),

@@ -151,13 +151,19 @@ pub(super) fn drying_profile(robot: &dreame::Robot, status: &Status) -> bool {
         && (!smart_known || auto_switch_value(status, SMART_DRYING).is_some())
 }
 
-pub(super) fn manual_drying_time(status: &Status) -> Option<u8> {
+pub(super) fn manual_drying_time(status: &Status, l20: bool) -> Option<u8> {
     let store = status.settings.as_ref()?;
+    // Dreamehome changed the duration while SmartDrying remained 1 on this L20 firmware.
+    let compatible = match store.get(SMART_DRYING) {
+        None | Some(0) => true,
+        Some(1) => l20,
+        _ => false,
+    };
     if !status.ctx.self_wash_base
         || store.get(AUTO_DRY) != Some(1)
         || store.other.contains_key(AUTO_DRY)
         || store.other.contains_key(SMART_DRYING)
-        || !matches!(store.get(SMART_DRYING), None | Some(0))
+        || !compatible
         || (status.raw.contains_key(&SILENT_DRYING)
             && reported_switch(status, SILENT_DRYING) != Some(false))
     {

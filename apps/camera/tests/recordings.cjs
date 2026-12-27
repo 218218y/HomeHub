@@ -1288,6 +1288,7 @@ async function exerciseRecordingControl(browser, mount = '') {
     let powered = true;
     const powerCommands = [];
     let tracking = false;
+    let sensitivity = 0;
     let nightShot = 2;
     const settingCommands = [];
     await page.route('**/api/devices/' + id + '/settings', route => {
@@ -1295,7 +1296,10 @@ async function exerciseRecordingControl(browser, mount = '') {
       if (route.request().method() === 'POST') {
         assert.equal(route.request().headers()['x-camera-action'], 'settings');
         const change = route.request().postDataJSON();
-        if (change.setting === 'nightShot') {
+        if (change.setting === 'detectionSensitivity') {
+          assert.deepEqual(change, { setting: 'detectionSensitivity', expected: sensitivity, value: 2 });
+          sensitivity = change.value;
+        } else if (change.setting === 'nightShot') {
           assert.deepEqual(change, { setting: 'nightShot', expected: nightShot, value: 1 });
           nightShot = change.value;
         } else {
@@ -1306,9 +1310,24 @@ async function exerciseRecordingControl(browser, mount = '') {
       }
       return route.fulfill({
         json: {
-          values: { humanTracking: tracking, motionTracking: false, indicatorLight: true, nightShot },
-          writable: ['humanTracking', 'indicatorLight', 'nightShot'],
+          values: {
+            humanTracking: tracking,
+            motionTracking: false,
+            indicatorLight: true,
+            nightShot,
+            detectionSensitivity: sensitivity,
+            alarmInterval: 10,
+          },
+          writable: ['humanTracking', 'indicatorLight', 'nightShot', 'detectionSensitivity', 'alarmInterval'],
           options: {
+            detectionSensitivity: [
+              { value: 0, label: 'low' },
+              { value: 2, label: 'high' },
+            ],
+            alarmInterval: [
+              { value: 5, label: 'minutes' },
+              { value: 10, label: 'minutes' },
+            ],
             nightShot: [
               { value: 0, label: 'off' },
               { value: 1, label: 'on' },
@@ -1462,9 +1481,17 @@ async function exerciseRecordingControl(browser, mount = '') {
     assert.equal(await deviceSettings.getByRole('switch', { name: 'נורית חיווי' }).isChecked(), true);
     await deviceSettings.getByRole('combobox', { name: 'ראיית לילה' }).selectOption('1');
     await page.waitForFunction(
-      () => document.querySelector('#camera-device-settings-fields select:enabled')?.value === '1',
+      () => document.querySelector('#camera-device-settings-fields select[name=nightShot]:enabled')?.value === '1',
     );
     assert.equal(settingCommands.length, 2);
+    const sensitivityControl = deviceSettings.locator('select[name=detectionSensitivity]');
+    assert.deepEqual(await sensitivityControl.locator('option').allTextContents(), ['נמוכה', 'גבוהה']);
+    assert.equal(await deviceSettings.locator('select[name=alarmInterval] option:checked').innerText(), '10 דקות');
+    await sensitivityControl.selectOption('2');
+    await page.waitForFunction(
+      () => document.querySelector('select[name=detectionSensitivity]:enabled')?.value === '2',
+    );
+    assert.equal(settingCommands.length, 3);
     await power.click();
     await page.locator('#camera-power-confirm[open] button[value=cancel]').click();
     await power.waitFor({ state: 'attached' });

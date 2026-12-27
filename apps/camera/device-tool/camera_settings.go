@@ -32,10 +32,36 @@ type cameraOption struct {
 	Label string `json:"label"`
 }
 
+// Home surveillance (5.3) has three different encodings for high alone.
+func detectionLevels(model string) []cameraOption {
+	switch model {
+	case "isa.camera.hlc7", "isa.camera.hlc9a":
+		return []cameraOption{{1, "low"}, {2, "medium"}, {3, "high"}}
+	case "chuangmi.camera.046c04":
+		return []cameraOption{{0, "low"}, {1, "high"}}
+	case "chuangmi.camera.061a03":
+		return []cameraOption{{0, "low"}, {2, "high"}}
+	case "mxiang.camera.c301", "mxiang.camera.moc006", "mxiang.camera.c500os":
+		return []cameraOption{{0, "low"}, {1, "medium"}, {2, "high"}}
+	}
+	return nil
+}
+
 // Numeric properties have different value mappings even within one vendor.
 // Keep their wire ids and declared values together, and accept only known values.
 func cameraSettingOptions(model, name string) []cameraOption {
 	switch name {
+	case "detectionSensitivity":
+		return detectionLevels(model)
+	case "alarmInterval":
+		if len(detectionLevels(model)) == 0 {
+			return nil
+		}
+		options := make([]cameraOption, 30)
+		for i := range options {
+			options[i] = cameraOption{i + 1, "minutes"}
+		}
+		return options
 	case "nightShot":
 		switch model {
 		case "chuangmi.camera.061a03":
@@ -152,6 +178,8 @@ func cameraSettings(model string) map[string]cloud.MiotProp {
 	default:
 		return nil
 	}
+	result["alarmInterval"] = cloud.MiotProp{Siid: 5, Piid: 2}
+	result["detectionSensitivity"] = cloud.MiotProp{Siid: 5, Piid: 3}
 	result["nightShot"] = cloud.MiotProp{Siid: 2, Piid: 3}
 	rollover := 2
 	if model == "mxiang.camera.c301" || model == "mxiang.camera.moc006" || model == "mxiang.camera.c500os" {
