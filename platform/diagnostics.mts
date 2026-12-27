@@ -52,6 +52,12 @@ function processEvent(id: string, buildId: string, kind: string, details = {}) {
   lastWrite = next.catch(() => {});
 }
 
+const expectedExits = new WeakSet<object>();
+/** The supervisor is about to end a process that cannot be asked to stop. That is no fault. */
+export const expectExit = (child: object) => {
+  expectedExits.add(child);
+};
+
 export function observeProcess(
   child: Pick<import('node:child_process').ChildProcess, 'once' | 'pid'> & {
     stdout: import('node:stream').Readable | null;
@@ -104,7 +110,11 @@ export function observeProcess(
   );
   child.once('close', (exitCode, signal) => {
     processEvent(id, buildId, 'exit', { pid: child.pid, exitCode, signal, ...counts, messages: [...messages] });
-    activity?.({ level: exitCode === 0 ? 'info' : 'error', action: 'process', code: 'exit' });
+    activity?.({
+      level: exitCode === 0 || expectedExits.has(child) ? 'info' : 'error',
+      action: 'process',
+      code: 'exit',
+    });
   });
 }
 

@@ -1,10 +1,12 @@
 // One log for all components. What reaches the file is checked here, not in each application.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { ActivityLog, fileLimit, parseActivity, parseActivityLine } from '../platform/activity-log.mts';
+import { expectExit, observeProcess } from '../platform/diagnostics.mts';
 import { routeName } from '../shared/node/request-log.mts';
 
 const request = '0123456789abcdef0123456789abcdef';
@@ -212,4 +214,21 @@ test('a Node application logs one line for an action, none for a read, and passe
   assert.equal(lines[0].request, request);
   assert.match(seen[2][0], /^[a-f0-9]{32}$/);
   assert.equal(lines[1].request, seen[2][0]);
+});
+
+test('the end of a process is a fault only when nobody asked for it', () => {
+  const end = (exitCode, planned) => {
+    const child = Object.assign(new EventEmitter(), { pid: 1, stdout: null, stderr: null });
+    const entries = [];
+    // Without a build ID nothing is kept in the process events of this computer.
+    observeProcess(child, 'go2rtc', '', false, item => entries.push(item));
+    if (planned) expectExit(child);
+    child.emit('close', exitCode, exitCode === null ? 'SIGTERM' : null);
+    return entries;
+  };
+  const exit = level => [{ level, action: 'process', code: 'exit' }];
+  assert.deepEqual(end(0, false), exit('info'));
+  assert.deepEqual(end(null, true), exit('info'));
+  assert.deepEqual(end(null, false), exit('error'));
+  assert.deepEqual(end(1, false), exit('error'));
 });
