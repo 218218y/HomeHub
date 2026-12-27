@@ -71,12 +71,8 @@ export function bindPlayerEvents(player) {
     }
   }
 
-  // With several cameras on one clock, the button belongs to all of them.
   function togglePlayback() {
-    if (state.sharedPlaying !== undefined) {
-      onTogglePlayback?.();
-      return;
-    }
+    onTogglePlayback?.();
     if (!state.clip && state.retryAt !== undefined) {
       state.wantsPlay = true;
       player.renderIntent();

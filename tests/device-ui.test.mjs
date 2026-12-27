@@ -861,10 +861,11 @@ test(
   { timeout: 20000 },
   async t => {
     const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
-    const [palette, base, style, layoutSource, reorderSource, pointerSource] = await Promise.all(
+    const [palette, base, archiveStyle, style, layoutSource, reorderSource, pointerSource] = await Promise.all(
       [
         'shared/ui/presentation.css',
         'shared/ui/base.css',
+        'shared/ui/camera-archive.css',
         'apps/camera/public/style.css',
         'apps/camera/public/camera-layout.js',
         'apps/camera/public/camera-reorder.js',
@@ -882,7 +883,7 @@ test(
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.setContent(`<!doctype html><html dir="rtl"><head><meta name="viewport" content="width=device-width, initial-scale=1">
-    <style>${palette}\n${base}\n${style}</style></head><body><main class="cameras-main"><section class="camera-grid" data-columns="auto">${Array.from(
+    <style>${palette}\n${base}\n${archiveStyle}\n${style}</style></head><body><main class="cameras-main"><section class="camera-grid" data-columns="auto">${Array.from(
       'abcdef',
       id =>
         `<article class="camera-card" data-id="${id}" data-size="${id === 'a' ? 'large' : 'regular'}"><div class="tile-screen">
@@ -1297,6 +1298,7 @@ test(
         ? workspace
         : [
               'base.css',
+              'camera-archive.css',
               'icons.svg',
               'favicon.svg',
               'presentation.css',

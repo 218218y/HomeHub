@@ -255,7 +255,9 @@ export function inventoryChanges(current, incoming, sources) {
   };
 }
 
-export const recordingSelectionLimit = 4;
+// The archive uses a streaming HTTP response per camera. On HTTP/1.1,
+// reserve the sixth connection for lookups and controls.
+export const recordingSelectionLimit = 5;
 /** @param {CameraRow} camera */
 function physical(camera) {
   return camera.features?.group ?? camera.id;

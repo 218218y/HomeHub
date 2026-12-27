@@ -24,6 +24,7 @@ const cameraPublic = join(root, 'apps/camera/public');
 const sharedAssets = [
   'bounded-json.js',
   'base.css',
+  'camera-archive.css',
   'theme.js',
   'icons.svg',
   'favicon.svg',

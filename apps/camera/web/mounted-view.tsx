@@ -21,14 +21,19 @@ function same(before: unknown, after: unknown) {
   return keys.length === Object.keys(after).length && keys.every(key => Object.is(before[key], after[key]));
 }
 
-export function mountView<State extends object>(element: Element, View: ComponentType<State>, initial: State) {
+export function mountView<State extends object>(
+  element: Element,
+  View: ComponentType<State>,
+  initial: State,
+  iconAsset = icons,
+) {
   const root = createRoot(element);
   let state = initial;
   let mounted = true;
   const paint = () =>
     flushSync(() =>
       root.render(
-        <IconAsset.Provider value={icons}>
+        <IconAsset.Provider value={iconAsset}>
           <View {...state} />
         </IconAsset.Provider>,
       ),

@@ -6,14 +6,9 @@ import { usePopoverMenu } from './popover-menu.tsx';
 
 type Part = { view: PlayerView; className?: string };
 
-export function PlayButton({ view: { playing, shared }, className, press }: Part & { press: () => void }) {
+export function PlayButton({ view: { playing }, className, press }: Part & { press: () => void }) {
   return (
-    <button
-      type="button"
-      className={className}
-      aria-label={(playing ? 'השהה' : 'נגן') + (shared ? ' הכול' : '')}
-      onClick={press}
-    >
+    <button type="button" className={className} aria-label={playing ? 'השהה' : 'נגן'} onClick={press}>
       <Icon name={playing ? 'pause' : 'play'} />
     </button>
   );

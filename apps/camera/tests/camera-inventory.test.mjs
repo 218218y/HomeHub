@@ -114,12 +114,20 @@ test('recording selection shares one physical-device and capacity rule for initi
     c,
     d,
     e,
+    f,
   ]);
   assert.deepEqual(initialRecordingSelection(cameras, ['missing']), [a]);
   assert.deepEqual(initialRecordingSelection([unsupported], []), []);
   assert.equal(recordingSelectionBlock([a], a), 'selected');
   assert.equal(recordingSelectionBlock([a], b), 'physical');
-  assert.equal(recordingSelectionBlock([a, c, d, e], f), 'limit');
+  assert.equal(recordingSelectionBlock([a, c, d, e], f), undefined);
+  assert.equal(
+    recordingSelectionBlock(
+      Array.from({ length: 5 }, (_, i) => row(i + 10)),
+      f,
+    ),
+    'limit',
+  );
   assert.equal(recordingSelectionBlock([], unsupported), 'unsupported');
   assert.equal(recordingSelectionBlock([a, c, d], e), undefined);
 });

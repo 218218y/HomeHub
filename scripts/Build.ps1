@@ -123,7 +123,7 @@ foreach ($id in $components) {
                 & "$PSScriptRoot/Test.ps1" -Component hub -NodeBinary $NodeBinary -HubOutputDirectory $frontend.FullName -BuildOnly:(!$runTests)
                 Copy-Item -LiteralPath "$root/shared/node/managed-http.mts","$root/shared/node/request-log.mts" -Destination $bundle
                 Copy-Item -LiteralPath "$root/config/apps.json" -Destination $bundle
-                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg","$root/shared/ui/presentation.css","$root/shared/ui/heebo-hebrew.woff2","$root/shared/ui/heebo-latin.woff2","$root/shared/ui/presentation.js","$root/shared/ui/floating-notice.css" -Destination "$bundle/frontend"
+                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/camera-archive.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg","$root/shared/ui/presentation.css","$root/shared/ui/heebo-hebrew.woff2","$root/shared/ui/heebo-latin.woff2","$root/shared/ui/presentation.js","$root/shared/ui/floating-notice.css" -Destination "$bundle/frontend"
             }
             'camera' {
                 if ($runTests) {
@@ -156,7 +156,7 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$source/public" -Destination $bundle -Recurse
                 Copy-Item -LiteralPath "$root/shared/ui/bounded-json.js" -Destination "$bundle/public/bounded-json.js" -Force
                 & "$PSScriptRoot/Build-DeviceWeb.ps1" -Component camera -OutputDirectory "$bundle/public"
-                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg","$root/shared/ui/presentation.css","$root/shared/ui/heebo-hebrew.woff2","$root/shared/ui/heebo-latin.woff2","$root/shared/ui/presentation.js","$root/shared/ui/pointer-reorder.js","$root/shared/ui/home-shortcuts.js","$root/shared/ui/floating-notice.css" -Destination "$bundle/public"
+                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/camera-archive.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg","$root/shared/ui/presentation.css","$root/shared/ui/heebo-hebrew.woff2","$root/shared/ui/heebo-latin.woff2","$root/shared/ui/presentation.js","$root/shared/ui/pointer-reorder.js","$root/shared/ui/home-shortcuts.js","$root/shared/ui/floating-notice.css" -Destination "$bundle/public"
                 Copy-Item -LiteralPath "$source/build/bridge-source.json" -Destination "$bundle/build"
                 Copy-Item -LiteralPath "$binaryDir/camera-device.exe","$binaryDir/camera-device.json" -Destination "$bundle/local"
                 Copy-Item -LiteralPath $Go2RtcBinary -Destination "$bundle/$($registry.go2rtc.entry)"

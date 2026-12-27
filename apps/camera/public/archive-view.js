@@ -4,7 +4,6 @@ import { noEvents } from './archive-events.js';
 import { noClip } from './archive-export.js';
 import { noNativePlayer } from './archive-native.js';
 import { idlePlayer } from './recording-state.js';
-import { mount } from './runtime.js';
 
 /**
  * The panels that open from the timeline.
@@ -45,5 +44,5 @@ export const emptyWorkspace = {
   events: noEvents,
   clip: noClip,
   native: noNativePlayer,
-  remote: Boolean(mount),
+  remote: false,
 };

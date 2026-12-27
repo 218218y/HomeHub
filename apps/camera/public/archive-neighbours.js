@@ -2,7 +2,7 @@
 /** @typedef {{day: string, clips: readonly Clip[], people: readonly number[]}} KnownDay */
 /** @typedef {{clips?: readonly Clip[], people?: readonly number[], clipsDue: number, peopleDue: number}} Entry */
 
-// Markers come from the cloud and take seconds. The page may show four cameras,
+// Markers come from the cloud and take seconds. The page may show several cameras,
 // and the browser's few connections are needed for the recordings themselves.
 /** @type {Promise<unknown>} */
 let cloudTurn = Promise.resolve();

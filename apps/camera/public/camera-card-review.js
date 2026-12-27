@@ -3,8 +3,11 @@
 // which card is under review and owns the archive claim; `host` is that boundary.
 import { archiveController } from './archive-controller.js';
 import { localParts } from './archive-timeline.js';
-import { emptyWorkspace } from './archive-view.js';
+import { emptyWorkspace as initialWorkspace } from './archive-view.js';
 import { mountCardWorkspace } from './camera-shell.js';
+
+import { mount } from './runtime.js';
+const emptyWorkspace = { ...initialWorkspace, remote: Boolean(mount) };
 
 /**
  * @typedef {import('./archive-contracts.js').Catalog} Catalog
@@ -85,6 +88,7 @@ export function bindCardReview(camera, host) {
   /** @type {string | undefined} */
   let today;
   const controller = archiveController(view, {
+    mount,
     active: false,
     externalFullscreen: true,
     zoomMode: () => host.zoomMode(camera),

@@ -347,20 +347,26 @@ async function cameraArchive(
   const view = params.get('view');
   const session = endpoint === 'session';
   const catalog = endpoint === 'catalog';
+  const cacheOnly = catalog && params.get('cacheOnly') === '1';
   const allowed = session
     ? ['camera', 'view']
     : catalog
-      ? ['camera', 'view', 'date', 'refresh']
-      : ['camera', 'view', 'offset', 'speed', 'stream', 'receipt'];
+      ? ['camera', 'view', 'date', 'refresh', 'at', 'cacheOnly']
+      : ['camera', 'view', 'offset', 'speed', 'stream', 'receipt', 'continuous'];
   if (
     !/^[a-f0-9]{24}$/.test(expected ?? '') ||
     (view !== null && !uuid.test(view)) ||
     [...params.keys()].some(key => params.getAll(key).length !== 1 || !allowed.includes(key)) ||
     (session && !view) ||
-    (catalog && (!/^\d{4}-\d\d-\d\d$/.test(params.get('date') ?? '') || params.get('refresh') !== '1')) ||
+    (catalog &&
+      ((params.has('date') && !/^\d{4}-\d\d-\d\d$/.test(params.get('date') ?? '')) ||
+        (params.has('at') && (!/^[1-9]\d{0,9}$/.test(params.get('at') ?? '') || params.has('date'))) ||
+        (params.has('refresh') && params.get('refresh') !== '1') ||
+        (params.has('cacheOnly') && (params.get('cacheOnly') !== '1' || params.has('refresh') || view !== null)))) ||
     (!session &&
       !catalog &&
       (params.get('stream') !== '1' ||
+        (params.has('continuous') && params.get('continuous') !== '1') ||
         params.get('receipt') !== '1' ||
         (params.has('offset') && !/^\d{1,10}$/.test(params.get('offset') ?? '')) ||
         (params.has('speed') && !['4', '16'].includes(params.get('speed') ?? ''))))
@@ -373,7 +379,7 @@ async function cameraArchive(
     !camera.recordings ||
     camera.power !== 'allowed' ||
     camera.freshness !== 'current' ||
-    camera.direct !== Boolean(view)
+    (!cacheOnly && camera.direct !== Boolean(view))
   )
     return json(res, 409, { error: 'shortcutUnavailable' });
   const query = new URLSearchParams(params);
@@ -407,6 +413,9 @@ async function cameraArchive(
     'x-camera-source-clock',
     'x-camera-run-end',
     'x-camera-next-window',
+    'x-camera-archive-receipt-version',
+    'x-camera-archive-media-trial',
+    'x-camera-native-borders',
   ]) {
     const value = response.headers.get(name);
     if (value !== null) headers[name] = value;

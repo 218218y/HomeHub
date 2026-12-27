@@ -307,7 +307,7 @@ export function useCameraTile({
     const signal = AbortSignal.any([activePlayer.signal, operation.abort.signal, AbortSignal.timeout(14000)]);
     pending.current = operation;
     setBusy(true);
-    setActionStatus(action.kind === 'step' ? 'שולח פקודת תנועה…' : '');
+    setActionStatus('');
     if (action.kind === 'quality') setQualityFailed(false);
     try {
       const path = action.kind === 'step' ? cameraMovePath(camera.id, owner) : cameraQualityPath(camera.id);

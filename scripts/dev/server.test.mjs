@@ -94,7 +94,11 @@ test('All real source pages and entry modules are served by Vite', { timeout: 18
           assert.match(await reviewEntry.text(), /from '\.\/camera-shell\.js'/);
           const controller = await fetch(c.origin + '/assets/archive-controller.js');
           assert.equal(controller.status, 200);
-          assert.match(await controller.text(), /from '\.\/camera-shell\.js'/);
+          assert.match(await controller.text(), /view\.mountTimeline\(view\.overlay, actions\)/);
+          const archiveCss = await fetch(c.origin + '/assets/camera-archive.css');
+          assert.equal(archiveCss.status, 200);
+          assert.match(archiveCss.headers.get('content-type'), /text\/css/);
+          assert.match(await archiveCss.text(), /\.archive-day-rail/);
           const shell = await fetch(c.origin + '/assets/camera-shell.js');
           assert.equal(shell.status, 200);
           assert.match(shell.headers.get('content-type'), /javascript/);

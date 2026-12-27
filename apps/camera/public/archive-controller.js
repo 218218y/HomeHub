@@ -5,7 +5,6 @@ import { archiveEvents } from './archive-events.js';
 import { neighbourDays } from './archive-neighbours.js';
 import { archiveTimeline, localParts, localInstants } from './archive-timeline.js';
 import { archivePresentation } from './archive-presentation.js';
-import { mountArchiveTimeline } from './camera-shell.js';
 import { recordingPlayer } from './recording-player.js';
 import { archiveExport } from './archive-export.js';
 import { savedCameraAudio } from './layout-preference.js';
@@ -31,7 +30,7 @@ import { archiveState } from './archive-parts.js';
  * @template {Target} T
  * @param {import('./camera-shell.js').ArchiveWorkspace} view
  * @param {{
- *   active?: boolean, externalFullscreen?: boolean, zoomMode?: () => 'page' | 'focus' | 'fullscreen' | undefined,
+ *   mount?: string, fetcher?: typeof fetch, active?: boolean, externalFullscreen?: boolean, zoomMode?: () => 'page' | 'focus' | 'fullscreen' | undefined,
  *   claim?: (group: string | undefined) => void, blocked?: () => boolean,
  *   liveOwner?: (target: T) => string | undefined, releaseLive?: (target: T) => void,
  *   beforeRead?: (signal: AbortSignal, purpose?: 'catalog' | 'continue') => unknown,
@@ -46,6 +45,8 @@ import { archiveState } from './archive-parts.js';
 export function archiveController(
   view,
   {
+    mount = '',
+    fetcher,
     active = true,
     externalFullscreen,
     zoomMode,
@@ -73,7 +74,7 @@ export function archiveController(
   let nearbyDays = [];
   const lifetime = new AbortController();
   let timelineVisible = active && !externalFullscreen;
-  const requests = archiveRequests({ claim, liveOwner, releaseLive });
+  const requests = archiveRequests({ claim, liveOwner, releaseLive, mount, fetcher });
   const state = /** @type {import('./archive-parts.js').ArchiveState<T>} */ (archiveState());
   // The parts call each other, so they share one object and each adds what it offers.
   const archive = /** @type {import('./archive-parts.js').Archive<T>} */ ({
@@ -96,6 +97,7 @@ export function archiveController(
   Object.assign(archive, archiveCatalog(archive), archiveReading(archive), archiveMessages(archive));
   // The presentation reports whether the timeline is visible while it is being created.
   archive.events = archiveEvents({
+    mount,
     show: patch => view.updatePart('events', patch),
     closePanel: () => archive.presentation.closeMenu('events'),
     rail: () => archive.rail,
@@ -135,7 +137,7 @@ export function archiveController(
     },
   });
   archive.rail = archiveTimeline({
-    createView: actions => mountArchiveTimeline(view.overlay, actions),
+    createView: actions => view.mountTimeline(view.overlay, actions),
     onShown: rail => view.update({ rail }),
     onSeek: at => void archive.navigateTo(at),
     onPerson: archive.navigateToPerson,
@@ -172,6 +174,7 @@ export function archiveController(
     screen: view.screen,
     show: patch => view.updatePart('player', patch),
     recordAudio,
+    ...(fetcher && { fetcher }),
     onSeek: (at, { sameMoment = false } = {}) =>
       void archive.seek(at, {
         clip: state.boundedClip,
@@ -228,9 +231,17 @@ export function archiveController(
     set sharedRate(value) {
       archive.player.sharedRate = value;
     },
+    /** @param {boolean} value */
+    setPlaying(value) {
+      archive.player.intent = value;
+      if (value) archive.player.resumePlayback();
+    },
     /** @param {boolean | undefined} value */
     set sharedPlaying(value) {
       archive.player.sharedPlaying = value;
+    },
+    get playing() {
+      return archive.player.intent;
     },
     get rates() {
       return archive.player.rates;

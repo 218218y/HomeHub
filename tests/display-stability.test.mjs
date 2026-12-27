@@ -745,7 +745,10 @@ test(
         await installMockLiveTransport(page, '', undefined, true);
         await page.goto(components.hub.origin);
         const card = page.locator('.home-shortcut[data-app=camera]');
-        await card.locator('.camera-shortcut-stage .app-art').waitFor();
+        const idle = card.locator('.camera-shortcut-stage');
+        await idle.waitFor();
+        assert.equal(await idle.locator('.app-art').count(), 0);
+        assert.equal(await idle.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(0, 0, 0)');
         await card.getByRole('heading', { name: 'כניסה לדוגמה', exact: true }).waitFor();
         assert.equal(await card.locator('iframe').count(), 0);
         assert.equal(await card.locator('video').count(), 0);
@@ -852,7 +855,9 @@ test(
         assert.equal(controls.length, 3);
         await page.evaluate(() => window.fixtureSessions[0].fail('format'));
         await card.getByRole('button', { name: 'תצוגת תאימות' }).click();
-        const frame = card.frameLocator('iframe');
+        const iframe = card.locator('iframe');
+        await iframe.scrollIntoViewIfNeeded();
+        const frame = iframe.contentFrame();
         const shown = frame.locator('.camera-card');
         await shown.first().waitFor();
         assert.equal(await shown.count(), 1);
@@ -1071,9 +1076,17 @@ test(
       const url = new URL(route.request().url());
       if (url.pathname.endsWith('/session')) return route.fulfill({ contentType: 'text/plain', body: '' });
       if (url.pathname.endsWith('/catalog')) {
-        assert.equal(url.searchParams.get('date'), date);
+        const requested = url.searchParams.get('date');
+        const at = Number(url.searchParams.get('at'));
+        const clip = { start, duration: 4 };
         return route.fulfill({
-          json: { date, days: [date], clips: [{ start, duration: 4 }], catalogStatus: 'complete' },
+          json: {
+            date: requested ?? date,
+            days: [date],
+            clips: requested && requested !== date ? [] : [clip],
+            catalogStatus: 'complete',
+            match: at >= start && at < start + clip.duration ? clip : null,
+          },
         });
       }
       assert.ok(url.pathname.endsWith('/' + start));
@@ -1152,11 +1165,16 @@ test(
     await clickControl(card.getByRole('button', { name: 'ארכיון', exact: true }));
     const archive = card.getByRole('region', { name: 'הקלטות מכרטיס זיכרון' });
     await live.waitFor({ state: 'detached' });
-    await archive.getByLabel('תאריך').fill(date);
-    await archive.getByRole('button', { name: 'טען הקלטות' }).click();
-    await archive.getByLabel('תחילת הקטע').selectOption(String(start));
+    const timeline = archive.locator('.archive-day-rail');
+    await timeline.waitFor();
+    const rail = timeline.locator('.day-rail-track input');
+    await rail.evaluate((input, seconds) => {
+      input.value = String(seconds);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }, start);
     await page.waitForFunction(() => document.querySelector('.camera-shortcut-archive video').currentTime > 0);
-    await archive.getByRole('button', { name: 'חזרה לשידור חי' }).click();
+    await archive.getByRole('button', { name: 'סגור הקלטות' }).click();
     await archive.waitFor({ state: 'detached' });
     await card.getByText('בשידור חי', { exact: true }).waitFor();
     assert.equal(await card.locator('iframe').count(), 0);

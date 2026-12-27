@@ -1,5 +1,5 @@
 import { build } from 'vite';
-import { copyFile, mkdir } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join, resolve } from 'node:path';
 const destination = process.argv[2];
@@ -40,8 +40,11 @@ if (
 }
 if (outDir) {
   await mkdir(outDir, { recursive: true });
+  const styles = await Promise.all(
+    ['../shared/ui/camera-archive.css', './frontend/style.css'].map(file => readFile(source(file), 'utf8')),
+  );
+  await writeFile(join(outDir, 'gateway-style.css'), styles.join('\n'));
   for (const [file, path] of [
-    ['style.css', './frontend/style.css'],
     ['base.css', '../shared/ui/base.css'],
     ['icons.svg', '../shared/ui/icons.svg'],
     ['presentation.css', '../shared/ui/presentation.css'],

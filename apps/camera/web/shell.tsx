@@ -21,6 +21,7 @@ export function renderPage(page: 'cameras' | 'recordings') {
           <title>{live ? 'מצלמות' : 'הקלטות מצלמות'}</title>
           <link rel="icon" href={prefix + 'favicon.svg'} type="image/svg+xml" />
           <link rel="stylesheet" href={prefix + 'assets/base.css'} />
+          <link rel="stylesheet" href={prefix + 'assets/camera-archive.css'} />
           <link rel="stylesheet" href={prefix + 'assets/style.css'} />
           {live && <link rel="stylesheet" href={prefix + 'assets/floating-notice.css'} />}
           <script type="module" src={prefix + (live ? 'assets/cameras.js' : 'assets/recordings.js')} />

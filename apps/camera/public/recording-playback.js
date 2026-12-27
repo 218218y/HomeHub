@@ -105,7 +105,7 @@ export function playbackControls(player) {
     show({
       recovery: action,
       playing: state.sharedPlaying ?? state.wantsPlay,
-      shared: state.sharedPlaying !== undefined,
+      grouped: state.sharedRate,
     });
   }
 

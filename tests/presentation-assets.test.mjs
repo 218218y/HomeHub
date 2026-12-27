@@ -124,8 +124,14 @@ test('one palette names the colours of every application, and every used name is
   ];
   const widget = shared.map(name => 'shared/ui/' + name);
   const applications = {
-    hub: ['shared/ui/base.css', 'hub/frontend/style.css', 'hub/frontend/manage.css', widget[1]],
-    camera: ['shared/ui/base.css', 'apps/camera/public/style.css'],
+    hub: [
+      'shared/ui/base.css',
+      'shared/ui/camera-archive.css',
+      'hub/frontend/style.css',
+      'hub/frontend/manage.css',
+      widget[1],
+    ],
+    camera: ['shared/ui/base.css', 'shared/ui/camera-archive.css', 'apps/camera/public/style.css'],
     lighting: [...widget, 'apps/lighting/web/app.css'],
     switcher: [...widget, 'apps/switcher/web/style.css'],
     aircare: [...widget, 'apps/aircare/web/style.css'],
@@ -171,6 +177,7 @@ test('every page has the one typeface, from files beside its style sheet', () =>
     'hub/frontend/style.css',
     'hub/frontend/manage.css',
     'cloud-web/site.css',
+    'shared/ui/camera-archive.css',
     'apps/camera/public/style.css',
     'apps/lighting/web/app.css',
     'apps/switcher/web/style.css',

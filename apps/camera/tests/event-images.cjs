@@ -66,7 +66,12 @@ async function exerciseEventImages(browser) {
     });
     const pictures = await servePage(page);
     await page.goto(origin);
-    for (const path of ['../../../shared/ui/presentation.css', '../../../shared/ui/base.css', '../public/style.css'])
+    for (const path of [
+      '../../../shared/ui/presentation.css',
+      '../../../shared/ui/base.css',
+      '../../../shared/ui/camera-archive.css',
+      '../public/style.css',
+    ])
       await page.addStyleTag({ content: read(path) });
     await page.evaluate(async () => {
       const { mountReviewTile } = await import('/assets/camera-shell.js');
