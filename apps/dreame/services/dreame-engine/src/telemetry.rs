@@ -9,6 +9,10 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+mod shortcut_stages;
+pub(crate) use shortcut_stages::ShortcutPlan;
+use shortcut_stages::ShortcutStages;
+
 const STATE: PropId = PropId::new(2, 1);
 const STATION: PropId = PropId::new(4, 25);
 pub(crate) const TASK: PropId = PropId::new(4, 7);
@@ -31,6 +35,8 @@ pub struct Telemetry {
     vacuum_finished: Option<Instant>,
     /// The current task followed a finished vacuum task of the same program.
     second_stage: bool,
+    /// The stages of the shortcut that is running.
+    shortcut: ShortcutStages,
     /// Notifications stopped arriving here.
     notifications_lost: Option<Instant>,
 }
@@ -249,6 +255,11 @@ impl Telemetry {
             // Wash frequency and water share this property with the mode.
             MODE if old.is_some_and(|old| old & 3 != new & 3) => {
                 self.forget_progress();
+                let before = self.reported_mode();
+                let mut next = Status::new(self.status.ctx);
+                next.update(MODE, value);
+                self.shortcut
+                    .mode_changed(before, crate::commands::reported_mode(&next));
                 self.second_stage = false;
                 self.vacuum_finished = None;
             }
@@ -264,7 +275,33 @@ impl Telemetry {
         }
     }
 
+    fn reported_mode(&self) -> Option<&'static str> {
+        crate::commands::reported_mode(&self.status)
+    }
+
+    pub(crate) fn runs_shortcut(&self) -> bool {
+        crate::commands::cleaning_program(&self.status) == Some("shortcut")
+    }
+
+    pub(crate) fn learn_shortcut(&mut self, plan: ShortcutPlan) {
+        self.shortcut.learn(plan);
+    }
+
+    fn follow_shortcut(&mut self, ended: bool, at: Instant) {
+        let finished = self.reported_progress() == Some(100);
+        let mode = self.reported_mode();
+        if ended {
+            self.shortcut.task_ended(finished, mode, at);
+        } else {
+            let task = self.status.raw.get(&TASK).and_then(RawValue::as_i64);
+            let resting = task == Some(TaskStatus::Completed.code());
+            self.shortcut
+                .task_started(resting, finished, mode, at, NEXT_STAGE_WAIT);
+        }
+    }
+
     fn end_task(&mut self, ended: bool, at: Instant) {
+        self.follow_shortcut(ended, at);
         let vacuumed = self.two_stage()
             && !self.second_stage
             && self.activity != Some("mop")
@@ -296,7 +333,10 @@ impl Telemetry {
         let program =
             crate::commands::cleaning_program(&self.status).filter(|_| !self.is_stale(MODE));
         if !crate::commands::cleaning_job(&self.status) {
-            // Between the two tasks the robot reports no cleaning job at all.
+            // Between two tasks the robot reports no cleaning job at all.
+            if let Some(task) = self.shortcut.waiting(NEXT_STAGE_WAIT) {
+                return task;
+            }
             let waiting = program == Some("sweepThenMop")
                 && self
                     .vacuum_finished
@@ -306,6 +346,11 @@ impl Telemetry {
             } else {
                 Value::Null
             };
+        }
+        if program == Some("shortcut")
+            && let Some(task) = self.shortcut.running(self.reported_mode())
+        {
+            return task;
         }
         let activity = match program {
             Some("sweepThenMop") => match (self.activity, path) {
@@ -780,6 +825,96 @@ mod tests {
         report(&mut telemetry, now, &[(CLEANING_PROGRESS, 100)]);
         report(&mut telemetry, now, &[(STATE, 6), (TASK, 0)]);
         assert!(telemetry.cleaning_task(Some("mop")).is_null());
+    }
+
+    const SHORTCUT: (PropId, i64) = (PropId::new(4, 58), 5);
+
+    fn shortcut(at: Instant, modes: &[&'static str], mode: i64) -> Telemetry {
+        let mut telemetry = Telemetry::default();
+        report(&mut telemetry, at, &[(STATE, 6), (TASK, 0)]);
+        report(
+            &mut telemetry,
+            at,
+            &[(STATE, 97), (TASK, 3), (MODE, mode), (MINUTES, 0), SHORTCUT],
+        );
+        let modes = modes.iter().copied().map(Some).collect();
+        telemetry.learn_shortcut(ShortcutPlan { id: 32, modes });
+        telemetry
+    }
+
+    fn next_task(telemetry: &mut Telemetry, at: Instant, mode: i64) {
+        report(telemetry, at, &[(CLEANING_PROGRESS, 100)]);
+        report(telemetry, at, &[(STATE, 6), (TASK, 0)]);
+        report(
+            telemetry,
+            at,
+            &[(STATE, 97), (MINUTES, 0), (TASK, 3), (MODE, mode)],
+        );
+    }
+
+    // An L20 on 2026-12-27: state 97 and the mode of the stage in both tasks, and 100% while the mop
+    // stage was still ahead. The rest between the tasks is the one recorded above.
+    #[test]
+    fn a_shortcut_names_its_stage_and_waits_for_the_next_one() {
+        let now = Instant::now();
+        let mut telemetry = shortcut(now, &["sweep", "mop"], 2562);
+        let view = |stage: i64, activity: Option<&str>, done: bool| json!({"program":"shortcut","activity":activity,"stage":stage,"stages":2,"stageDone":done,"stageActivities":["sweep","mop"]});
+        assert_eq!(telemetry.cleaning_task(None), view(1, Some("sweep"), false));
+        report(&mut telemetry, now, &[(CLEANING_PROGRESS, 100)]);
+        report(&mut telemetry, now, &[(STATE, 5)]);
+        assert_eq!(telemetry.cleaning_task(None), view(1, Some("sweep"), false));
+        report(&mut telemetry, now, &[(STATE, 6), (TASK, 0)]);
+        assert_eq!(telemetry.cleaning_task(None), view(1, None, true));
+        report(
+            &mut telemetry,
+            now,
+            &[(STATE, 97), (MINUTES, 0), (TASK, 3), (MODE, 2561)],
+        );
+        assert_eq!(telemetry.cleaning_progress(), None);
+        assert_eq!(telemetry.cleaning_task(None), view(2, Some("mop"), false));
+        report(&mut telemetry, now, &[(CLEANING_PROGRESS, 100)]);
+        report(&mut telemetry, now, &[(STATE, 6), (TASK, 0)]);
+        assert!(telemetry.cleaning_task(None).is_null());
+    }
+
+    #[test]
+    fn stages_with_the_same_mode_are_counted_and_otherwise_not_guessed() {
+        let now = Instant::now();
+        let stage = |telemetry: &Telemetry| telemetry.cleaning_task(None)["stage"].clone();
+        let mut telemetry = shortcut(now, &["sweep", "mop", "mop"], 2562);
+        assert_eq!(stage(&telemetry), 1);
+        next_task(&mut telemetry, now, 2561);
+        assert_eq!(stage(&telemetry), 2);
+        next_task(&mut telemetry, now, 2561);
+        assert_eq!(stage(&telemetry), 3);
+        // The end of a task that fell between two readings is still a new stage.
+        let mut quick = shortcut(now, &["mop", "mop"], 2561);
+        report(&mut quick, now, &[(MINUTES, 9), (CLEANING_PROGRESS, 100)]);
+        report(&mut quick, now, &[(MINUTES, 0)]);
+        assert_eq!(stage(&quick), 2);
+        // The engine started in the middle: the number of stages is known, the present one is not.
+        let mut joined = Telemetry::default();
+        report(
+            &mut joined,
+            now,
+            &[(STATE, 97), (TASK, 3), (MODE, 2561), SHORTCUT],
+        );
+        assert!(joined.cleaning_task(None)["stages"].is_null());
+        let modes = vec![Some("mop"), Some("mop")];
+        joined.learn_shortcut(ShortcutPlan { id: 32, modes });
+        let task = joined.cleaning_task(None);
+        assert!(task["stage"].is_null() && task["stages"] == 2);
+    }
+
+    #[test]
+    fn a_stopped_shortcut_announces_no_next_stage() {
+        let now = Instant::now();
+        let mut telemetry = shortcut(now, &["mop", "mop"], 2561);
+        report(&mut telemetry, now, &[(CLEANING_PROGRESS, 40)]);
+        report(&mut telemetry, now, &[(STATE, 6), (TASK, 0)]);
+        assert!(telemetry.cleaning_task(None).is_null());
+        report(&mut telemetry, now, &[(STATE, 97), (MINUTES, 0), (TASK, 3)]);
+        assert!(telemetry.cleaning_task(None)["stages"].is_null());
     }
 
     #[test]

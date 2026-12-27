@@ -480,8 +480,11 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
         stage: nullable(positiveInteger),
         stages: nullable(positiveInteger),
         stageDone: boolean,
+        stageActivities: optional(list(nullable(floorActivity))),
       }),
-      task => task.stage === null || (task.stages !== null && task.stage <= task.stages),
+      task =>
+        (task.stage === null || (task.stages !== null && task.stage <= task.stages)) &&
+        (task.stageActivities === undefined || task.stageActivities.length === task.stages),
     ),
   ),
   localRun: maybeNull(

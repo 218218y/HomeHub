@@ -183,6 +183,8 @@ export type CleaningTask = {
   stage: number | null;
   stages: number | null;
   stageDone: boolean;
+  /** What every stage of a shortcut does; null when its rooms differ. */
+  stageActivities?: (FloorActivity | null)[];
 };
 export type Route = 'quick' | 'standard' | 'intensive' | 'slow';
 export type Level = 'quiet' | 'standard' | 'strong' | 'turbo' | 'max';

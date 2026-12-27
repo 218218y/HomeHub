@@ -207,6 +207,34 @@ test('mop after vacuuming shows the running stage, its percentage and an estimat
   await expect(card).toHaveCount(0);
 });
 
+test('a shortcut names the stage it is in and the one that follows', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 760 });
+  const task = {
+    program: 'shortcut',
+    activity: 'sweep',
+    stage: 1,
+    stages: 2,
+    stageDone: false,
+    stageActivities: ['sweep', 'mop'],
+  } as const;
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    device,
+    connection: 'online',
+    phase: 'cleaning',
+    cleaningJob: true,
+    mode: 'sweep',
+    cleaningProgress: 100,
+    cleaningTask: { ...task, stageActivities: [...task.stageActivities] },
+  };
+  await mockBridge(page, snapshot);
+  await page.goto('/');
+  const card = page.getByRole('region', { name: 'Cleaning progress' });
+  await expect(card.locator('.cleaning-progress-stage')).toHaveText('Stage 1 of 2 · Vacuum');
+  await expect(card.locator('.cleaning-step')).toHaveText(['Vacuum', 'Mop']);
+  await expect(card.getByRole('progressbar', { name: 'Whole program' })).toHaveAttribute('aria-valuenow', '50');
+});
+
 test('the progress card fits a phone and stays readable in Hebrew', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 760 });
   await mockBridge(page, {

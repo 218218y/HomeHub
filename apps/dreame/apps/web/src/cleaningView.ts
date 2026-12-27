@@ -60,7 +60,8 @@ export function cleaningView(snapshot: Snapshot, coordinatedFresh: boolean): Cle
   const percent = done ? 100 : live ? (snapshot.cleaningProgress ?? undefined) : undefined;
   const activity = live ? (task?.activity ?? undefined) : undefined;
   const staged = stage !== undefined && stages !== undefined && stages > 1;
-  const pair = program === 'sweepThenMop' && stages === 2;
+  const pair: FloorActivity[] | undefined = program === 'sweepThenMop' && stages === 2 ? ['sweep', 'mop'] : undefined;
+  const names = pair ?? (run ? undefined : task?.stageActivities);
   const note =
     !online || !runKnown
       ? 'cleaningProgressUnavailable'
@@ -89,10 +90,14 @@ export function cleaningView(snapshot: Snapshot, coordinatedFresh: boolean): Cle
     activity: done ? undefined : activity,
     overall: staged && percent !== undefined ? Math.floor(((stage - 1) * 100 + percent) / stages) : undefined,
     steps: staged
-      ? Array.from({ length: stages }, (_, index): Step => ({
-          state: index < stage - 1 || (done && index === stage - 1) ? 'done' : index === stage - 1 ? 'current' : 'next',
-          ...(pair && { activity: index ? 'mop' : 'sweep' }),
-        }))
+      ? Array.from({ length: stages }, (_, index): Step => {
+          const name = names?.[index];
+          return {
+            state:
+              index < stage - 1 || (done && index === stage - 1) ? 'done' : index === stage - 1 ? 'current' : 'next',
+            ...(name && { activity: name }),
+          };
+        })
       : [],
   };
 }

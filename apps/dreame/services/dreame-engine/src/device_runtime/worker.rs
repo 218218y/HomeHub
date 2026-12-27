@@ -34,6 +34,11 @@ fn idle(job: Option<&ScopedJob>) -> bool {
     job.is_none_or(|job| job.0.is_finished())
 }
 
+type Channel<T> = (mpsc::Sender<T>, mpsc::Receiver<T>);
+
+/// Failed reads of the running shortcut's stages in one job. The page then shows no stage number.
+const SHORTCUT_ATTEMPTS: u8 = 6;
+
 struct Timers {
     // Map downloads have their own cadence, so they never block MQTT event consumption.
     maps: Interval,
@@ -44,6 +49,7 @@ struct Timers {
     visible_pose: Interval,
     refresh: Interval,
     freshness: Interval,
+    shortcut: Interval,
 }
 
 impl Timers {
@@ -62,6 +68,7 @@ impl Timers {
             visible_pose: every(2, MissedTickBehavior::Skip),
             refresh,
             freshness: every(5, MissedTickBehavior::Skip),
+            shortcut: every(10, MissedTickBehavior::Skip),
         }
     }
 }
@@ -107,6 +114,8 @@ struct Worker<'a> {
     /// The last scope that was reported during this job.
     job_scope: Option<String>,
     job_generation: u64,
+    /// The job whose shortcut was read, or whose reads are still to be tried.
+    shortcut_reads: (u64, u8),
 
     version: u8,
     tracker: maps::LiveMap,
@@ -128,10 +137,12 @@ struct Worker<'a> {
     pending_progress: Option<ScopedJob>,
     pending_status: Option<ScopedJob>,
     pending_discovery: Option<ScopedJob>,
+    pending_shortcut: Option<ScopedJob>,
     next_discovery: Instant,
     floors: (mpsc::Sender<FloorRead>, mpsc::Receiver<FloorRead>),
     frames: (mpsc::Sender<FrameRead>, mpsc::Receiver<FrameRead>),
     discovered: (mpsc::Sender<Robot>, mpsc::Receiver<Robot>),
+    shortcuts: Channel<(u64, telemetry::ShortcutPlan)>,
 }
 
 pub(crate) async fn run_worker(
@@ -182,6 +193,7 @@ pub(crate) async fn run_worker(
         activity: Activity::default(),
         job_scope: None,
         job_generation: 0,
+        shortcut_reads: (0, SHORTCUT_ATTEMPTS),
         version,
         tracker: maps::LiveMap::new(version),
         active_id: None,
@@ -199,10 +211,12 @@ pub(crate) async fn run_worker(
         pending_progress: None,
         pending_status: None,
         pending_discovery: None,
+        pending_shortcut: None,
         next_discovery: Instant::now() + Duration::from_secs(90),
         floors: mpsc::channel(1),
         frames: mpsc::channel(1),
         discovered: mpsc::channel(1),
+        shortcuts: mpsc::channel(1),
     };
     while worker.observe_activity() && worker.step().await {}
 }
@@ -223,6 +237,8 @@ impl Worker<'_> {
             _ = self.timers.visible_pose.tick() => self.follow_for_viewers(),
             _ = self.timers.progress.tick() => self.follow_job(),
             _ = self.timers.refresh.tick() => self.refresh(),
+            _ = self.timers.shortcut.tick() => self.read_shortcut(),
+            Some((job, plan)) = self.shortcuts.1.recv() => self.shortcut_read(job, plan),
             Some(robot) = self.discovered.1.recv() => self.replace_robot(robot),
             Some(read) = self.floors.1.recv() => return self.floors_read(read),
             Some(read) = self.frames.1.recv() => self.frame_read(read),
@@ -266,6 +282,7 @@ impl Worker<'_> {
 
     fn begin_job(&mut self) {
         self.job_generation += 1;
+        self.shortcut_reads = (self.job_generation, 0);
         self.forget_frames();
         self.app.update(self.epoch, |live| {
             if let Some(overlay) = live.snapshot["live"].as_object_mut() {
@@ -278,6 +295,39 @@ impl Worker<'_> {
             live.snapshot["freshness"]["progressAt"] = Value::Null;
         });
         self.timers.progress.reset_immediately();
+    }
+
+    /// Reads the stages of the shortcut once in every job of it.
+    fn read_shortcut(&mut self) {
+        let (job, attempts) = self.shortcut_reads;
+        if !self.activity.job
+            || attempts >= SHORTCUT_ATTEMPTS
+            || !idle(self.pending_shortcut.as_ref())
+            || !crate::native_shortcuts::known_model(&self.robot)
+            || !self.app.live.read().intact().telemetry.runs_shortcut()
+        {
+            return;
+        }
+        self.shortcut_reads.1 += 1;
+        let robot = Arc::clone(&self.robot);
+        let send = self.shortcuts.0.clone();
+        self.pending_shortcut = ScopedJob::spawn(async move {
+            let read = crate::native_shortcuts::running_plan(&robot);
+            if let Ok(Ok(plan)) = tokio::time::timeout(Duration::from_secs(15), read).await {
+                let _ = send.send((job, plan)).await;
+            }
+        });
+    }
+
+    fn shortcut_read(&mut self, job: u64, plan: telemetry::ShortcutPlan) {
+        if job != self.job_generation || !self.activity.job {
+            return;
+        }
+        self.shortcut_reads.1 = SHORTCUT_ATTEMPTS;
+        self.app.update(self.epoch, |live| {
+            live.telemetry.learn_shortcut(plan);
+            update_freshness(live);
+        });
     }
 
     fn check_freshness(&self) {

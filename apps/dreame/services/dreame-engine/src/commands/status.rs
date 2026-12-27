@@ -429,6 +429,11 @@ pub async fn read_hardware_probe(robot: &Robot) -> anyhow::Result<Value> {
     }))
 }
 
+/// The mode that the robot reports, under the name that the page uses.
+pub(crate) fn reported_mode(s: &Status) -> Option<&'static str> {
+    mode(s).map(mode_key)
+}
+
 pub(super) fn mode_key(mode: CleaningMode) -> &'static str {
     match mode {
         CleaningMode::Sweeping => "sweep",

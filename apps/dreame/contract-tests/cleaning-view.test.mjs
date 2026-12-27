@@ -92,6 +92,32 @@ test('what was not reported is left out', () => {
   assert.throws(() => decodeSnapshot({ ...base, cleaningTask: { ...vacuum, stage: 3 } }));
 });
 
+test('a shortcut names every stage, and 100% of the first one is not the end', () => {
+  const task = {
+    program: 'shortcut',
+    activity: 'sweep',
+    stage: 1,
+    stages: 2,
+    stageDone: false,
+    stageActivities: ['sweep', 'mop'],
+  };
+  const first = view({ cleaningTask: task, cleaningProgress: 100 });
+  assert.deepEqual([first.stage, first.stages, first.overall, first.note], [1, 2, 50, 'cleaningStageEnding']);
+  assert.deepEqual(first.steps, [
+    { state: 'current', activity: 'sweep' },
+    { state: 'next', activity: 'mop' },
+  ]);
+  const second = view({ cleaningTask: { ...task, activity: 'mop', stage: 2 }, cleaningProgress: 10 });
+  assert.deepEqual([second.activity, second.overall, second.steps[0].state], ['mop', 55, 'done']);
+  // Rooms with different modes leave their stage with its number alone.
+  const mixed = view({
+    cleaningTask: { ...task, activity: null, stageActivities: [null, 'mop'] },
+    cleaningProgress: 5,
+  });
+  assert.deepEqual(mixed.steps, [{ state: 'current' }, { state: 'next', activity: 'mop' }]);
+  assert.throws(() => decodeSnapshot({ ...base, cleaningTask: { ...task, stageActivities: ['sweep'] } }));
+});
+
 test('a program of one stage has no program estimate', () => {
   const shown = view({
     mode: 'mop',

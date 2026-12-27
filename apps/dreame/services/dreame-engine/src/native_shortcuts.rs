@@ -1,5 +1,5 @@
 use crate::fault::Intact;
-use crate::{Api, App, Live, maps, robot_context};
+use crate::{Api, App, Live, maps, robot_context, telemetry};
 use axum::{
     Json,
     extract::{Path, State},
@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 pub(super) mod editor;
 mod room_task;
-use room_task::{Task, tasks};
+use room_task::{Task, stage_modes, tasks};
 
 #[cfg(test)]
 mod content_qualification;
@@ -463,6 +463,32 @@ pub(crate) async fn all_idle(robot: &Robot) -> anyhow::Result<bool> {
         .all(|item| item.activity == Activity::Idle))
 }
 
+/// The stages of the one shortcut that the catalogue shows as running. Reads only.
+pub(crate) async fn running_plan(robot: &Robot) -> anyhow::Result<telemetry::ShortcutPlan> {
+    let before = required_catalogue(robot).await?;
+    let id = running(&before)?;
+    let detail = query(robot, Some(id)).await?;
+    anyhow::ensure!(
+        required_catalogue(robot).await? == before,
+        "shortcut changed during read"
+    );
+    let stages = tasks(&detail).ok_or_else(|| anyhow::anyhow!("unknown shortcut stages"))?;
+    Ok(telemetry::ShortcutPlan {
+        id,
+        modes: stage_modes(&stages),
+    })
+}
+
+fn running(catalogue: &Value) -> anyhow::Result<u32> {
+    let mut running = summaries(catalogue)?
+        .into_iter()
+        .filter(|item| item.activity == Activity::Running);
+    match (running.next(), running.next()) {
+        (Some(item), None) => Ok(item.id),
+        _ => anyhow::bail!("no single running shortcut"),
+    }
+}
+
 pub(crate) async fn start_activity_observed(robot: &Robot, id: u32) -> anyhow::Result<bool> {
     start_observed(&required_catalogue(robot).await?, id)
 }
@@ -661,6 +687,13 @@ mod tests {
             serde_json::to_value(&decoded[1][0]).unwrap(),
             json!({"roomId":4,"mode":"mop","passes":2,"suction":"standard","wetness":32,"route":"slow"})
         );
+        assert_eq!(stage_modes(&decoded), [Some("sweep"), Some("mop")]);
+        assert_eq!(
+            running(&json!([{"id":31,"name":"YQ=="}, {"id":32,"name":"YQ==","state":"0"}]))
+                .unwrap(),
+            32
+        );
+        assert!(running(&json!([{"id":32,"name":"YQ=="}])).is_err());
         assert!(tasks(&json!([[[-2, 1, 3, 1, 0, 33]]])).is_none());
         assert!(tasks(&json!([[[4, 1, 32, 2, 1, 32]]])).is_none());
         assert_eq!(

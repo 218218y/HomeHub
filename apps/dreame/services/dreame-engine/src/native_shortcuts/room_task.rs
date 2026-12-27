@@ -102,6 +102,25 @@ fn read_mop_settings(water: &Value, packed: u64) -> Option<(u8, Route)> {
     }
 }
 
+/// The mode that all the rooms of each stage share, under the name of the general mode.
+pub(super) fn stage_modes(stages: &[Vec<Task>]) -> Vec<Option<&'static str>> {
+    stages
+        .iter()
+        .map(|rooms| {
+            let mode = rooms.first()?.mode;
+            rooms
+                .iter()
+                .all(|room| room.mode == mode)
+                .then_some(match mode {
+                    Mode::Sweep => "sweep",
+                    Mode::Mop => "mop",
+                    Mode::Both => "both",
+                    Mode::SweepThenMop => "sweepThenMop",
+                })
+        })
+        .collect()
+}
+
 pub(super) fn tasks(raw: &Value) -> Option<Vec<Vec<Task>>> {
     raw.as_array()
         .filter(|stages| (1..=16).contains(&stages.len()))?
