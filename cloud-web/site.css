@@ -115,6 +115,8 @@ body.homehub-cloud-page { margin: 0; }
 #diagnostics > #diagnostic-list { margin: 0; padding-inline-start: 1.2rem; }
 #diagnostic-list > li + li { margin-top: .4rem; }
 #diagnostics > #local-home { margin: .8rem 0 0; }
+#welcome > #tailscale-help { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem; }
+#tailscale-help > #open-tailscale { min-height: 44px; display: inline-flex; align-items: center; padding: .45rem .9rem; border: 1px solid var(--accent); border-radius: .65rem; color: inherit; text-decoration: none; }
 #welcome > #try-other { min-height: 44px; padding: .45rem .9rem; border: 1px solid var(--accent); border-radius: .65rem; background: none; cursor: pointer; }
 /* Only the authenticated local gateway occupies the viewport. Do not use
    a generic iframe selector or raise the z-index above external UI. */
@@ -205,5 +207,5 @@ body.homehub-cloud-page { margin: 0; }
 }
 #lost-banner > #lost-text { flex: 1 1 12rem; }
 #lost-banner > button { min-height: 40px; padding: .4rem .8rem; border: 1px solid var(--edge); border-radius: .5rem; background: none; color: inherit; font: inherit; cursor: pointer; }
-#connection-header[hidden], #welcome[hidden], #gateway[hidden], #direct[hidden], #diagnostics[hidden], #local-home[hidden], #try-other[hidden], #path-badge[hidden], #path-note[hidden], #path-menu[hidden], #via-note[hidden], #lost-banner[hidden], #lost-switch[hidden], #menu-switch[hidden], #via-remote-first[hidden], #via-local-first[hidden], #via-local[hidden], #via-remote[hidden] { display: none !important; }
-#connect:focus-visible, #direct:focus-visible, #try-other:focus-visible, #starting-cancel:focus-visible, #local-home-link:focus-visible, #path-badge:focus-visible, #path-menu :focus-visible, #lost-banner > button:focus-visible { outline: 2px solid #b78753; outline-offset: 3px; }
+#connection-header[hidden], #welcome[hidden], #gateway[hidden], #direct[hidden], #diagnostics[hidden], #local-home[hidden], #tailscale-help[hidden], #try-other[hidden], #path-badge[hidden], #path-note[hidden], #path-menu[hidden], #via-note[hidden], #lost-banner[hidden], #lost-switch[hidden], #menu-switch[hidden], #via-remote-first[hidden], #via-local-first[hidden], #via-local[hidden], #via-remote[hidden] { display: none !important; }
+#connect:focus-visible, #direct:focus-visible, #try-other:focus-visible, #starting-cancel:focus-visible, #local-home-link:focus-visible, #open-tailscale:focus-visible, #path-badge:focus-visible, #path-menu :focus-visible, #lost-banner > button:focus-visible { outline: 2px solid #b78753; outline-offset: 3px; }

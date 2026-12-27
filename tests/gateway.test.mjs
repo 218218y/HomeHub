@@ -1331,6 +1331,8 @@ async function loadCloudSite({
     'diagnostic-list',
     'local-home',
     'local-home-link',
+    'tailscale-help',
+    'open-tailscale',
     'try-other',
     'path-badge',
     'path-label',
@@ -1354,6 +1356,7 @@ async function loadCloudSite({
     'direct',
     'diagnostics',
     'local-home',
+    'tailscale-help',
     'try-other',
     'path-badge',
     'path-note',
@@ -1851,6 +1854,71 @@ test('Cloud site honors a fixed path, keeps choices for the visit without storag
   assert.deepEqual(foreign.phases, ['landing']);
   foreign.elements.connect.click();
   assert.equal(foreign.calls.length, 0);
+});
+
+test('Cloud site waits for a home that answered before and connects by itself once it does', async () => {
+  const android = {
+    stored: { 'homehub.connectedOnce': 'remote' },
+    permissions: { 'loopback-network': 'prompt', 'local-network': 'granted' },
+    userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36',
+  };
+  // The tablet has just started: the page is open before Tailscale is connected.
+  const tablet = await loadCloudSite(android);
+  assert.deepEqual(tablet.phases, ['connecting', 'landing']);
+  assert.match(tablet.elements.status.textContent, /הדף ממשיך לבדוק/);
+  assert.equal(tablet.elements['tailscale-help'].hidden, false);
+  assert.match(tablet.elements['open-tailscale'].href, /^intent:.*package=com\.tailscale\.ipn;/);
+  await tablet.fire(5000);
+  assert.deepEqual(tablet.probes(), ['remote', 'remote'], 'the local path would open a prompt');
+  assert.equal(tablet.phase(), 'landing', 'a quiet check does not flicker');
+  // Tailscale is opened over the page: nothing is asked while hidden, and at once on the way back.
+  tablet.document.visibilityState = 'hidden';
+  await tablet.fire(5000);
+  assert.equal(tablet.calls.length, 2);
+  tablet.document.visibilityState = 'visible';
+  tablet.replies.remote.push(
+    async () => tablet.answer('remote'),
+    async () => tablet.answer('remote'),
+  );
+  tablet.document.listeners.visibilitychange();
+  await tablet.settle();
+  assert.equal(tablet.elements.gateway.src, 'https://remote.example.test:38739/');
+  tablet.ready('remote');
+  assert.equal(tablet.phase(), 'connected');
+  const asked = tablet.calls.length;
+  await tablet.fire(5000);
+  tablet.document.listeners.visibilitychange();
+  tablet.window.listeners.online();
+  await tablet.settle();
+  assert.equal(tablet.calls.length, asked, 'nothing keeps asking after the connection');
+  // It asks more rarely after about two minutes, and never forgets to.
+  const away = await loadCloudSite(android);
+  for (let look = 0; look < 24; look++) await away.fire(5000);
+  assert.equal(away.calls.length, 25);
+  assert.deepEqual(away.delays(), [30000]);
+  away.window.listeners.online();
+  await away.settle();
+  assert.equal(away.calls.length, 26);
+  assert.deepEqual(away.delays(), [30000]);
+  // A cancelled attempt, a refused device and a browser that never connected are left alone.
+  const cancelled = await loadCloudSite(android);
+  cancelled.replies.remote.push(cancelled.pending().reply);
+  cancelled.elements.connect.click();
+  await cancelled.settle();
+  cancelled.elements.connect.click();
+  await cancelled.settle();
+  assert.deepEqual(cancelled.delays(), []);
+  const refused = await loadCloudSite({ ...android, queued: { remote: [403] } });
+  assert.deepEqual(refused.delays(), []);
+  assert.equal(refused.elements['tailscale-help'].hidden, true);
+  const first = await loadCloudSite({ ...android, stored: {} });
+  first.elements.connect.click();
+  await first.settle();
+  assert.deepEqual(first.delays(), []);
+  // Other systems have no such application to open, and still wait.
+  const computer = await loadCloudSite({ ...android, userAgent: undefined });
+  assert.equal(computer.elements['tailscale-help'].hidden, true);
+  assert.deepEqual(computer.delays(), [5000]);
 });
 
 test('Cloud dist rejects unrelated files and concurrent builders without deleting previous output', async t => {

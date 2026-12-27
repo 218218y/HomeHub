@@ -42,6 +42,8 @@ const diagnostics = $('#diagnostics');
 const diagnosticList = $('#diagnostic-list');
 const tryOther = $('#try-other');
 const localHelp = $('#local-home');
+const tailscaleHelp = $('#tailscale-help');
+const tailscaleLink = /** @type {HTMLAnchorElement} */ ($('#open-tailscale'));
 const localLink = /** @type {HTMLAnchorElement} */ ($('#local-home-link'));
 const badge = $('#path-badge');
 const badgeLabel = $('#path-label');
@@ -85,6 +87,11 @@ const watchTimeout = 6000;
 const readyTimeout = 25000;
 const watchInterval = 30000;
 const collapseDelay = 4000;
+// While a path that connected here before does not answer, the page asks again: often at first,
+// because after a restart Tailscale may need a minute or two, and then more rarely.
+const waitInterval = 5000;
+const longWaitInterval = 30000;
+const waitsBeforeLong = 24;
 // A path refused by its gateway (this device is not allowed there) is not tried by itself for a day.
 const refusalMemory = 86400000;
 // The first name this browser knows decides; local is usually loopback, remote a private address.
@@ -169,6 +176,8 @@ try {
 /** @type {Attempt | undefined} */
 let attempt;
 let everConnected = false;
+/** @type {{ timer: Timer, look: () => void } | undefined} */
+let waiting;
 /** @type {Timer} */
 let collapseTimer;
 /** @type {Timer} */
@@ -350,7 +359,14 @@ function showDirect() {
 
 // HomeHub runs on Windows computers only; a phone or tablet is never offered the local address.
 const { userAgentData } = /** @type {Navigator & { userAgentData?: { platform?: string } }} */ (navigator);
-const windows = /Windows/i.test(userAgentData?.platform || navigator.userAgent || '');
+const platform = userAgentData?.platform || navigator.userAgent || '';
+const windows = /Windows/i.test(platform);
+const android = /Android/i.test(platform);
+// Opens the Tailscale application, or its page in the store when it does not accept links or is missing.
+const tailscaleApp = 'intent://navigate/#Intent;scheme=tailscale;package=com.tailscale.ipn;end';
+
+/** @param {Failure | 'ok' | undefined} result */
+const unreachable = result => result === 'network' || result === 'timeout';
 
 /**
  * One line per failed path, in the order the paths were tried.
@@ -375,6 +391,8 @@ function renderDiagnostics(results, tried) {
   diagnostics.hidden = items.length === 0;
   localHelp.hidden = !windows || typeof localHome !== 'string';
   if (!localHelp.hidden) localLink.href = localHome;
+  tailscaleHelp.hidden = !android || !unreachable(results.remote);
+  if (!tailscaleHelp.hidden) tailscaleLink.href = tailscaleApp;
 }
 
 /** @param {boolean} restoreFocus */
@@ -415,6 +433,7 @@ function release(current) {
  * @param {Path[]} [tried]
  */
 function landing(message, results, tried) {
+  stopWaiting();
   clearFrame();
   phase('landing');
   header.hidden = false;
@@ -426,7 +445,7 @@ function landing(message, results, tried) {
   closeMenu(false);
   clearTimeout(collapseTimer);
   if (results) renderDiagnostics(results, tried);
-  else diagnostics.hidden = true;
+  else diagnostics.hidden = tailscaleHelp.hidden = true;
   // A fixed path that failed: offer the other one once, without changing the saved choice.
   const alternative = tried?.length === 1 && results && other(tried[0]);
   tryOther.hidden = !alternative;
@@ -447,6 +466,46 @@ function stop(current, message, results) {
   landing(message, results ?? null, current.list);
 }
 
+function stopWaiting() {
+  clearTimeout(waiting?.timer);
+  waiting = undefined;
+}
+
+/**
+ * The home could not be reached. Keep asking the paths that connected in this browser before, and
+ * connect once one of them answers. The page asks only while it is visible, and at once when it
+ * is shown again or the network returns.
+ * @param {Path[]} list
+ * @param {Results} results
+ */
+function waitForHome(list, results) {
+  const memory = readMemory();
+  const missing = list.filter(path => unreachable(results[path]) && succeeded(path, memory));
+  if (!missing.length) return;
+  let looks = 0;
+  let looking = false;
+  const look = async () => {
+    if (waiting !== current || looking || document.visibilityState === 'hidden') return;
+    looking = true;
+    clearTimeout(current.timer);
+    const answers = await Promise.all(
+      missing.map(
+        async path =>
+          (await permission(path)) !== 'prompt' &&
+          (await probe(path, probeTimeout[path], new AbortController().signal)) === 'ok',
+      ),
+    );
+    looking = false;
+    if (waiting !== current) return;
+    if (answers.includes(true)) return void start({ list, gesture: false, initial: !everConnected });
+    current.timer = setTimeout(look, ++looks < waitsBeforeLong ? waitInterval : longWaitInterval);
+  };
+  /** @type {NonNullable<typeof waiting>} */
+  const current = { look: () => void look(), timer: setTimeout(look, waitInterval) };
+  waiting = current;
+  say(status.textContent + ' הדף ממשיך לבדוק, ויתחבר מעצמו כשהבית יענה.');
+}
+
 /**
  * Connects along `list` (in order of preference). `gesture` is a click: only then may a
  * permission prompt open. `initial` (the first connection of a visit) may continue to the
@@ -455,6 +514,7 @@ function stop(current, message, results) {
  */
 async function start({ list, gesture, initial }) {
   if (attempt) release(attempt);
+  stopWaiting();
   /** @type {Attempt} */
   const current = (attempt = {
     controller: new AbortController(),
@@ -560,11 +620,12 @@ async function choose(current, list) {
   if (attempt !== current) return;
   Object.assign(current.results, outcome);
   if (!chosen) {
-    return stop(
+    stop(
       current,
       current.gesture ? 'לא הצלחנו להתחבר לבית. אפשר לנסות שוב.' : 'החיבור האוטומטי לא הצליח. אפשר לנסות שוב.',
       current.results,
     );
+    return waitForHome(current.list, current.results);
   }
   // If the chosen interface never becomes ready, the first connection may still try the others.
   open(
@@ -776,6 +837,8 @@ if (location.origin !== cloudOrigin || !paths.length) {
       showNote(storageWorks ? 'נשמר למכשיר זה' : 'הבחירה תחול עד סגירת הדף');
     });
   }
+  document.addEventListener('visibilitychange', () => waiting?.look());
+  window.addEventListener('online', () => waiting?.look());
   window.addEventListener('pagehide', () => {
     if (attempt && !attempt.ready) stop(attempt, 'החיבור הופסק במעבר מהדף. אפשר להתחבר שוב.');
   });
