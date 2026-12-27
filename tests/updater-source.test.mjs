@@ -578,18 +578,10 @@ foreach ($scenario in $cases) {
       ),
       changed('scripts/Assert-FFprobe.ps1', ['platform'], '# smoke check'),
       changed('shared/node/camera-persistence.mts', ['platform', 'hub', 'camera'], 'export {};'),
-      changed(
-        'shared/ui/react/device-ui.tsx',
-        all.filter(id => id !== 'dreame'),
-        'export {};',
+      // Including the files that the pages reach only through another shared file.
+      ...['device-client.ts', 'usePageRole.ts', 'polling.mts', 'view-only-note.css'].map(path =>
+        changed(`shared/ui/react/${path}`, all),
       ),
-      changed(
-        'shared/ui/react/useConfirmation.tsx',
-        all.filter(id => id !== 'climate'),
-        'export {};',
-      ),
-      changed('shared/ui/react/WeekdayPicker.tsx', all, 'export {};'),
-      changed('shared/ui/react/device-client.ts', all, 'export {};'),
       changed('shared/ui/bounded-json.js', all),
       changed('shared/ui/package.json', all, '{"private":true}'),
       changed('package-lock.json', all, '{}'),
