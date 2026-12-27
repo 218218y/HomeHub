@@ -46,11 +46,14 @@ export type Schedule = Rule & {
   source?: 'local' | 'shared' | 'pending' | 'conflict';
 };
 export type Group = { id: string; name: string; actions: Record<string, Action>; revision?: string };
+export const layouts = ['cards', 'list'] as const;
+export const sizes = ['normal', 'small', 'large'] as const;
+export const sorts = ['manual', 'area', 'favorite'] as const;
 export type Display = {
   theme: 'system' | 'dark' | 'light';
-  layout: 'cards' | 'list';
-  size: 'normal' | 'small' | 'large';
-  sort: 'manual' | 'area' | 'favorite';
+  layout: (typeof layouts)[number];
+  size: (typeof sizes)[number];
+  sort: (typeof sorts)[number];
   order: string[];
   network: string | null;
 };
@@ -155,9 +158,9 @@ const health = (x: unknown): x is Health =>
 const display = (x: unknown): x is Display =>
   object(x) &&
   ['system', 'dark', 'light'].some(theme => theme === x.theme) &&
-  (x.layout === 'cards' || x.layout === 'list') &&
-  ['normal', 'small', 'large'].some(size => size === x.size) &&
-  ['manual', 'area', 'favorite'].some(sort => sort === x.sort) &&
+  layouts.some(layout => layout === x.layout) &&
+  sizes.some(size => size === x.size) &&
+  sorts.some(sort => sort === x.sort) &&
   array(x.order, str) &&
   nullable(x.network, str);
 export const decodeOverview = (x: unknown): Overview =>

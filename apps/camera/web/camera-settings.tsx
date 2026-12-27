@@ -174,7 +174,7 @@ function ShortcutSettings({ devices, enabled }: { devices: Shortcut[]; enabled: 
           {selected.length}/{shortcutLimit}
         </span>
       </summary>
-      <small>בחרו מצלמות לצפייה מהירה (עד {shortcutLimit}).</small>
+      <small>בחרו מצלמות לצפייה מהירה (עד {shortcutLimit}). הבחירה נשמרת במכשיר הזה בלבד.</small>
       <div id="home-shortcut-choices" className="shortcut-choices">
         {enabled &&
           devices
@@ -396,7 +396,7 @@ function ViewingSettings({
       <SettingSwitch
         inputId="audio-by-default"
         title="שמע פעיל כברירת מחדל"
-        detail="בכל מצלמה בצפייה חיה ובהקלטות"
+        detail="בכל מצלמה בצפייה חיה ובהקלטות, במכשיר הזה בלבד"
         checked={state.audioByDefault}
         change={actions?.audio}
       />

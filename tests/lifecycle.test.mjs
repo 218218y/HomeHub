@@ -836,6 +836,35 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
           ).status,
       );
       assert.equal(blocked, 403);
+      // Two devices of one account and one address: each has its own Home and its own camera sound.
+      await page.goto(settings.origin + '/apps/camera/cameras/');
+      const sound = '#audio-by-default';
+      await page.waitForFunction(selector => document.querySelector(selector)?.checked === true, sound);
+      // The switch acts only once the page has read its preferences.
+      await page.waitForFunction(selector => {
+        const input = document.querySelector(selector);
+        if (input.checked) input.click();
+        return JSON.parse(localStorage.getItem('camera-hub.layout.v1') ?? '{}').audioByDefault === false;
+      }, sound);
+      await page.evaluate(() =>
+        localStorage.setItem(
+          'homehub.gateway.shortcuts.v1.climate',
+          encodeURIComponent(JSON.stringify(['test-shortcut'])),
+        ),
+      );
+      const other = await browser.newPage({ ignoreHTTPSErrors: true });
+      await other.goto(settings.origin);
+      await other.locator('#account').fill(credentials.name);
+      await other.locator('#key').fill(credentials.accessKey);
+      await other.locator('#login button').click();
+      await other.locator('.home-shortcut-empty').waitFor();
+      await other.goto(settings.origin + '/apps/camera/cameras/');
+      await other.waitForFunction(selector => document.querySelector(selector)?.checked === true, sound);
+      await page.reload();
+      await page.waitForFunction(selector => document.querySelector(selector)?.checked === false, sound);
+      await page.goto(settings.origin);
+      await page.locator('#home-shortcuts .home-shortcut[data-app="climate"]').waitFor();
+      await other.close();
       await access.update('revoke', credentials.name);
       const revoked = await page.request.get(settings.origin + '/api/v1/status', { failOnStatusCode: false });
       assert.equal(revoked.status(), 401);

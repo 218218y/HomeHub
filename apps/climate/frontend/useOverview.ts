@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api, decodeOverview, mount, type Display, type Overview } from './api';
+import { readDeviceDisplay, saveDeviceDisplay } from './device-display';
 import { applicationSocket, jsonObject } from '../../../shared/ui/react/device-client';
 import type { Reading } from '../../../shared/ui/react/usePolling';
 import { resolvedTheme, subscribePresentation, themePreference } from '../../../shared/ui/react/presentation';
@@ -28,7 +29,11 @@ const socketSilence = 45_000;
 /** The state of the service: its latest snapshot, the link that brings it, and the display preferences kept with it. */
 export function useOverview(fail: (error: unknown) => void) {
   const [snapshot, setSnapshot] = useState<Overview>();
-  const [pendingDisplay, setPendingDisplay] = useState<Partial<Display>>();
+  // What this page shows instead of the display that the service keeps: a write that is
+  // still on its way, or behind the gateway the choices of this device.
+  const [ownDisplay, setOwnDisplay] = useState<Partial<Display> | undefined>(() =>
+    mount ? readDeviceDisplay() : undefined,
+  );
   const latest = useRef<Overview>(empty);
   const writes = useRef<Promise<void>>(Promise.resolve());
   const writeId = useRef(0);
@@ -36,7 +41,7 @@ export function useOverview(fail: (error: unknown) => void) {
   const theme = useSyncExternalStore(subscribePresentation, resolvedTheme);
   const preference = useSyncExternalStore(subscribePresentation, themePreference);
   const display = snapshot?.display ?? defaultDisplay;
-  const data: Overview = { ...(snapshot ?? empty), display: { ...display, ...pendingDisplay, theme: preference } };
+  const data: Overview = { ...(snapshot ?? empty), display: { ...display, ...ownDisplay, theme: preference } };
   const [connected, setConnected] = useState(false);
   const [connectionFailed, setConnectionFailed] = useState(false);
   // For work that starts later than the render that offered it, such as a confirmation.
@@ -150,13 +155,14 @@ export function useOverview(fail: (error: unknown) => void) {
     if (theme) window.homeHubPresentation?.set(theme);
     if (!Object.keys(patch).length || !snapshot || !connected) return;
     if (mount) {
-      // Display preferences in the gateway are presentation-only; do not
-      // write the local administrator's shared /display configuration.
-      setPendingDisplay(previous => ({ ...previous, ...patch }));
+      // The /display configuration belongs to the computer of the service, not to its remote devices.
+      const own = { ...ownDisplay, ...patch };
+      setOwnDisplay(own);
+      saveDeviceDisplay(own);
       return;
     }
     const id = ++writeId.current;
-    setPendingDisplay(previous => ({ ...previous, ...patch }));
+    setOwnDisplay(previous => ({ ...previous, ...patch }));
     writes.current = writes.current.then(async () => {
       try {
         const display = { ...latest.current.display, ...patch };
@@ -168,7 +174,7 @@ export function useOverview(fail: (error: unknown) => void) {
         fail(error);
         void refresh().catch(() => undefined);
       } finally {
-        if (id === writeId.current) setPendingDisplay(undefined);
+        if (id === writeId.current) setOwnDisplay(undefined);
       }
     });
   }
