@@ -761,18 +761,12 @@ if (location.origin !== cloudOrigin || !paths.length) {
     }
     // A gateway older than the path field is accepted; a different path is not.
     if (
+      current.ready ||
       data?.type !== 'homehub:gateway-ready' ||
       data.version !== 1 ||
       (data.path !== undefined && data.path !== current.path)
     )
       return;
-    // Sent for every load of the home page, also after a return from an application.
-    if (homeComputer)
-      current.frame.contentWindow.postMessage(
-        { type: 'homehub:home-computer', version: 1, name: homeComputer },
-        event.origin,
-      );
-    if (current.ready) return;
     clearTimeout(current.timer);
     current.ready = true;
     const focusGateway =

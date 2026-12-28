@@ -31,7 +31,7 @@ try {
         catch { Write-Warning "$id installation failed. $($_.Exception.Message)"; $failed += $id }
     }
     if ($failed.Count) { throw ("Installation incomplete for " + ($failed -join ', ')) }
-    if ($target -contains 'hub') { InstallHomeHubShortcut }
+    if ($target -contains 'hub') { InstallHomeHubShortcut; InstallHomeHubRemoteDesktop }
     if ($AutoStart) { EnableHomeHubStartup }
     }
 } finally { if ($lock) { $lock.Dispose() } }

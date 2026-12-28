@@ -39,6 +39,7 @@ WithPlatformLock {
             $_.Arguments -like "*$InstallRoot\scripts\Manage.ps1*" }).Count -eq @($task.Actions).Count) {
             Unregister-ScheduledTask -InputObject $task -Confirm:$false
         }
+        if (Test-Path -LiteralPath $RemoteDesktopLink) { Remove-Item -LiteralPath $RemoteDesktopLink -Recurse -Force }
         $link = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'HomeHub.lnk'
         if (Test-Path -LiteralPath $link) {
             $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)

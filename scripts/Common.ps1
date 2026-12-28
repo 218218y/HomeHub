@@ -338,7 +338,7 @@ function UpdatePlatform {
         $previous = Split-Path -Leaf $Platform
         [IO.File]::Delete($PlatformTransaction)
         $next = StagePlatform (PackagePath 'platform')
-        if ($next -eq $previous) { CopyLaunchers; InstallHomeHubShortcut; return @{ unchanged = $true; buildId = $previous } }
+        if ($next -eq $previous) { CopyLaunchers; InstallHomeHubShortcut; InstallHomeHubRemoteDesktop; return @{ unchanged = $true; buildId = $previous } }
         $candidate = Join-Path $InstallRoot "runtime/$next"
         $metadata = Get-Content -LiteralPath "$candidate/release.json" -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($metadata.platformActivation -ne 1 -or $metadata.offlineComponentTrial -ne 1 -or
@@ -385,6 +385,7 @@ function UpdatePlatform {
         }
         CopyLaunchers
         InstallHomeHubShortcut
+        InstallHomeHubRemoteDesktop
         return @{ buildId = $next; previous = $previous; restartPending = $restartPending }
     }
 }
@@ -694,6 +695,22 @@ New-NetFirewallRule -Name '@NAME@' -DisplayName 'HomeHub Switcher discovery (Pri
         throw 'The Switcher rule does not match the managed executable and discovery ports.'
     }
     Write-Output 'HomeHub Switcher private LAN rule is active.'
+}
+# The link that the home page opens for the screen of the home computer (platform/remote-desktop.mjs).
+$RemoteDesktopLink = 'HKCU:\Software\Classes\homehub-remote-desktop'
+function RegisterHomeHubRemoteDesktop([string]$Key, [string]$Computer) {
+    if ($Computer -notmatch '\A[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?\z') { throw 'Invalid home computer name.' }
+    # Any page may ask Windows to open a link. Without %1, nothing it writes there reaches the command.
+    $command = '"{0}" /v:{1}:3389' -f (Join-Path $env:SystemRoot 'System32\mstsc.exe'), $Computer
+    New-Item -Path "$Key\shell\open\command" -Value $command -Force | Out-Null
+    Set-Item -LiteralPath $Key -Value 'URL:HomeHub remote desktop'
+    Set-ItemProperty -LiteralPath $Key -Name 'URL Protocol' -Value ''
+}
+function InstallHomeHubRemoteDesktop {
+    if ($InstallRoot -ne (Join-Path $env:LOCALAPPDATA 'Programs\HomeHub')) { return }
+    $settings = Get-Content -LiteralPath (Join-Path $Platform 'home.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    # A Platform from before this link names no home computer.
+    if ($settings.PSObject.Properties['homeComputer']) { RegisterHomeHubRemoteDesktop $RemoteDesktopLink $settings.homeComputer }
 }
 function InstallHomeHubShortcut {
     if ($InstallRoot -ne (Join-Path $env:LOCALAPPDATA 'Programs\HomeHub')) { return }
