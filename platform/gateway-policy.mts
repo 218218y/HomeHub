@@ -53,7 +53,7 @@ const policy = {
         'POST',
       ),
       route('/api/devices/' + cameraId + '/(?:power|settings)', 'GET'),
-      route('/api/live-recordings/' + cameraId + '/(?:start|stop|status|ticket|release)', 'POST'),
+      route('/api/live-recordings/' + cameraId + '/(?:start|follow|stop|status|ticket|release)', 'POST'),
       route('/api/live-recordings/download/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', 'GET'),
       route('/api/cameras/' + cameraId + '/presentation', 'PATCH'),
       route('/api/cameras/' + cameraId + '/live-network'),

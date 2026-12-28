@@ -2962,7 +2962,7 @@ test('Gateway reservations release on close and stale handles cannot reserve aft
     const req = { headers: { cookie: '__Host-homehub-lan=' + token }, socket: { remoteAddress: '127.0.0.1' } };
     const session = access.current(req, 'binding');
     let closed = 0;
-    const streams = Array.from({ length: 24 }, () => new EventEmitter());
+    const streams = Array.from({ length: 96 }, () => new EventEmitter());
     for (const stream of streams)
       assert.equal(
         access.track(session, stream, () => closed++),
@@ -2979,7 +2979,7 @@ test('Gateway reservations release on close and stale handles cannot reserve aft
       true,
     );
     access.shutdown();
-    assert.equal(closed, 24);
+    assert.equal(closed, 96);
     assert.equal(
       access.track(session, new EventEmitter(), () => closed++),
       false,
@@ -2995,7 +2995,7 @@ test('Gateway reservations release on close and stale handles cannot reserve aft
       true,
     );
     access.shutdown();
-    assert.equal(closed, 25);
+    assert.equal(closed, 97);
   } finally {
     access.shutdown();
   }

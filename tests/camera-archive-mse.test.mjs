@@ -95,6 +95,8 @@ window.ends = [];
 window.positions = [];
 window.player = recordingPlayer({
   screen: element('#screen'), show,
+  // This server answers every scenario at an address of its own, over HTTP.
+  fetcher: (url, options) => fetch(url, options),
   onPosition: value => window.positions.push(value),
   onSeek: value => { window.seekedTo = value; },
   firstFrameDeadlineMs: location.search === '?startup-test' ? 1500 : 18000,

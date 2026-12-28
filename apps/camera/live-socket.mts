@@ -2,12 +2,11 @@ import { createHash } from 'node:crypto';
 import type { Duplex } from 'node:stream';
 import { DeviceError, mediaQueueLimit, videoType } from './device-protocol.mts';
 
-// This endpoint is a send-only RFC 6455 stream. PTZ and archive commands stay
-// on the authenticated HTTP API; no application messages are accepted here.
-// A recordings page also holds its camera here: browsers allow only six HTTP
-// connections to one site, and a held request for each camera used them up.
+// A page watches a camera over a WebSocket: browsers allow only six HTTP connections to one site, so
+// a held request for every camera, or a recording read by one, soon left none for anything else.
+// PTZ and archive commands stay on the authenticated HTTP API.
 export const leaseCheckMs = 15000;
-interface Peer extends Duplex {
+export interface Peer extends Duplex {
   setTimeout: (milliseconds: number) => unknown;
 }
 type Stream = (signal: AbortSignal, send: (kind: string, bytes: Buffer) => void) => Promise<unknown>;
@@ -27,35 +26,43 @@ function frame(opcode: number, payload: Buffer) {
   return Buffer.concat([header, payload]);
 }
 
-export async function serveLiveSocket(socket: Peer, head: Buffer, key: string, stream: Stream, checkMs = 0) {
+/**
+ * Accepts a WebSocket (RFC 6455) that mostly sends. The page answers with control frames, and with short texts where
+ * `receiveText` reads them; anything else ends the connection.
+ */
+export function acceptSocket(
+  socket: Peer,
+  key: string,
+  { checkMs = 0, receiveText }: { checkMs?: number; receiveText?: (text: string) => boolean } = {},
+) {
   const abort = new AbortController();
   let pending: Buffer = Buffer.alloc(0);
   let closing = false;
-  let format = false;
   let answered = true;
   const stop = () => abort.abort();
   socket.once('close', stop);
   socket.once('end', () => socket.destroy());
   socket.on('error', () => socket.destroy());
-  if (socket.destroyed) return;
   const accept = createHash('sha1')
     .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
     .digest('base64');
   socket.setTimeout(0);
-  socket.write(
-    'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' +
-      accept +
-      '\r\n\r\n',
-  );
+  if (socket.destroyed) stop();
+  else
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' +
+        accept +
+        '\r\n\r\n',
+    );
 
-  function send(opcode: number, payload: Buffer) {
+  function send(opcode: number, payload: Buffer, written?: () => void) {
     if (closing || socket.destroyed || socket.writableLength + payload.length + 10 > mediaQueueLimit) {
       socket.destroy();
       throw new DeviceError('cameraUnavailable');
     }
-    socket.write(frame(opcode, payload));
+    socket.write(frame(opcode, payload), written && (() => written()));
   }
-  const text = (type: string, value?: unknown) => send(1, Buffer.from(JSON.stringify({ type, value })));
+  const text = (value: object) => send(1, Buffer.from(JSON.stringify(value)));
   function close(code: number, payload?: Buffer) {
     if (closing) return;
     closing = true;
@@ -86,13 +93,18 @@ export async function serveLiveSocket(socket: Peer, head: Buffer, key: string, s
   socket.once('close', () => clearInterval(check));
   function receive(chunk: Buffer) {
     if (closing) return;
-    // Only masked, unfragmented control frames (at most 125 bytes) are legal.
+    // Only masked, unfragmented frames of at most 125 bytes are legal.
     // Process incrementally, including upgrade head and split TCP frames.
     pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
     while (pending.length >= 2) {
       const opcode = pending[0]! & 15;
       const length = pending[1]! & 127;
-      if (pending[0] !== (0x80 | opcode) || !(pending[1]! & 128) || length > 125 || ![8, 9, 10].includes(opcode)) {
+      if (
+        pending[0] !== (0x80 | opcode) ||
+        !(pending[1]! & 128) ||
+        length > 125 ||
+        !(receiveText ? [1, 8, 9, 10] : [8, 9, 10]).includes(opcode)
+      ) {
         close(1002);
         return;
       }
@@ -112,14 +124,39 @@ export async function serveLiveSocket(socket: Peer, head: Buffer, key: string, s
         } catch {
           return;
         }
-      } else answered = true;
+      } else if (opcode === 10) answered = true;
+      else if (!receiveText!(payload.toString('utf8'))) {
+        close(1002);
+        return;
+      }
     }
   }
-  socket.on('data', receive);
-  if (head.length) receive(head);
+  return {
+    signal: abort.signal,
+    get closing() {
+      return closing;
+    },
+    text,
+    binary: (bytes: Buffer, written?: () => void) => send(2, bytes, written),
+    close,
+    /** Reads what the page sends, beginning with what arrived together with its request. */
+    listen(head: Buffer) {
+      socket.on('data', receive);
+      if (head.length) receive(head);
+    },
+  };
+}
+
+export async function serveLiveSocket(socket: Peer, head: Buffer, key: string, stream: Stream, checkMs = 0) {
+  if (socket.destroyed) return;
+  const connection = acceptSocket(socket, key, { checkMs });
+  const { signal, binary, close } = connection;
+  const text = (type: string, value?: unknown) => connection.text({ type, value });
+  let format = false;
+  connection.listen(head);
   try {
-    if (!abort.signal.aborted)
-      await stream(abort.signal, (kind, bytes) => {
+    if (!signal.aborted)
+      await stream(signal, (kind, bytes) => {
         if (kind === 'F') {
           const type = bytes.toString('ascii');
           if (format || !videoType.test(type)) throw new DeviceError('clipIncomplete');
@@ -131,11 +168,11 @@ export async function serveLiveSocket(socket: Peer, head: Buffer, key: string, s
           if (!videoType.test(type)) throw new DeviceError('clipIncomplete');
           text('mse-reconfigure', type);
         } else if (kind === 'G' && format) text('recording-source', JSON.parse(bytes.toString()));
-        else if (kind === 'M' && format) send(2, bytes);
+        else if (kind === 'M' && format) binary(bytes);
       });
     close(1000);
   } catch (error) {
-    if (!abort.signal.aborted && !closing && !socket.destroyed) {
+    if (!signal.aborted && !connection.closing && !socket.destroyed) {
       try {
         text('error', error instanceof DeviceError ? error.message : 'cameraUnavailable');
       } catch {

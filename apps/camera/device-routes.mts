@@ -1,6 +1,6 @@
 // The camera device API: checks a request, finds its camera, and hands it to the handler of its action.
 import { createHmac } from 'node:crypto';
-import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
+import type { IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { archiveQueue } from './archive-queue.mts';
 import { requireArchiveSession } from './archive-request.mts';
@@ -25,6 +25,7 @@ import {
   nativeWindowAuthorized,
   targetFor,
   viewId,
+  type Reply,
   type Send,
 } from './device-request.mts';
 import { hasReadOnlyCameraSettings, validSettingChange, type createCameraSettings } from './device-settings.mts';
@@ -65,7 +66,7 @@ interface DeviceRoutesOptions {
 // One request, after its method and form were checked and its camera was looked up.
 interface DeviceCall {
   req: IncomingMessage;
-  res: ServerResponse;
+  res: Reply;
   url: URL;
   abort: AbortController;
   id: string;
@@ -405,7 +406,7 @@ export function createDeviceRoutes({
     );
   }
 
-  function writeVideo(response: ServerResponse, kind: string, bytes: Buffer) {
+  function writeVideo(response: Reply, kind: string, bytes: Buffer) {
     if (kind === 'F') {
       const type = bytes.toString('ascii');
       if (!videoType.test(type) || response.headersSent) throw new DeviceError('clipIncomplete');
@@ -509,7 +510,7 @@ export function createDeviceRoutes({
     await serveArchive({ ...call, ...archive, owner, session, cachedExport, indexKey }, reply);
   }
 
-  async function handle(req: IncomingMessage, res: ServerResponse, url: URL) {
+  async function handle(req: IncomingMessage, res: Reply, url: URL) {
     if (await recordingRoutes.handle(req, res, url)) return true;
     const match = url.pathname.match(matcher);
     if (!match) return false;

@@ -6,7 +6,7 @@ interface Job {
   start: () => Promise<void>;
 }
 
-export function archiveQueue({ perCamera = 3, capacity = 12 } = {}) {
+export function archiveQueue({ perCamera = 3, capacity = 48 } = {}) {
   const groups = new Map<string, Job[]>();
   let size = 0;
   let closed = false;

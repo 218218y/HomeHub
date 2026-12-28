@@ -454,7 +454,7 @@ export async function listenGateway(
       }
     },
   );
-  server.maxConnections = 160;
+  server.maxConnections = 320;
   server.on('upgrade', async (req, socket, head) => {
     socket.on('error', () => socket.destroy());
     const fail = (code: FailureCode) => {

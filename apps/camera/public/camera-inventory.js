@@ -256,9 +256,6 @@ export function inventoryChanges(current, incoming, sources) {
   };
 }
 
-// The archive uses a streaming HTTP response per camera. On HTTP/1.1,
-// reserve the sixth connection for lookups and controls.
-export const recordingSelectionLimit = 5;
 /** @param {CameraRow} camera */
 function physical(camera) {
   return camera.features?.group ?? camera.id;
@@ -268,10 +265,9 @@ export function recordingSelectionBlock(selected, candidate) {
   if (candidate.features?.recordings !== true) return 'unsupported';
   if (selected.some(camera => camera.id === candidate.id)) return 'selected';
   if (selected.some(camera => physical(camera) === physical(candidate))) return 'physical';
-  if (selected.length >= recordingSelectionLimit) return 'limit';
   return undefined;
 }
-/** @param {CameraRow[]} cameras @param {Iterable<string>} requested */
+/** The cameras that the address of the page names. Without them the viewer chooses. @param {CameraRow[]} cameras @param {Iterable<string>} requested */
 export function initialRecordingSelection(cameras, requested) {
   const available = new Map(cameras.map(camera => [camera.id, camera]));
   /** @type {CameraRow[]} */
@@ -279,11 +275,6 @@ export function initialRecordingSelection(cameras, requested) {
   for (const id of requested) {
     const camera = available.get(id);
     if (camera && !recordingSelectionBlock(selected, camera)) selected.push(camera);
-    if (selected.length >= recordingSelectionLimit) break;
-  }
-  if (!selected.length) {
-    const first = cameras.find(camera => camera.features?.recordings === true);
-    if (first) selected.push(first);
   }
   return selected;
 }

@@ -100,7 +100,7 @@ test('camera inventory removal distinguishes missing sources from verified delet
   assert.equal(fresh.pending.length, 0);
 });
 
-test('recording selection shares one physical-device and capacity rule for initial and interactive selection', () => {
+test('recordings open with the requested cameras only, one lens of each', () => {
   const a = row(1),
     b = row(2, a.features.group),
     c = row(3),
@@ -116,17 +116,17 @@ test('recording selection shares one physical-device and capacity rule for initi
     e,
     f,
   ]);
-  assert.deepEqual(initialRecordingSelection(cameras, ['missing']), [a]);
-  assert.deepEqual(initialRecordingSelection([unsupported], []), []);
+  assert.deepEqual(initialRecordingSelection(cameras, ['missing']), []);
+  assert.deepEqual(initialRecordingSelection(cameras, []), []);
   assert.equal(recordingSelectionBlock([a], a), 'selected');
   assert.equal(recordingSelectionBlock([a], b), 'physical');
   assert.equal(recordingSelectionBlock([a, c, d, e], f), undefined);
   assert.equal(
     recordingSelectionBlock(
-      Array.from({ length: 5 }, (_, i) => row(i + 10)),
+      Array.from({ length: 12 }, (_, i) => row(i + 10)),
       f,
     ),
-    'limit',
+    undefined,
   );
   assert.equal(recordingSelectionBlock([], unsupported), 'unsupported');
   assert.equal(recordingSelectionBlock([a, c, d], e), undefined);

@@ -54,6 +54,7 @@ const reserve = 512n * BigInt(mib);
 const audioDrainMs = 750;
 const audioTailTargetMs = 80n;
 const audioTailLimitMs = 200n;
+const simultaneous = 16;
 const terminal = (state: State) => state === 'ready' || state === 'partial' || state === 'failed';
 
 async function write(handle: FileHandle, parts: Buffer[]) {
@@ -83,7 +84,7 @@ function recordingFile(
   const readyPath = join(directory, finalName);
   const audio = includeAudio ? init.audio : undefined;
   const queue: { parts: Buffer[]; bytes: number; video: boolean }[] = [];
-  const waiting: { packet: Fragment; bytes: number }[] = [];
+  const waiting: { packet: Fragment; dts: bigint; shift: bigint; bytes: number }[] = [];
   let waitingBytes = 0;
   let state: State = 'arming';
   let reason: string | undefined;
@@ -99,6 +100,11 @@ function recordingFile(
   let audioSeen = false,
     videoWritten = false;
   let sealingAudio = false;
+  // The clock of every window of an archive starts at zero. After a move to the next one, `shift` places its
+  // video straight after the recorded part, and its sound at the same distance.
+  let shift = 0n;
+  let audioShift = 0n;
+  let joining: 'video' | 'audio' | undefined;
   const initial = init.bytes(includeAudio);
   const videoScale = BigInt(init.video.timescale);
   const audioScale = BigInt(audio?.timescale ?? 1);
@@ -171,13 +177,13 @@ function recordingFile(
     const end = (videoEnd * audioScale) / videoScale;
     while (waiting.length && (state === 'recording' || sealingAudio)) {
       const next = waiting[0]!;
-      const { packet } = next;
-      if (packet.dts >= origin && packet.dts + packet.duration > end) break;
+      const { packet, dts } = next;
+      if (dts >= origin && dts + packet.duration > end) break;
       waiting.shift();
       waitingBytes -= next.bytes;
-      if (packet.dts < origin) continue;
-      if (!enqueue(packet.rebase(origin, ++sequence), false)) return;
-      acceptedAudioEnd = packet.dts + packet.duration;
+      if (dts < origin) continue;
+      if (!enqueue(packet.rebase(origin - next.shift, ++sequence), false)) return;
+      acceptedAudioEnd = dts + packet.duration;
       audioSeen = true;
     }
   }
@@ -195,13 +201,26 @@ function recordingFile(
           videoEnd = videoOrigin;
           if (!enqueue([initial], false)) return;
           state = 'recording';
-        } else if (packet.dts !== videoEnd) return stop('recordingClockChanged');
-        if (!enqueue(packet.rebase(videoOrigin, ++sequence), true)) return;
-        videoEnd = packet.dts + packet.duration;
+        } else if (joining === 'video') {
+          if (!packet.keyframe(init.video)) return;
+          shift = videoEnd - packet.dts;
+          audioShift = (shift * audioScale) / videoScale;
+          joining = audioEnd ? 'audio' : undefined;
+        } else if (packet.dts + shift !== videoEnd) return stop('recordingClockChanged');
+        if (!enqueue(packet.rebase(videoOrigin - shift, ++sequence), true)) return;
+        videoEnd = packet.dts + shift + packet.duration;
         armTimeout();
       } else if (audio && packet.id === audio.id && videoOrigin !== undefined) {
-        if (packet.duration > audioScale || (audioEnd && packet.dts !== audioEnd)) return stop('recordingClockChanged');
-        audioEnd = packet.dts + packet.duration;
+        if (joining === 'video') return;
+        const dts = packet.dts + audioShift;
+        if (joining === 'audio') {
+          // The sound of the two windows can overlap, or leave a short silence between them.
+          if (dts < audioEnd) return;
+          audioEnd = dts;
+          joining = undefined;
+        }
+        if (packet.duration > audioScale || (audioEnd && dts !== audioEnd)) return stop('recordingClockChanged');
+        audioEnd = dts + packet.duration;
         if (sealingAudio && audioEnd * videoScale > videoEnd * audioScale) return closeAudio();
         waitingBytes += bytes.length;
         if (
@@ -211,7 +230,7 @@ function recordingFile(
         ) {
           return stop('recordingAudioClock');
         }
-        waiting.push({ packet, bytes: bytes.length });
+        waiting.push({ packet, dts, shift: audioShift, bytes: bytes.length });
       } else if (packet.id !== init.audio?.id) return stop('recordingMediaInvalid');
       flushAudio();
       if (sealingAudio && audioTailMs() <= audioTailTargetMs) return closeAudio();
@@ -288,6 +307,14 @@ function recordingFile(
     }
   }
 
+  /** What follows comes from another window of the same camera. */
+  function follow(next: Init) {
+    if (state !== 'arming' && state !== 'recording') return;
+    if (!init.bytes(true).equals(next.bytes(true))) throw new DeviceError('recordingSourceChanged', 409);
+    if (videoOrigin !== undefined) joining = 'video';
+    armTimeout();
+  }
+
   armTimeout();
   void save();
   return {
@@ -296,6 +323,7 @@ function recordingFile(
     done,
     stop,
     receive,
+    follow,
     status() {
       const durationMs = videoOrigin === undefined ? 0 : Number(((videoEnd - videoOrigin) * 1000n) / videoScale);
       return { id, state, reason, audio: Boolean(audio), durationMs, filename };
@@ -330,10 +358,11 @@ export function liveRecordings(
   return {
     start(id: string, owner: Owner, init: Init, audio: boolean, source = owner.camera) {
       if (byId.has(id)) return get(id, owner).status();
-      if (closed || active.size >= 2 || active.has(owner.generation) || captured.has(source))
+      if (closed || active.size >= simultaneous || active.has(owner.generation) || captured.has(source))
         throw new DeviceError('recordingBusy', 409);
-      const recording = recordingFile(directory, id, owner, init, audio, { maxBytes, queueBytes, stallMs }, () => {
-        active.delete(owner.generation);
+      const held = { ...owner };
+      const recording = recordingFile(directory, id, held, init, audio, { maxBytes, queueBytes, stallMs }, () => {
+        active.delete(held.generation);
         captured.delete(source);
         for (const [key, entry] of byId) {
           if (byId.size <= 128) break;
@@ -357,6 +386,14 @@ export function liveRecordings(
     },
     status(id: string, owner: Owner) {
       return get(id, owner).status();
+    },
+    /** The recording goes on with the frames of another source of the same camera. */
+    follow(id: string, owner: Owner, generation: string, init: Init) {
+      const recording = get(id, owner);
+      recording.follow(init);
+      if (active.delete(owner.generation)) active.set(generation, recording);
+      recording.owner.generation = generation;
+      return recording.status();
     },
     stop(id: string, owner: Owner) {
       const recording = get(id, owner);

@@ -17,6 +17,8 @@ const day = 24 * 60 * 60 * 1000;
 /** How long a remembered device may stay unused. Browsers keep a cookie for 400 days at most. */
 const rememberedLifetime = 365 * day;
 const maxSessions = 128;
+/** The open requests and sockets of one signed-in browser. A page of recordings holds two for every camera. */
+const streamLimit = 96;
 /** How the list of signed-in devices names a session: neither its token nor its whole digest. */
 export const sessionDevice = (id: string) => id.slice(0, 32);
 export const sessionAge = (remember: boolean) => (remember ? rememberedLifetime : lifetime) / 1000;
@@ -494,7 +496,7 @@ export async function gatewayAccess(directory: string) {
       session.epoch !== epochOf(active.binding) ||
       active.expires <= Date.now() ||
       stream.destroyed ||
-      active.connections.size >= 24
+      active.connections.size >= streamLimit
     )
       return false;
     active.connections.add(close);

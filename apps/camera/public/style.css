@@ -309,6 +309,12 @@
 .review-layout:has(.review-navigation[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .review-grid { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 12px; }
 .review-grid[data-multiple="true"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 1300px) { .review-grid[data-many] { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.review-stage { min-width: 0; }
+.review-empty { display: grid; place-content: center; justify-items: center; gap: 8px; min-height: clamp(220px, 52vh, 520px); padding: 24px; border: 1px dashed var(--edge); border-radius: var(--radius-2xl); background: var(--surface); text-align: center; }
+.review-empty > svg { width: 44px; height: 44px; color: var(--accent); }
+.review-empty h2 { margin: 4px 0 0; font-size: var(--text-xl); }
+.review-empty p { max-width: 34ch; margin: 0; color: var(--muted); }
 .review-video, .archive-playback { min-width: 0; position: relative; }
 .review-video { container: review-tile / inline-size; }
 .review-video:not(.viewer-fullscreen) .archive-screen { width: 100%; max-height: max(240px, calc(100dvh - 300px)); }
@@ -318,15 +324,13 @@
 .review-video.viewer-fullscreen > .review-tile-heading { display: none; }
 .review-grid[data-multiple="true"] .review-video:not(.viewer-fullscreen) { padding: 6px; border: 1px solid var(--edge); border-radius: var(--radius-xl); background: var(--surface); }
 .review-grid[data-multiple="true"] .review-video :is(.recording-speed, .archive-export, .archive-native-option) { display: none; }
-.review-video .archive-screen > :is(.review-picture-play, .recording-capture) {
+.review-video .review-picture-play {
   --tile-key: clamp(28px, 9cqw, 42px);
-  position: absolute; z-index: 5; bottom: 10px;
+  position: absolute; z-index: 5; bottom: 10px; left: 50%; transform: translateX(-50%);
   width: var(--tile-key); height: var(--tile-key); min-height: 0; border: 1px solid #ffffff45;
   border-radius: 50%; color: #fff; background: #202932de; transition: opacity .16s ease;
 }
-.review-video .review-picture-play { left: 50%; transform: translateX(-50%); }
-.review-video .archive-screen > .recording-capture { left: 10px; }
-.review-video .archive-screen > :is(.review-picture-play, .recording-capture):hover { background: #36495c; }
+.review-video .review-picture-play:hover { background: #36495c; }
 .review-video:not(.archive-playback-active) .review-picture-play:not(:focus-visible, :active) {
   opacity: 0; pointer-events: none;
 }
@@ -353,13 +357,15 @@
 #review-camera label span { min-width: 0; overflow-wrap: anywhere; }
 #review-camera input { flex: none; width: 17px; height: 17px; min-height: 0; padding: 0; accent-color: var(--accent); }
 .review-camera-limit { margin: 0; padding: 0 10px 8px; color: var(--muted); font-size: var(--text-xs); }
-.review-date-time { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 8px; }
+.review-date-time { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .review-position { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--edge); display: flex; justify-content: space-between; gap: 8px; font-size: var(--text-md); color: var(--muted); }
 .review-position time { color: var(--text); font-variant-numeric: tabular-nums; }
 #review-selection-message { margin: 0; }
 @media (max-width: 720px) {
   .review-layout { grid-template-columns: minmax(0, 1fr); }
   .review-navigation { grid-row: 1; }
+  /* The list of cameras stands right above and asks the same. */
+  .review-empty { display: none; }
 }
 @media (max-width: 580px) {
   .review-grid[data-multiple="true"] { grid-template-columns: minmax(0, 1fr); }
@@ -431,13 +437,13 @@
 #xiaomi-captcha { max-inline-size: 100%; }
 #camera-edit-status { margin: 0; color: var(--muted); font-size: var(--text-md); }
 #camera-edit-status:empty { display: none; }
-:root[data-theme="light"] :is(.button:not(.primary), .icon-button, .layout-select, .view-options, .camera-card, .archive-dialog) {
+:root[data-theme="light"] :is(.button:not(.primary), .icon-button:not(.action-record), .layout-select, .view-options, .camera-card, .archive-dialog) {
   background: var(--surface); color: var(--text); border-color: var(--edge);
 }
-:root[data-theme="light"] :is(.brand-mark, .icon-button[aria-pressed="true"], .archive-icon, .archive-placeholder svg, .empty-icon) {
+:root[data-theme="light"] :is(.brand-mark, .icon-button[aria-pressed="true"]:not(.action-record), .archive-icon, .archive-placeholder svg, .empty-icon) {
   background: var(--accent-soft); color: var(--accent); border-color: var(--edge);
 }
-:root[data-theme="light"] :is(.button:not(.primary), .icon-button):hover:not(:disabled) { background: var(--control-hover); }
+:root[data-theme="light"] :is(.button:not(.primary), .icon-button:not(.action-record)):hover:not(:disabled) { background: var(--control-hover); }
 :root[data-theme="light"] :is(.layout-select option, .view-options select, .save-layout input, .day-rail-dates button,
   .calendar-days button, .archive-timeline button, .archive-list button:hover) { background: var(--raised); color: var(--text); border-color: var(--edge); }
 :root[data-theme="light"] :is(.calendar-days button, .archive-timeline button, .day-rail-dates button)[aria-pressed="true"] {

@@ -158,9 +158,6 @@ function ReviewTile(view: TileProps) {
             press={() => view.actions?.player.togglePlayback()}
           />
         )}
-        {view.player.controls && !view.floating && view.player.grouped && (
-          <RecordButton view={view.player.recording} press={() => view.actions?.player.record()} archive />
-        )}
         <TimePreview preview={view.preview} />
         <FullscreenButton view={view} />
       </Surface>
@@ -171,7 +168,7 @@ function ReviewTile(view: TileProps) {
         header={
           <>
             <TimelineDates compact />
-            {!view.floating && <Transport view={view} focus={focus} pictureControls={view.player.grouped} />}
+            {!view.floating && <Transport view={view} focus={focus} playOnPicture={view.player.grouped} />}
             <EventPanel
               events={view.events}
               menu={view.menu}
@@ -321,9 +318,10 @@ function Overlay({
 function Transport({
   view: { player, actions },
   focus,
-  pictureControls = false,
+  playOnPicture = false,
 }: {
-  pictureControls?: boolean;
+  /** The button that plays stands on the picture. */
+  playOnPicture?: boolean;
   view: WorkspaceView;
   /** Which of the buttons had the focus when they moved. */
   focus: RefObject<number>;
@@ -338,7 +336,7 @@ function Transport({
   }, [focus]);
   return (
     <div ref={group} className="recording-controls" role="group" aria-label="פקדי ניגון" hidden={!player.controls}>
-      {!pictureControls && (
+      {!playOnPicture && (
         <PlayButton
           view={player}
           className="icon-button recording-play"
@@ -346,7 +344,7 @@ function Transport({
         />
       )}
       <div className="recording-side-controls">
-        {!pictureControls && <RecordButton view={player.recording} press={() => actions?.player.record()} archive />}
+        <RecordButton view={player.recording} press={() => actions?.player.record()} archive />
         <SpeedMenu
           view={player}
           className="icon-button recording-speed"

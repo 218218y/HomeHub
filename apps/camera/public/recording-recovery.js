@@ -187,7 +187,7 @@ export function playbackRecovery({
             else {
               const first = state.captureSource.mediaMs === undefined;
               state.captureSource.mediaMs = Math.max(0, Math.round(frame.mediaTime * 1000));
-              if (first) capture.render();
+              if (first) capture.presented();
             }
           }
           if (state.decoderRecovery?.phase === 'playing' && frame.mediaTime > state.decoderRecovery.from + 0.015) {

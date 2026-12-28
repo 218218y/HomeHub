@@ -1,15 +1,18 @@
 // Owns the media sources a browser may record from: live views, engine views and
 // archive playback. A source exists from attach until its close, and every
 // archive capture is closed by interruption, inactivity or service shutdown.
-import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
+import type { IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { archiveRecordingSource } from './archive-recording.mts';
 import { cameraInventory, type CameraTarget } from './device-inventory.mts';
 import { DeviceError } from './device-protocol.mts';
-import { input, targetFor, viewId, type Send } from './device-request.mts';
+import { input, targetFor, viewId, type Reply, type Send } from './device-request.mts';
 import { liveRecordingSource, type liveRecordings } from './live-recording.mts';
 
-const archiveCaptureLimit = 2;
+// Each one keeps up to 24 MiB of what its camera sent, so that recording begins at the picture on the screen.
+const archiveCaptureLimit = 16;
+// A page that closes says so. This is for one that vanished, and is longer than any window lasts.
+const archiveCaptureIdleMs = 10 * 60 * 1000;
 
 type AllowedIds = Set<string> | undefined;
 interface RecordingRoutesOptions {
@@ -66,9 +69,9 @@ export function createRecordingRoutes({
     return Boolean(recordings && engineRecordingIds.has(id));
   }
 
-  async function handleRecording(req: IncomingMessage, res: ServerResponse, url: URL) {
+  async function handleRecording(req: IncomingMessage, res: Reply, url: URL) {
     const route =
-      /^\/api\/live-recordings\/(?:download\/([a-f0-9-]{36})|([a-f0-9]{24})\/(start|stop|status|ticket|release))$/.exec(
+      /^\/api\/live-recordings\/(?:download\/([a-f0-9-]{36})|([a-f0-9]{24})\/(start|follow|stop|status|ticket|release))$/.exec(
         url.pathname,
       );
     if (!route) return false;
@@ -96,18 +99,20 @@ export function createRecordingRoutes({
       }
       if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['x-camera-action'] !== 'live-recording')
         throw new DeviceError('invalidRequest', 403);
-      const { id, tab, view, generation, audio, mediaMs } = (await input(req)) ?? {};
+      const { id, tab, view, generation, previous, audio, mediaMs } = (await input(req)) ?? {};
       if (
         ![id, tab, view, generation].every(value => typeof value === 'string' && viewId.test(value)) ||
         (action === 'start' && typeof audio !== 'boolean') ||
+        (action === 'follow' && (typeof previous !== 'string' || !viewId.test(previous) || mediaMs === undefined)) ||
         (mediaMs !== undefined && (!Number.isSafeInteger(mediaMs) || mediaMs < 0 || mediaMs > 1020000))
       ) {
         throw new DeviceError('invalidRequest', 400);
       }
       const owner = { camera: camera!, tab, view, generation };
       const archive = archiveCaptures.get(generation);
-      const ownArchive =
-        archive && archive.id === camera && archive.view === view && archive.tab === tab ? archive : null;
+      const own = (capture: ArchiveCapture | undefined) =>
+        capture && capture.id === camera && capture.view === view && capture.tab === tab ? capture : null;
+      const ownArchive = own(archive);
       let value;
       if (action === 'release') {
         ownArchive?.close('recordingArchiveInterrupted');
@@ -139,6 +144,17 @@ export function createRecordingRoutes({
           archive.source.start(mediaMs);
           archive.touch();
         }
+      } else if (action === 'follow') {
+        const before = own(archiveCaptures.get(previous));
+        if (!ownArchive?.source.init || ownArchive.interrupted || ownArchive.activeId || before?.activeId !== id)
+          throw new DeviceError('recordingSourceChanged', 409);
+        const { source } = ownArchive;
+        source.canStart(-1);
+        before!.source.finish();
+        value = recordings.follow(id, { ...owner, generation: previous }, generation, source.init!);
+        ownArchive.activeId = id;
+        source.start(mediaMs, -1);
+        before!.close('recordingArchiveInterrupted');
       } else if (action === 'ticket') value = { ticket: recordings.ticket(id, owner) };
       else {
         value = recordings.status(id, owner);
@@ -191,20 +207,14 @@ export function createRecordingRoutes({
     };
   }
 
-  function attachArchiveCapture(
-    res: ServerResponse,
-    id: string,
-    view: string,
-    tab: string,
-    revision: string | undefined,
-  ) {
+  function attachArchiveCapture(res: Reply, id: string, view: string, tab: string, revision: string | undefined) {
     const source = archiveRecordingSource(
       bytes => recordings!.receive(source.generation, bytes),
       reason => recordings!.end(source.generation, reason),
     );
     let touched = performance.now();
     const timer = setInterval(() => {
-      if (performance.now() - touched >= 45000) close('recordingArchiveInterrupted');
+      if (performance.now() - touched >= archiveCaptureIdleMs) close('recordingArchiveInterrupted');
     }, 5000).unref();
     let interrupted: NodeJS.Timeout | undefined;
     function close(reason: string) {
@@ -231,6 +241,10 @@ export function createRecordingRoutes({
         interrupted ??= setTimeout(() => close('recordingArchiveInterrupted'), 2500).unref();
       },
     };
+    // A page reads one window at a time. Only a recording may still need the window before it.
+    for (const other of archiveCaptures.values())
+      if (other.id === id && other.view === view && other.tab === tab && !other.activeId)
+        other.close('recordingArchiveInterrupted');
     archiveCaptures.set(source.generation, capture);
     res.once('close', () => {
       if (!res.writableFinished) capture.interrupt();

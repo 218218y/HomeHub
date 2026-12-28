@@ -1771,8 +1771,9 @@ test(
     // A list that was opened before the script arrived stays open.
     await page.locator('.review-camera-picker summary').click();
     reviewScript.resolve();
-    await page.locator('#review-camera input:checked').waitFor();
+    await page.locator('#review-camera input').first().waitFor();
     assert.equal(await page.locator('#review-camera input[type="checkbox"]').count(), 11);
+    assert.equal(await page.locator('#review-camera input:checked').count(), 0);
     await page.getByRole('button', { name: 'מעבר למצב כהה' }).waitFor();
     assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
     await page.getByRole('link', { name: 'מצלמות', exact: true }).click();

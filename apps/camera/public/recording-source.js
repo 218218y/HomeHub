@@ -13,6 +13,7 @@ import { waitingMessage } from './recording-state.js';
  * @typedef {import('./archive-stream.js').Completion} Completion
  * @typedef {Uint8Array<ArrayBuffer>} Chunk
  * @typedef {ReturnType<typeof describeWindow>} WindowInfo
+ * @typedef {(url: URL, options?: RequestInit) => Promise<Response>} ReadRecording fetch, or a reader in its place
  */
 
 const archiveBackBuffer = 45; // Source seconds retained for short backward seeks.
@@ -199,7 +200,7 @@ function failureText({ name, message }, typeError) {
  *   state: import('./recording-state.js').PlayerState, video: HTMLVideoElement,
  *   show: import('./recording-parts.js').ShowPlayer, status: import('./recording-parts.js').PlayerStatus,
  *   capture: import('./recording-capture.js').Capture,
- *   fetcher: typeof fetch, recovery: Pick<ReturnType<typeof import('./recording-recovery.js').playbackRecovery>,
+ *   fetcher: ReadRecording, recovery: Pick<ReturnType<typeof import('./recording-recovery.js').playbackRecovery>,
  *     'showBufferedGap' | 'resumeFilledGap' | 'watchFrames'>,
  *   renderIntent: () => void, setPlaybackRate: () => void, playVideo: () => void, applySeek: () => void,
  *   rejectUncoveredSeek: () => void, update: () => void, onFailure: (message: string | null) => void,
