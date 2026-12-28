@@ -9,7 +9,8 @@ from time import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from devices import Devices
+from devices import ACTIVE_INTERVAL, BACKGROUND_INTERVAL, READ_ATTEMPTS, STALE_AFTER, Devices
+from miot import ConnectionFailure
 from test_aircare import SECRET, Transport
 
 
@@ -74,6 +75,51 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(view["availability"], "stale")
         self.assertEqual(view["controls"], [])
         self.assertEqual(view["values"]["pm25"], 8)
+
+    async def test_a_page_that_opens_on_a_background_reading_sees_it_as_current(self):
+        self.assertGreater(STALE_AFTER, BACKGROUND_INTERVAL + ACTIVE_INTERVAL)
+        self.ctl.readings[self.first]["checkedAt"] = int(time()) - BACKGROUND_INTERVAL - 5
+        view = next(item for item in self.ctl.overview(self.first) if item["id"] == self.first)
+        self.assertEqual(view["availability"], "online")
+        self.assertIn("power", view["controls"])
+
+    def losing(self, lost):
+        """A connection on which the numbered reads, counted over all sessions, get no answer."""
+        original = self.ctl.connection
+        reads = []
+
+        def connect(*args):
+            peer = original(*args)
+            read = peer.read
+
+            def counted(fields):
+                reads.append(list(fields))
+                if len(reads) in lost:
+                    raise ConnectionFailure()
+                return read(fields)
+
+            peer.read = counted
+            return peer
+
+        self.ctl.connection = connect
+        return reads
+
+    async def test_a_lost_answer_removes_nothing_that_was_known(self):
+        whole = self.ctl.view(self.ctl.entry(self.first))
+        reads = self.losing({2, 4})
+        view = await self.ctl.refresh(self.first)
+        self.assertEqual(view["availability"], "online")
+        self.assertEqual(view["values"], whole["values"])
+        self.assertEqual(view["controls"], whole["controls"])
+        # What was answered is not read again.
+        self.assertEqual(sum("mode" in fields for fields in reads), 1)
+
+    async def test_a_known_purifier_that_misses_a_session_stays_online(self):
+        original = self.ctl.connection
+        self.ctl.connection = Mock(side_effect=[ConnectionFailure(), original("192.168.1.20", SECRET, self.first)])
+        with patch.object(self.ctl, "locator") as search:
+            self.assertEqual((await self.ctl.refresh(self.first))["availability"], "online")
+        search.assert_not_called()
 
     async def test_command_waits_for_read_and_does_not_dispatch_twice(self):
         async with self.ctl.lock(self.first):
@@ -282,11 +328,16 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(a, b)
         self.assertEqual(a["availability"], "offline")
         self.assertEqual(a["controls"], [])
+        self.assertEqual(self.ctl.connection.call_count, READ_ATTEMPTS)
+        # A purifier that is already known to be away is asked once each time.
+        self.ctl.connection.reset_mock()
+        await self.ctl.refresh(self.first)
         self.assertEqual(self.ctl.connection.call_count, 1)
+        self.ctl.connection.reset_mock()
         self.transport.states["192.168.1.20"] = state
         result = await self.ctl.refresh(self.first)
         self.assertEqual(result["availability"], "online")
-        self.assertEqual(self.ctl.connection.call_count, 2)
+        self.assertEqual(self.ctl.connection.call_count, 1)
 
     async def test_pending_verification_is_shared_and_promotes_only_once(self):
         await self.ctl.remove(self.second)
@@ -391,8 +442,6 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("favoriteLevel", view["controls"])
 
     async def test_later_batch_failure_keeps_mode_and_does_not_fake_other_values(self):
-        from miot import ConnectionFailure
-
         state = self.transport.states["192.168.1.20"]
         state["mode"] = 2
         original = self.ctl.connection

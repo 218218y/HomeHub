@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from application import VERSION
 from devices import Devices, Vault
-from miot import FIELDS, ConnectionFailure, IdentityMismatch, Wire, local_address
+from miot import FIELDS, HEADER, HELLO, ConnectionFailure, IdentityMismatch, Session, Wire, local_address
 from run import create_app, main
 
 SECRET = bytes.fromhex("00112233445566778899aabbccddeeff")
@@ -128,6 +128,61 @@ class WireTests(unittest.TestCase):
         for address in ("127.0.0.1", "8.8.8.8", "169.254.0.2", "192.168.1.2/24", "router.local"):
             with self.assertRaises(ValueError, msg=address):
                 local_address(address)
+
+
+class LossyPurifier:
+    """A purifier behind a socket that loses the first `lost` packets of every question."""
+
+    device = 0x386AF412
+
+    def __init__(self, lost):
+        self.lost, self.wire = lost, Wire(SECRET)
+        self.requests, self.replies, self.waiting = [], [], lost
+
+    def connect(self, _):
+        pass
+
+    def settimeout(self, _):
+        pass
+
+    def close(self):
+        pass
+
+    def send(self, packet):
+        request = None if packet == HELLO else self.wire.decode(packet, self.device)
+        if request:
+            self.requests.append((request["method"], request["id"]))
+        if self.waiting:
+            self.waiting -= 1
+            return
+        self.waiting = self.lost
+        if request is None:
+            self.replies.append(HEADER.pack(0x2131, 32, 0, self.device, 100) + bytes(16))
+            return
+        rows = [{**{key: row[key] for key in ("siid", "piid")}, "code": 0, "value": True} for row in request["params"]]
+        self.replies.append(self.wire.encode(self.device, 101, {"id": request["id"], "result": rows}))
+
+    def recv(self, _):
+        if not self.replies:
+            raise TimeoutError()
+        return self.replies.pop(0)
+
+
+class SessionTests(unittest.TestCase):
+    def test_a_lost_question_is_asked_again_and_a_write_is_sent_once(self):
+        purifier = LossyPurifier(2)
+        with patch("miot.socket.socket", return_value=purifier), Session("192.168.1.20", SECRET, "386af412") as session:
+            self.assertEqual(session.read(["power"]), {"power": True})
+            self.assertEqual({method for method, _ in purifier.requests}, {"get_properties"})
+            self.assertEqual(len({number for _, number in purifier.requests}), 3)
+            purifier.requests.clear()
+            with self.assertRaises(ConnectionFailure):
+                session.write("power", True)
+            self.assertEqual([method for method, _ in purifier.requests], ["set_properties"])
+
+    def test_a_purifier_that_never_answers_is_a_failure(self):
+        with patch("miot.socket.socket", return_value=LossyPurifier(99)), self.assertRaises(ConnectionFailure):
+            Session("192.168.1.20", SECRET).__enter__()
 
 
 class LocalApiTests(unittest.TestCase):

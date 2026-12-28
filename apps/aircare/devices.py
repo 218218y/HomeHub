@@ -15,8 +15,10 @@ from miot import FIELDS, MODELS, ConnectionFailure, IdentityMismatch, Session, l
 ACTIVE_INTERVAL = 5
 BACKGROUND_INTERVAL = 25
 VIEW_LEASE = 15
+# Longer than the background interval, so that a page never opens on a reading that is already called stale.
 STALE_AFTER = 45
-ACTIVE_STALE_AFTER = 20
+# How many times one refresh tries a purifier that has just answered, before it is called offline.
+READ_ATTEMPTS = 3
 # How often an unreachable purifier is searched for at a new address.
 SEARCH_INTERVAL = 600
 
@@ -97,16 +99,22 @@ def controls_for(model, values):
     return [name for name in FIELDS if name in controls]
 
 
-def snapshot(session):
-    values = {}
-    names = [*MODE_FIELDS, *(name for name in FIELDS if name not in MODE_FIELDS)]
+ALL_FIELDS = (*MODE_FIELDS, *(name for name in FIELDS if name not in MODE_FIELDS))
+
+
+def read_groups(session, names, values):
+    """Read `names` in groups of five into `values`, and return the names that were not answered."""
     for index in range(0, len(names), 5):
         try:
-            values.update(session.read(names[index : index + 5]))
+            values.update(session.read(list(names[index : index + 5])))
         except ConnectionFailure:
-            if not values:
-                raise
-            break
+            return names[index:]
+    return ()
+
+
+def snapshot(session):
+    values: dict = {}
+    read_groups(session, ALL_FIELDS, values)
     if not values:
         raise ConnectionFailure()
     return values
@@ -152,8 +160,7 @@ class Devices:
 
     def view(self, row):
         reading = self.readings.get(row["id"], {"availability": "waiting", "checkedAt": None, "values": {}})
-        max_age = ACTIVE_STALE_AFTER if self.viewing.get(row["id"], 0) > monotonic() else STALE_AFTER
-        if reading["availability"] == "online" and time() - reading["checkedAt"] > max_age:
+        if reading["availability"] == "online" and time() - reading["checkedAt"] > STALE_AFTER:
             reading = {**reading, "availability": "stale"}
         return {
             **{field: row[field] for field in ("id", "model", "ip", "name", "room")},
@@ -416,6 +423,24 @@ class Devices:
         tasks = (*self.commanding.values(), *self.refresh_tasks.values())
         await drain_tasks(tasks)
 
+    def inspect(self, row, token, known):
+        """Read a purifier, and ask again for what it answered last time and does not answer now."""
+        values: dict = {}
+        left = ALL_FIELDS
+        for _ in range(READ_ATTEMPTS):
+            try:
+                with self.connection(row["ip"], token, row["id"]) as session:
+                    left = read_groups(session, left, values)
+            except IdentityMismatch:
+                raise
+            except ConnectionFailure:
+                pass
+            if not any(name in known for name in left):
+                break
+        if not values:
+            raise ConnectionFailure()
+        return values
+
     async def _refresh_once(self, identity):
         if self.active(identity) is None:
             return await self._refresh_pending(identity)
@@ -427,13 +452,10 @@ class Devices:
             if token is None:
                 self.unavailable(identity, "needsAuthorization")
             else:
-
-                def inspect():
-                    with self.connection(row["ip"], token, identity) as session:
-                        return snapshot(session)
-
+                last = self.readings.get(identity, {})
+                known = last["values"].keys() if last.get("availability") == "online" else ()
                 try:
-                    self.record(identity, await asyncio.to_thread(inspect))
+                    self.record(identity, await asyncio.to_thread(self.inspect, row, token, known))
                 except IdentityMismatch:
                     self.unavailable(identity, "identityMismatch")
                     lost = True

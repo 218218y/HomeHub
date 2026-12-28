@@ -19,6 +19,8 @@ from local_home.private_network import private_address
 MODELS = frozenset({"zhimi.airp.mb5", "zhimi.airp.mb5a"})
 HEADER = struct.Struct("!HHIII")
 HELLO = b"\x21\x31\x00\x20" + b"\xff" * 28
+# UDP over Wi-Fi loses packets. A question is asked again within its own timeout; a write never is.
+QUESTION_SENDS = 3
 
 
 class ConnectionFailure(Exception):
@@ -37,15 +39,22 @@ def local_address(value):
     return private_address(value, "Expected a private IPv4 address")
 
 
-def exchange(sock, timeout, packet, identify):
-    expires = monotonic() + timeout
+def exchange(sock, timeout, packet, identify, *, sends=1):
+    """The first matching reply. `packet` makes each of the `sends`, which share the timeout evenly."""
+    started = monotonic()
     try:
-        sock.send(packet)
-        while (remaining := expires - monotonic()) > 0:
-            sock.settimeout(remaining)
-            reply = identify(sock.recv(4097))
-            if reply is not None:
-                return reply
+        for count in range(1, sends + 1):
+            sock.send(packet())
+            expires = started + timeout * count / sends
+            while (remaining := expires - monotonic()) > 0:
+                sock.settimeout(remaining)
+                try:
+                    received = sock.recv(4097)
+                except TimeoutError:
+                    break
+                reply = identify(received)
+                if reply is not None:
+                    return reply
     except OSError:
         pass
     raise ConnectionFailure()
@@ -98,7 +107,7 @@ def probe_identity(ip):
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.connect((local_address(ip), 54321))
-            identity, _ = exchange(sock, 0.8, HELLO, hello)
+            identity, _ = exchange(sock, 0.8, lambda: HELLO, hello)
             return f"{identity:08x}"
     except (ConnectionFailure, OSError):
         return None
@@ -208,7 +217,7 @@ class Session:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             self.sock.connect((self.ip, self.port))
-            self.device, self.stamp = exchange(self.sock, self.timeout, HELLO, hello)
+            self.device, self.stamp = exchange(self.sock, self.timeout, lambda: HELLO, hello, sends=QUESTION_SENDS)
             self.synced = monotonic()
             if self.expected is not None and f"{self.device:08x}" != self.expected:
                 raise IdentityMismatch()
@@ -223,15 +232,21 @@ class Session:
         self.sock.close()
 
     def request(self, method, params):
-        self.sequence += 1
-        request = {"id": self.sequence, "method": method, "params": params}
-        frame = self.wire.encode(self.device, self.stamp + int(monotonic() - self.synced), request)
+        first = self.sequence + 1
+
+        def frame():
+            # Each send has its own number, because a device may ignore one that it has already seen.
+            self.sequence += 1
+            request = {"id": self.sequence, "method": method, "params": params}
+            return self.wire.encode(self.device, self.stamp + int(monotonic() - self.synced), request)
 
         def matching(packet):
             response = self.wire.decode(packet, self.device)
-            return response if response and response.get("id") == self.sequence else None
+            number = response.get("id") if response else None
+            return response if type(number) is int and first <= number <= self.sequence else None
 
-        return exchange(self.sock, self.timeout, frame, matching).get("result")
+        sends = 1 if method == "set_properties" else QUESTION_SENDS
+        return exchange(self.sock, self.timeout, frame, matching, sends=sends).get("result")
 
     @staticmethod
     def address(name):
