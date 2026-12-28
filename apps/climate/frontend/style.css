@@ -153,7 +153,8 @@ nav a:hover, nav a[aria-current] { color: var(--accent); background: var(--accen
 /* The working mode on the card itself. Only the chosen one spells its name. */
 .mode-rail { display: flex; gap: 4px; margin: 0 12px; padding: 5px; border: 1px solid var(--card-line); border-radius: var(--radius-3xl); background: var(--card-panel); }
 .mode-rail button { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 44px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-xl); background: transparent; color: var(--climate-ink); font-size: var(--text-md); font-weight: var(--weight-bold); }
-.mode-rail button:not(:disabled):hover { background: var(--card-key); }
+/* The chosen mode keeps its fill under the mouse: its light text would vanish on a light key. */
+.mode-rail button:not(:disabled, [aria-pressed="true"]):hover { background: var(--card-key); }
 .mode-rail button[aria-pressed="true"] { flex: 2 0 auto; padding-inline: 11px; background: var(--climate-ink); color: light-dark(#fffdf8, #14201d); }
 /* The mode of a unit that is off is the one it will return to. */
 [data-climate="off"] .mode-rail button[aria-pressed="true"], [data-climate="offline"] .mode-rail button[aria-pressed="true"] { background: var(--card-key); color: var(--climate-ink); border-color: var(--card-line); }
