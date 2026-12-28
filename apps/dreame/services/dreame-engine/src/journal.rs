@@ -54,6 +54,28 @@ impl Entry {
             && !self.schedule_resolved
             && !matches!(self.outcome, Some(Outcome::Verified))
     }
+
+    /// What the activity log says when this receipt is saved.
+    fn activity(&self) -> (Level, String) {
+        if self.rejected {
+            return (Level::Warn, "rejected".into());
+        }
+        match self.outcome {
+            Some(
+                outcome @ (Outcome::Accepted
+                | Outcome::Verified
+                | Outcome::Submitted
+                | Outcome::SettingsChanged),
+            ) => (Level::Info, format!("{outcome:?}")),
+            Some(outcome) => (Level::Warn, format!("{outcome:?}")),
+            None if self.schedule_resolved || self.native_resolved_by_stop => {
+                (Level::Info, "resolved".into())
+            }
+            // Saved just before it is sent. The result has a line of its own.
+            None if self.dispatched == Some(true) => (Level::Info, "dispatched".into()),
+            None => (Level::Warn, "unknown".into()),
+        }
+    }
 }
 
 // Keep the established receipt size and format; enforce the bound on both
@@ -143,25 +165,7 @@ impl Journal {
     /// The receipt is the evidence; the activity log only leads to it.
     pub fn finish(&self, id: Uuid, entry: &Entry) -> io::Result<()> {
         let action = format!("command:{}", entry.kind.as_deref().unwrap_or("unknown"));
-        let code = match entry.outcome {
-            _ if entry.rejected => "rejected".into(),
-            Some(outcome) => format!("{outcome:?}"),
-            None => "unknown".into(),
-        };
-        let level = if matches!(
-            entry.outcome,
-            Some(
-                Outcome::Accepted
-                    | Outcome::Verified
-                    | Outcome::Submitted
-                    | Outcome::SettingsChanged
-            )
-        ) && !entry.rejected
-        {
-            Level::Info
-        } else {
-            Level::Warn
-        };
+        let (level, code) = entry.activity();
         activity::record(level, &action, &code, Some(id));
         self.save(id, entry)
             .inspect_err(|error| activity::failed("command-receipt", error))
@@ -268,6 +272,31 @@ fn write_new(path: &Path, entry: &Entry) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sending_a_command_is_no_warning_and_a_missing_result_is_one() {
+        let entry = |dispatched, outcome, rejected| {
+            let (level, code) = Entry {
+                dispatched: Some(dispatched),
+                outcome,
+                rejected,
+                ..Entry::default()
+            }
+            .activity();
+            (matches!(level, Level::Info), code)
+        };
+        assert_eq!(entry(true, None, false), (true, "dispatched".into()));
+        assert_eq!(
+            entry(true, Some(Outcome::Verified), false),
+            (true, "Verified".into())
+        );
+        assert_eq!(
+            entry(true, Some(Outcome::Unknown), false),
+            (false, "Unknown".into())
+        );
+        assert_eq!(entry(true, None, true), (false, "rejected".into()));
+        assert_eq!(entry(false, None, false), (false, "unknown".into()));
+    }
 
     #[test]
     fn reviewing_a_native_start_keeps_its_unresolved_dispatch_blocked_after_restart() {

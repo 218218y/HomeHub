@@ -122,8 +122,9 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
 
         worker = Worker("test", factory, 5, lambda: None)
         try:
-            with self.assertLogs("local_home.supervision", "ERROR"):
+            with self.assertLogs("local_home.supervision", "ERROR") as logged:
                 await asyncio.wait_for(ready.wait(), 3)
+            self.assertEqual([record.activity for record in logged.records], ["worker:test"])
             self.assertEqual(worker.health()["state"], "running")
             self.assertEqual(worker.failures, 1)
         finally:

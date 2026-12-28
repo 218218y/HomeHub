@@ -16,6 +16,8 @@ export interface Activity {
   /** Work that outlives its request: a Dreame command or run, or a maintenance operation. */
   run?: string;
   ms?: number;
+  /** The line of code that a failure came from. */
+  where?: string;
 }
 
 export interface ActivityEntry extends Activity {
@@ -37,6 +39,7 @@ interface Storage {
 const actionName = /^(?:[A-Z]{3,7} )?[a-z/][A-Za-z0-9/:._-]{0,119}$/;
 const codeName = /^[a-zA-Z][A-Za-z0-9.-]{0,63}$/;
 const identifier = /^[a-f0-9]{32}$/;
+const codePlace = /^[A-Za-z_][A-Za-z0-9._]{0,110}:\d{1,6}$/;
 const lineLimit = 1024;
 export const fileLimit = 2 * 1024 * 1024;
 const pendingLimit = 500;
@@ -48,7 +51,7 @@ const id = (value: unknown) => (typeof value === 'string' ? value.toLowerCase().
 
 export function parseActivity(value: unknown): Activity | null {
   if (!value || typeof value !== 'object') return null;
-  const { level, action, code, request, run, ms } = value as Record<string, unknown>;
+  const { level, action, code, request, run, ms, where } = value as Record<string, unknown>;
   if (
     !levels.includes(level as Level) ||
     typeof action !== 'string' ||
@@ -64,6 +67,7 @@ export function parseActivity(value: unknown): Activity | null {
     ...(identifier.test(id(request)) && { request: id(request) }),
     ...(identifier.test(id(run)) && { run: id(run) }),
     ...(typeof ms === 'number' && Number.isSafeInteger(ms) && ms >= 0 && { ms }),
+    ...(typeof where === 'string' && codePlace.test(where) && { where }),
   };
 }
 

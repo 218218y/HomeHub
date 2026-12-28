@@ -122,7 +122,12 @@ class Worker:
                 lease.active = False
                 self.deadline = None
                 self.notify()
-                LOG.exception("Background worker %s failed; retry in %ss", self.name, delay)
+                LOG.exception(
+                    "Background worker %s failed; retry in %ss",
+                    self.name,
+                    delay,
+                    extra={"activity": f"worker:{self.name}"},
+                )
             finally:
                 lease.active = False
                 await cancel_tasks((task,))
