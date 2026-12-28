@@ -1,6 +1,6 @@
 // Recordings review inside a live camera card: its timeline, its cached catalogue
-// and the hand-over from live playback to the recording and back. The page decides
-// which card is under review and owns the archive claim; `host` is that boundary.
+// and the hand-over from live playback to the recording and back. The page knows which
+// cards are under review and announces the cameras they hold; `host` is that boundary.
 import { archiveController } from './archive-controller.js';
 import { localParts } from './archive-timeline.js';
 import { emptyWorkspace } from './archive-view.js';
@@ -57,8 +57,8 @@ const checkedAt = new Intl.DateTimeFormat('he-IL', {
  *   zoomMode: (camera: T) => 'page' | 'focus' | 'fullscreen', recordAudio: (() => boolean) | undefined,
  *   siblings: (camera: T) => T[], cancelFocusRequest: () => void, releaseControl: (camera: T) => Promise<void>,
  *   defaultVolume: () => number, warmingUp: (camera: T) => boolean, phaseChanged: () => void,
- *   scheduleCatalogueRefresh: (delay: number) => void, claim: (group: string) => void,
- *   holds: (group: string) => boolean, release: () => void, browse: (camera: T) => void
+ *   scheduleCatalogueRefresh: (delay: number) => void, claim: (camera: T) => void,
+ *   release: () => void, browse: (camera: T) => void
  * }} host
  */
 export function bindCardReview(camera, host) {
@@ -118,7 +118,7 @@ export function bindCardReview(camera, host) {
       controller.sound = { enabled: camera.soundEnabled, volume: camera.archiveVolume ?? host.defaultVolume() };
       ownerGroup = group;
       camera.card.classList.add('archive-selected');
-      host.claim(group);
+      host.claim(camera);
     },
     onCatalog(data) {
       catalog = data;
@@ -191,9 +191,9 @@ export function bindCardReview(camera, host) {
   function restoreLive() {
     view.showDock({ picture: false });
     camera.card.classList.remove('archive-selected', 'archive-handoff');
-    const releasedGroup = ownerGroup;
+    const held = ownerGroup !== undefined;
     ownerGroup = undefined;
-    if (releasedGroup !== undefined && host.holds(releasedGroup)) {
+    if (held) {
       const sound = controller.sound;
       camera.archiveVolume = sound.volume;
       camera.soundEnabled = sound.enabled;
@@ -249,13 +249,15 @@ export function bindCardReview(camera, host) {
 
   return {
     camera,
-    get claimed() {
-      return ownerGroup !== undefined;
+    /** The camera that is held for its recordings, by its physical group. */
+    get group() {
+      return ownerGroup;
     },
     get engaged() {
       return phase !== 'live';
     },
     updateLive,
+    hold: controller.hold,
     setFullscreen: controller.presentation.setFullscreen,
     setZoomMode: controller.setZoomMode,
     /** @param {boolean} enabled */

@@ -9,7 +9,9 @@ import { exclusiveLens, groupLocationInProgress, liveEngine, suspendLive } from 
 /** @param {Camera} camera */
 export function isArchived(camera) {
   const group = camera.features?.group;
-  return group !== undefined && (group === page.archiveGroup || page.otherArchives.has(group));
+  if (group === undefined) return false;
+  if (group === page.archiveGroup || page.otherArchives.has(group)) return true;
+  return [...page.cardReviews].some(review => review.group === group);
 }
 
 /** @param {Camera} camera */
@@ -24,7 +26,7 @@ export function isSuspended(camera) {
     // An open conversation keeps its camera while the page is in the background.
     policy: preferences.policy,
     background: page.backgroundPaused && !camera.talk?.active(),
-    reviewing: page.archiveGroup !== undefined && !page.cardReview?.claimed,
+    reviewing: page.archiveGroup !== undefined,
     otherControl: Boolean(page.focusId && solo && camera !== solo),
   });
 }

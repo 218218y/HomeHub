@@ -322,7 +322,7 @@ export function updateToolbar() {
   const focused = devices.get(page.focusId);
   pageView.update({
     startDisabled: !all.some(camera => !camera.wanted && engineChoice(camera).available),
-    stopDisabled: !page.cardReview?.engaged && !all.some(camera => camera.wanted),
+    stopDisabled: ![...page.cardReviews].some(review => review.engaged) && !all.some(camera => camera.wanted),
     refreshing: page.refreshing,
     reorderDisabled: !camerasOf(visible).some(camera => !camera.catalogPending) || !!page.focusId,
     previousDisabled: index <= 0,

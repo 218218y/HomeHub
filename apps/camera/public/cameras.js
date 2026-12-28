@@ -28,7 +28,7 @@ import {
 import { deviceSettings, powerConfirmation } from './live-power.js';
 import { liveQualityKey } from './live-quality-preference.js';
 import { discardTalkProbe } from './live-report.js';
-import { archive, closeCardReview, syncCardReviewFullscreen } from './live-review.js';
+import { archive, closeCardReviews, syncCardReviewFullscreen } from './live-review.js';
 import { refreshLiveQualityPreferences, serviceCheck, settingsActions } from './live-settings.js';
 import { closeTileActions, compactCameraGrid, updateSizeAvailability, updateTile } from './live-tile.js';
 import { clearCatalogueWakeup, scheduleCatalogueRefresh } from './live-warmup.js';
@@ -99,7 +99,7 @@ function startAll() {
 
 function stopAll() {
   page.focusRequest?.abort();
-  closeCardReview();
+  closeCardReviews();
   for (const camera of devices.values()) {
     camera.focusAutoplay = false;
     setWanted(camera, false);
@@ -144,7 +144,7 @@ pageView.update({
 });
 document.addEventListener('visibilitychange', syncVisibility);
 window.addEventListener('focus', () => {
-  page.cardReview?.checkCache();
+  for (const review of page.cardReviews) review.checkCache();
   for (const camera of devices.values()) {
     if (isDisplayed(camera) && !camera.archivePaused) camera.player?.resume?.();
   }
@@ -188,7 +188,7 @@ window.addEventListener('pagehide', () => {
   powerConfirmation.close();
   page.catalogueWarmup?.controller.abort();
   clearCatalogueWakeup();
-  closeCardReview();
+  closeCardReviews();
   page.focusRequest?.abort();
   for (const camera of devices.values()) {
     void camera.fullscreen.close(false);

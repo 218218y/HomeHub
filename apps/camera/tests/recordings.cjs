@@ -438,6 +438,7 @@ async function startFixture() {
     await exerciseCarriedRecording(browser);
     await exerciseSharedHole(browser);
     await exerciseReviewRefresh(browser);
+    await exerciseSeveralReviews(browser);
     await exerciseContinuous(browser);
     await exerciseRecordingControl(browser);
     await exerciseRecordingControl(browser, '/apps/camera');
@@ -1231,6 +1232,123 @@ async function exerciseReviewRefresh(browser) {
     assert.equal(await page.locator('#review-time').inputValue(), '10:12:30');
   } finally {
     await context.close();
+  }
+}
+
+// Each camera of the live page keeps its own recording. Only the viewer sends it back to live.
+async function exerciseSeveralReviews(browser) {
+  const page = await browser.newPage({ viewport: { width: 1240, height: 820 } });
+  const ids = ['1', '2', '3'].map(value => value.repeat(24));
+  const [first, second, lens] = ids;
+  const start = Date.parse('2026-11-24T10:12:30+02:00') / 1000;
+  const clips = [{ start, duration: 60 }];
+  const file = readFileSync(join(__dirname, '../../../tests/fixtures/archive-av-red.mp4'));
+  const errors = [];
+  try {
+    page.on('pageerror', error => errors.push(error.message));
+    const packet = Buffer.concat([Buffer.from([77, 0, 0, 0, 0]), file]);
+    packet.writeUInt32BE(file.length, 1);
+    await routeRecordings(page, route =>
+      route.fulfill({
+        body: packet,
+        headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"' },
+        open: true,
+      }),
+    );
+    await page.route('**/api/cameras', route =>
+      route.fulfill({
+        json: {
+          inventoryAvailable: true,
+          // The third is another lens of the second camera.
+          cameras: ids.map((id, index) => ({
+            id,
+            layoutId: id,
+            name: 'מצלמה ' + (index + 1),
+            features: { recordings: true, group: id === first ? first : second },
+          })),
+        },
+      }),
+    );
+    await page.route(
+      url => url.pathname.endsWith('/archive'),
+      route => {
+        const at = new URL(route.request().url()).searchParams.get('at');
+        return route.fulfill({
+          json: {
+            date: '2026-11-24',
+            days: ['2026-11-24'],
+            clips,
+            catalogStatus: 'complete',
+            match: at === null ? null : clips[0],
+          },
+        });
+      },
+    );
+    await page.addInitScript(() => {
+      window.claims = [];
+      new BroadcastChannel('camera-hub-archive').addEventListener('message', ({ data }) => {
+        if (data.groups) window.claims.push(data.groups);
+      });
+    });
+    await page.goto(origin + '/cameras/');
+    const card = id => page.locator('.camera-card[data-id="' + id + '"]');
+    const plays = id =>
+      page.waitForFunction(id => {
+        const video = document.querySelector('.camera-card[data-id="' + id + '"] .archive-screen video');
+        return video && !video.hidden && !video.paused && video.currentTime > 0.1;
+      }, id);
+    const isReviewed = id => card(id).evaluate(node => node.classList.contains('archive-selected'));
+    const watch = async id => {
+      await card(id).locator('.archive-timeline-trigger').hover();
+      const track = card(id).locator('.day-rail-track input');
+      await track.waitFor();
+      await track.evaluate((input, at) => {
+        input.value = at;
+        input.dispatchEvent(new Event('change'));
+      }, start + 4);
+      await plays(id);
+    };
+    await watch(first);
+    const picture = await card(first).locator('.archive-screen video').elementHandle();
+    const stays = async () => {
+      assert.equal(await isReviewed(first), true, 'the first camera still shows its recording');
+      assert.equal(await picture.evaluate(video => video.isConnected && !video.hidden), true, 'in the same player');
+    };
+    // The timeline of another camera, its recording, and a lens that shares the connection of that camera.
+    await card(second).locator('.archive-timeline-trigger').hover();
+    await card(second).locator('.day-rail-track').waitFor();
+    await stays();
+    await watch(second);
+    await stays();
+    await watch(lens);
+    await stays();
+    assert.equal(await isReviewed(second), false, 'two lenses of one camera cannot both read its card');
+    assert.deepEqual(
+      (await page.evaluate(() => window.claims)).filter(groups => groups.length === 2).at(0),
+      [first, second],
+      'other tabs learn about both cameras',
+    );
+    // The viewer sends one back, and the other goes on.
+    await card(lens).locator('.archive-timeline-trigger').hover();
+    await card(lens).locator('.camera-archive-return').click();
+    assert.equal(await isReviewed(lens), false);
+    await stays();
+    // The window of the archive covers the page, so the recording waits and goes on after it.
+    await card(second).locator('.archive-timeline-trigger').hover();
+    await card(second).locator('.camera-archive-information > summary').click();
+    await card(second).locator('.camera-archive-browse').click();
+    const dialog = page.locator('#camera-archive');
+    await dialog.locator('.archive-close').waitFor();
+    assert.equal(await picture.evaluate(video => video.paused), true);
+    await dialog.locator('.archive-close').click();
+    await plays(first);
+    await stays();
+    await card(first).locator('.archive-timeline-trigger').hover();
+    await card(first).locator('.camera-archive-return').click();
+    assert.equal(await isReviewed(first), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
   }
 }
 

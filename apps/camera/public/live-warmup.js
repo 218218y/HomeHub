@@ -38,7 +38,6 @@ async function warmCatalogue() {
   if (!page.canControl || !page.active || document.hidden) return;
   if (!page.inventoryAvailable || page.catalogueWarmup || archive.active) return;
   const now = performance.now();
-  const showing = page.cardReview?.timelineVisible ? page.cardReview.camera : undefined;
   const cameras = [...devices.values()];
   const occupiedGroups = new Set(
     cameras
@@ -74,7 +73,11 @@ async function warmCatalogue() {
       ? Math.max(camera.catalogLiveAfter ?? 0, (camera.liveSince ?? 0) + 1500)
       : (camera.catalogIdleAfter ?? 0);
     const priority =
-      camera === showing || camera.id === page.focusId || camera.id === page.fullscreenId ? 0 : live ? 1 : 2;
+      camera.review?.timelineVisible || camera.id === page.focusId || camera.id === page.fullscreenId
+        ? 0
+        : live
+          ? 1
+          : 2;
     candidates.push({ camera, viaLive: Boolean(live), nextAt, priority });
   }
   const candidate = candidates
