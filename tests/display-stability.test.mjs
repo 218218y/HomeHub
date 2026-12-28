@@ -1798,12 +1798,11 @@ test(
 );
 
 test(
-  'The remote desktop button of the framed home page opens the application of the device, and offers a file beside it',
+  'The remote desktop button of the framed home page opens the application of the device and changes nothing on the page',
   { timeout: 40000 },
   async t => {
     const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
-    const { connectionFile, connectionLink } = await import('../platform/remote-desktop.mjs');
-    const { homeSettings } = await import('../platform/home-settings.mts');
+    const { connectionLink } = await import('../platform/remote-desktop.mjs');
     const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
     t.after(() => browser.close());
     const computer = 'home-remote.example.test';
@@ -1840,26 +1839,21 @@ test(
     const inner = phone.page.frames().find(frame => frame.url().startsWith('https://' + computer));
     assert.deepEqual(await phone.opened(), []);
     const files = [];
+    const before = await inner.evaluate(() => document.body.innerText);
     phone.page.on('download', file => files.push(file.suggestedFilename()));
     await phone.frame.getByRole('button', { name: label }).click();
     await phone.page.waitForFunction(() => window.opened.length);
     assert.deepEqual(await phone.opened(), [connectionLink(computer, 'android')]);
-    await phone.frame.getByText(homeSettings.homeComputer, { exact: false }).waitFor();
+    assert.equal(await inner.evaluate(() => document.body.innerText), before);
     assert.equal(
       await inner.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
       true,
     );
-    assert.deepEqual(files, [], 'the button itself downloads nothing');
+    assert.deepEqual(files, [], 'nothing is downloaded');
     const windows = await open();
     await windows.frame.getByRole('button', { name: label }).click();
     await windows.page.waitForFunction(() => window.opened.length);
     assert.deepEqual(await windows.opened(), [connectionLink(computer, 'windows')]);
-    const [download] = await Promise.all([
-      windows.page.waitForEvent('download'),
-      windows.frame.getByRole('button', { name: 'הורדת קובץ חיבור' }).click(),
-    ]);
-    assert.equal(download.suggestedFilename(), 'HomeHub.rdp');
-    assert.equal(await readFile(await download.path(), 'utf8'), connectionFile(homeSettings.homeComputer));
   },
 );
 

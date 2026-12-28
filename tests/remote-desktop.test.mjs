@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import { connectionFile, connectionLink, createRemoteDesktop, deviceKind } from '../platform/remote-desktop.mjs';
+import { connectionLink, createRemoteDesktop, deviceKind } from '../platform/remote-desktop.mjs';
 
 const agents = {
   windows: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36',
@@ -29,15 +29,9 @@ test('Each device gets what its Remote Desktop application opens', () => {
   assert.equal(decodeURIComponent(link), 'rdp://full address=s:home-remote.example.test:3389');
   for (const device of ['windows', 'android', 'other'])
     assert.ok(URL.canParse(connectionLink(computer, device)), device);
-  const file = connectionFile(computer);
-  assert.match(file, /^full address:s:home-remote\.example\.test:3389\r\n/);
-  assert.match(file, /\r\nauthentication level:i:2\r\nenablecredsspsupport:i:1\r\n/);
-  assert.doesNotMatch(file, /username|password/i);
   // A name must not be able to add a setting, another application or another address.
-  for (const name of ['', 'a b', 'a\r\nusername:s:x', 'a#Intent;package=x', 'a:3390', 'a/b', '-a', 'a.', null, {}]) {
+  for (const name of ['', 'a b', 'a&username=s:x', 'a#Intent;package=x', 'a:3390', 'a/b', '-a', 'a.', null, {}])
     assert.throws(() => connectionLink(name, 'android'));
-    assert.throws(() => connectionFile(name));
-  }
 });
 
 test(
@@ -85,45 +79,22 @@ test(
 function openPage({ device = 'windows', name = computer, framed = false } = {}) {
   const element = hidden => ({
     hidden,
-    textContent: '',
     listeners: {},
     addEventListener(name, fn) {
       this.listeners[name] = fn;
     },
   });
-  const nodes = {
-    '#remote-desktop': element(true),
-    '#remote-desktop-help': element(true),
-    '#remote-desktop-text': element(false),
-    '#remote-desktop-file': element(false),
-  };
-  const sent = [],
-    downloads = [];
+  const nodes = { '#remote-desktop': element(true) };
+  const sent = [];
   const window = {
     ...element(false),
     navigator: { userAgent: agents[device] },
     location: { href: 'https://' + computer + ':38739/' },
   };
   window.parent = framed ? { postMessage: (...message) => sent.push(message) } : window;
-  const document = {
-    querySelector: id => nodes[id],
-    createElement: () => ({
-      click() {
-        downloads.push(this.download);
-      },
-    }),
-  };
+  const document = { querySelector: id => nodes[id] };
   const remote = createRemoteDesktop({ window, document, computer: name, cloudOrigin });
-  return {
-    remote,
-    window,
-    sent,
-    downloads,
-    button: nodes['#remote-desktop'],
-    help: nodes['#remote-desktop-help'],
-    text: nodes['#remote-desktop-text'],
-    file: nodes['#remote-desktop-file'],
-  };
+  return { remote, window, sent, button: nodes['#remote-desktop'] };
 }
 
 test('The button appears only for an allowed account, on a page that names the home computer', () => {
@@ -131,10 +102,8 @@ test('The button appears only for an allowed account, on a page that names the h
   assert.equal(page.button.hidden, true);
   page.remote.allow(true);
   assert.equal(page.button.hidden, false);
-  page.button.listeners.click();
-  assert.equal(page.help.hidden, false);
   page.remote.allow(false);
-  assert.deepEqual([page.button.hidden, page.help.hidden], [true, true], 'signing out removes both');
+  assert.equal(page.button.hidden, true, 'signing out removes it');
   for (const name of [null, '', 'evil.example/x']) {
     const unnamed = openPage({ name });
     unnamed.remote.allow(true);
@@ -142,8 +111,7 @@ test('The button appears only for an allowed account, on a page that names the h
   }
 });
 
-test('A click opens the application, or asks the site when the page is inside it, and downloads nothing', t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
+test('A click opens the application, or asks the site when the page is inside it', () => {
   for (const device of ['windows', 'android', 'other']) {
     const direct = openPage({ device });
     direct.remote.allow(true);
@@ -155,15 +123,5 @@ test('A click opens the application, or asks the site when the page is inside it
     framed.button.listeners.click();
     assert.equal(framed.window.location.href, before);
     assert.deepEqual(framed.sent, [[{ type: 'homehub:remote-desktop', version: 1 }, cloudOrigin]]);
-    // The file remains for a computer without HomeHub, and for the application on a phone.
-    for (const page of [direct, framed]) {
-      assert.deepEqual(page.downloads, []);
-      page.file.listeners.click();
-      assert.deepEqual(page.downloads, ['HomeHub.rdp']);
-    }
   }
-  const phone = openPage({ device: 'android' });
-  phone.remote.allow(true);
-  phone.button.listeners.click();
-  assert.ok(phone.text.textContent.includes(computer), 'the address can be typed by hand');
 });

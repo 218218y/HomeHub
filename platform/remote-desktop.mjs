@@ -41,33 +41,12 @@ export function connectionLink(computer, device) {
 }
 
 /**
- * What Remote Desktop Connection opens on Windows. It holds no account and shares no drive or printer.
- * @param {string} computer
- */
-export function connectionFile(computer) {
-  if (!isComputerName(computer)) throw new Error('Invalid computer name');
-  return [
-    `full address:s:${computer}:${port}`,
-    'screen mode id:i:2',
-    'authentication level:i:2',
-    'enablecredsspsupport:i:1',
-    'redirectclipboard:i:1',
-    'redirectprinters:i:0',
-    'drivestoredirect:s:',
-    '',
-  ].join('\r\n');
-}
-
-/**
  * The button of the home page. Inside the Cloud site the page may not open an application by
  * itself, so it asks the site, which builds the link from its own configuration.
  * @param {{window: Window, document: Document, computer: unknown, cloudOrigin: string | undefined}} page
  */
 export function createRemoteDesktop({ window, document, computer, cloudOrigin }) {
   const button = /** @type {HTMLButtonElement} */ (document.querySelector('#remote-desktop'));
-  const help = /** @type {HTMLElement} */ (document.querySelector('#remote-desktop-help'));
-  const text = /** @type {HTMLElement} */ (document.querySelector('#remote-desktop-text'));
-  const save = /** @type {HTMLButtonElement} */ (document.querySelector('#remote-desktop-file'));
   const name = isComputerName(computer) ? computer : null;
   const device = deviceKind(window.navigator);
 
@@ -75,27 +54,11 @@ export function createRemoteDesktop({ window, document, computer, cloudOrigin })
     if (!name) return;
     if (window.parent === window) window.location.href = connectionLink(name, device);
     else if (cloudOrigin) window.parent.postMessage({ type: 'homehub:remote-desktop', version: 1 }, cloudOrigin);
-    // A page cannot know whether the application opened, so the other way is always beside it.
-    text.textContent =
-      device === 'windows'
-        ? 'השליטה מרחוק נפתחת ב"חיבור לשולחן עבודה מרוחק" של Windows. אם לא נפתחה, מעדכנים את HomeHub במחשב הזה, או מורידים קובץ חיבור.'
-        : `החיבור נפתח ביישום Windows. אם לא נפתח, מוסיפים ביישום מחשב חדש בשם \u2066${name}\u2069, או פותחים בו את קובץ החיבור.`;
-    help.hidden = false;
-  });
-  save.addEventListener('click', () => {
-    if (!name) return;
-    const url = URL.createObjectURL(new Blob([connectionFile(name)], { type: 'application/rdp' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'HomeHub.rdp';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   });
   return {
     /** @param {boolean} value whether this account may open the home computer */
     allow(value) {
       button.hidden = !(value && name);
-      if (button.hidden) help.hidden = true;
     },
   };
 }
