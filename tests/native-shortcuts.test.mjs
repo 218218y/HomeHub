@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { commandPlan, commandVerified, decodeCard, readPath } from '../hub/frontend/native-shortcut-contract.mts';
+import { climateTone } from '../shared/ui/react/climate-mode.mts';
 import {
   decodeDreameShortcut,
   decodeDreameShortcutReceipt,
@@ -145,6 +146,15 @@ test('native shortcuts project exact enrolled identities and preserve control ca
   assert.equal(decodeCard(climate, { devices: [{ ...c, state: { ...c.state, fahrenheit: 1 } }] }).controls.length, 1);
   const cooling = { ...c, area: 'סלון', state: { ...c.state, mode: 1, fan: 0, room: 26.04 } };
   assert.deepEqual(decodeCard(climate, { devices: [cooling] }).details, ['קירור', 'מפוח אוטומטי', 'בחדר 26°', 'סלון']);
+  const tone = device => {
+    const card = decodeCard(climate, { devices: [device] });
+    return climateTone(card.online, card.active, card.mode);
+  };
+  const modes = [0, 1, 2, 3, 4, 9].map(mode => tone({ ...c, state: { power: 1, mode } }));
+  assert.deepEqual(modes, ['auto', 'cool', 'dry', 'fan', 'heat', 'auto']);
+  assert.equal(tone({ ...c, state: { power: 0, mode: 4 } }), 'off');
+  assert.equal(tone({ ...c, state: { mode: 4 } }), 'unknown');
+  assert.equal(tone({ ...cooling, online: false }), 'offline');
   cooling.state.power = 0;
   assert.deepEqual(decodeCard(climate, { devices: [cooling] }).details, ['כבוי', 'בחדר 26°', 'סלון']);
 });

@@ -15,6 +15,8 @@ export type Card = {
   ranges?: Range[];
   /** Whether the device is working now, when it says so. */
   active?: boolean | undefined;
+  /** The working mode of an air conditioner, by the number that the device uses. */
+  mode?: number;
 };
 export const nativeApp = (app: string): app is NativeApp =>
   ['lighting', 'aircare', 'switcher', 'climate'].includes(app);
@@ -189,7 +191,8 @@ export function decodeCard(target: Target, input: unknown): Card | null {
     }
     if (num(state.room)) details.push(`בחדר ${Math.round(state.room * 10) / 10}°`);
     if (text(row.area) && row.area) details.push(row.area);
-    return { name: row.name, online: row.online, busy: false, reading, details, controls, active };
+    const card = { name: row.name, online: row.online, busy: false, reading, details, controls, active };
+    return integer(state.mode, 0, 4) ? { ...card, mode: state.mode } : card;
   }
   if (target.app === 'switcher') {
     if (

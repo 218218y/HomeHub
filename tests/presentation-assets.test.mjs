@@ -143,7 +143,9 @@ test('one palette names the colours of every application, and every used name is
   };
   for (const [id, files] of Object.entries(applications)) {
     const css = files.map(read).join('\n');
-    const defined = new Set([...palette, ...sizes, ...[...css.matchAll(/(--[\w-]+)\s*:/g)].map(match => match[1])]);
+    const common = read('shared/ui/presentation.css');
+    const defined = new Set([...(common + css).matchAll(/(--[\w-]+)\s*:/g)].map(match => match[1]));
+    for (const [, name] of common.matchAll(/@property (--[\w-]+)/g)) defined.add(name);
     // A few sizes come from the script that measures them.
     const scripts = { camera: 'apps/camera/public/camera-layout.js', aircare: 'apps/aircare/web/controls.tsx' };
     if (scripts[id]) for (const [, name] of read(scripts[id]).matchAll(/'(--[\w-]+)'/g)) defined.add(name);

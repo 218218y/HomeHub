@@ -3,7 +3,7 @@ import { CirclePower, LayoutGrid, List, Power, Radar, Search, Snowflake } from '
 import { clock, mount, type Action, type Display, type Overview } from './api';
 import { viewOnlyPage } from '../../../shared/ui/react/device-client';
 import { bindPointerReorder } from '../../../shared/ui/pointer-reorder.js';
-import { DeviceCard } from './Controls';
+import { DeviceCard } from './DeviceCard';
 
 const filters = { all: 'הכול', on: 'פועלים', off: 'כבויים', favorite: 'מועדפים' } as const;
 const filterKey = 'homehub-climate-device-filter';

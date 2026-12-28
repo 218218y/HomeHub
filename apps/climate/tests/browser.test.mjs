@@ -285,6 +285,7 @@ test('Climate cards show live operating states and step the reported setpoint', 
     }).observe({ type: 'layout-shift', buffered: true });
   });
   const writes = [];
+  const heatWrites = [];
   const displayWrites = [];
   const commandReceived = Promise.withResolvers();
   const finishCommand = Promise.withResolvers();
@@ -327,8 +328,10 @@ test('Climate cards show live operating states and step the reported setpoint', 
     }
     if (path === `/api/devices/${heat.id}/state`) {
       assert.equal(route.request().method(), 'PATCH');
-      assert.deepEqual(route.request().postDataJSON(), { temperature: 29 });
-      heat.state.temperature = 29;
+      const body = route.request().postDataJSON();
+      heatWrites.push(body);
+      Object.assign(heat.state, body);
+      if (body.mode !== undefined) events.send(JSON.stringify(overview));
       return route.fulfill({ json: { device: heat.id, status: 'verified' } });
     }
     return route.fulfill({ path: join(web, path === '/' ? 'index.html' : path) });
@@ -428,18 +431,49 @@ test('Climate cards show live operating states and step the reported setpoint', 
     await card(device.name).locator('.device-status').getByText(label, { exact: true }).waitFor();
   for (const theme of ['light', 'dark']) {
     await chooseTheme(theme);
-    const colors = await Promise.all(
-      [cool, heat, off].map(device =>
-        card(device.name)
-          .locator('.device-hero')
-          .evaluate(element => getComputedStyle(element).backgroundColor),
-      ),
+    // The whole card has the colour of what its unit does, and the words on it are read in every colour.
+    const seen = await page.locator('.device-card').evaluateAll(cards => {
+      const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      const paint = (...colors) => {
+        context.clearRect(0, 0, 1, 1);
+        for (const color of colors) {
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+        }
+        return [...context.getImageData(0, 0, 1, 1).data];
+      };
+      const light = ([r, g, b]) =>
+        [r, g, b]
+          .map(value => value / 255)
+          .map(value => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4))
+          .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+      return cards.map(card => {
+        const probe = card.appendChild(document.createElement('i'));
+        const color = value => {
+          probe.style.color = value;
+          return getComputedStyle(probe).color;
+        };
+        const back = paint(color('var(--card-top)'), color('var(--card-glow)'));
+        const inks = ['var(--climate-ink)', 'var(--card-soft)'].map(ink => light(paint(color(ink))));
+        const ground = light(back);
+        probe.remove();
+        return {
+          tone: card.dataset.climate,
+          painted: getComputedStyle(card).backgroundImage.startsWith('linear-gradient'),
+          back: back.join(),
+          contrast: Math.min(...inks.map(ink => (Math.max(ink, ground) + 0.05) / (Math.min(ink, ground) + 0.05))),
+        };
+      });
+    });
+    assert.deepEqual(
+      seen.map(({ tone }) => tone),
+      ['cool', 'heat', 'off', 'offline', 'fan', 'unknown'],
     );
-    assert.equal(new Set(colors).size, 3);
-    const frames = await Promise.all(
-      [cool, heat, off].map(device => card(device.name).evaluate(element => getComputedStyle(element).backgroundColor)),
-    );
-    assert.equal(new Set(frames).size, 1, 'Operating colours belong to the hero, not the entire card');
+    assert.equal(new Set(seen.map(({ back }) => back)).size, 4, 'three modes and one quiet colour');
+    for (const { tone, painted, contrast } of seen) {
+      assert.ok(painted, theme + ' ' + tone + ' has its surface');
+      assert.ok(contrast >= 4.5, theme + ' ' + tone + ' ' + contrast);
+    }
   }
   const toolbar = page.locator('.device-section .device-toolbar');
   const summary = toolbar.getByRole('group', { name: 'מצב כלל המזגנים' });
@@ -555,6 +589,14 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await down(heat.name).click();
   await card(heat.name).getByText('29°', { exact: true }).waitFor();
   assert.equal(await warning.isVisible(), true);
+  // The working mode is chosen on the card itself, and the card takes its colour.
+  const rail = card(heat.name).getByRole('group', { name: 'מצב עבודה', exact: true });
+  await rail.getByRole('button', { name: 'חימום', exact: true, pressed: true }).click();
+  await rail.getByRole('button', { name: 'ייבוש', exact: true }).click();
+  await page.locator(`.device-card[data-id="${heat.id}"][data-climate="dry"]`).waitFor();
+  assert.deepEqual(heatWrites, [{ temperature: 29 }, { mode: 2 }], 'the mode that is on already sends nothing');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(await card(offline.name).getByRole('button', { name: 'קירור', exact: true }).isDisabled(), true);
 
   cool.state.mode = 4;
   display.layout = 'list';
@@ -570,7 +612,7 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await card(cool.name).getByRole('button', { name: 'שליטה מלאה' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByText('24°', { exact: true }).waitFor();
-  assert.equal(await dialog.locator('.climate-control').getAttribute('data-tone'), 'heat');
+  assert.equal(await dialog.locator('.climate-control').getAttribute('data-climate'), 'heat');
   for (const name of ['מצב עבודה', 'מהירות מפוח', 'תריס אנכי', 'תריס אופקי', 'פונקציות נוספות']) {
     await dialog.getByRole('group', { name, exact: true }).waitFor();
   }
@@ -594,12 +636,12 @@ test('Climate cards show live operating states and step the reported setpoint', 
   // The full-control view uses the same reported status and disables controls on loss of availability.
   cool.online = false;
   events.send(JSON.stringify(overview));
-  await dialog.locator('.climate-control[data-tone="offline"]').waitFor();
+  await dialog.locator('.climate-control[data-climate="offline"]').waitFor();
   assert.equal(await dialog.getByRole('button', { name: 'הפעלה או כיבוי' }).isDisabled(), true);
   assert.equal(await dialog.getByRole('button', { name: 'מהירות 1', exact: true }).isDisabled(), true);
   cool.online = true;
   events.send(JSON.stringify(overview));
-  await dialog.locator('.climate-control[data-tone="heat"]').waitFor();
+  await dialog.locator('.climate-control[data-climate="heat"]').waitFor();
   await page.setViewportSize({ width: 1200, height: 800 });
   await page.mouse.click(4, 4);
   await page.getByRole('dialog').waitFor({ state: 'detached' });
@@ -609,13 +651,13 @@ test('Climate cards show live operating states and step the reported setpoint', 
   assert.equal(await dialog.getByRole('group', { name: 'מהירות מפוח', exact: true }).count(), 0);
   await dialog.getByRole('button', { name: 'סגירה' }).click();
   await dialog.waitFor({ state: 'detached' });
-  const shortcut = card(cool.name).locator('.device-glyph');
+  const shortcut = card(cool.name).locator('.power');
   assert.equal(await shortcut.getAttribute('aria-label'), 'כיבוי סלון');
   await shortcut.click();
   await powerReceived.promise;
   assert.equal(await warning.isVisible(), true, 'An in-flight command has not resolved the warning');
   finishPower.resolve();
-  await page.waitForFunction(() => document.querySelector('.device-card')?.dataset.tone === 'off');
+  await page.waitForFunction(() => document.querySelector('.device-card')?.dataset.climate === 'off');
   await summary.getByText('2 פועלים', { exact: true }).waitFor();
   assert.deepEqual(writes.at(-1), { power: 0 });
   assert.equal(await page.getByRole('dialog').count(), 0);
