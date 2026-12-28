@@ -23,7 +23,6 @@ export type Settings = Pick<
   /** Whether this page may keep shortcuts for the home page, and the cameras to choose from. */
   shortcutsAvailable: boolean;
   shortcuts: Shortcut[];
-  localAccount: boolean;
   editing: boolean;
   reorderDisabled: boolean;
   recordAudio: boolean;
@@ -64,7 +63,6 @@ export const initialSettings: Settings = {
   canControl: false,
   shortcutsAvailable: false,
   shortcuts: [],
-  localAccount: false,
   editing: false,
   reorderDisabled: true,
   recordAudio: true,
@@ -526,7 +524,7 @@ function ServiceSettings({
         className="button"
         id="xiaomi-account-open"
         aria-haspopup="dialog"
-        hidden={!state.localAccount}
+        hidden={!state.canControl}
         onClick={() => {
           closeSettings(dialog?.current, true);
           actions?.openAccount();

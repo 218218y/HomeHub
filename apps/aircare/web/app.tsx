@@ -54,8 +54,8 @@ const result = (reply: { outcome: CommandOutcome }): Feedback => ({
 });
 
 export function App() {
-  const mountedRole = usePageRole();
-  const mountedControl = !mount || mountedRole === 'control';
+  const role = usePageRole();
+  const control = role === 'control';
   const { theme, setTheme } = useTheme();
   const [epoch, setEpoch] = useState(0);
   const reload = () => setEpoch(value => value + 1);
@@ -118,10 +118,7 @@ export function App() {
     setSettings(false);
   }, [id]);
   const controllable = (field: string) =>
-    mountedControl &&
-    stream.freshness === 'current' &&
-    device?.availability === 'online' &&
-    device.controls.includes(field);
+    control && stream.freshness === 'current' && device?.availability === 'online' && device.controls.includes(field);
   const online = stream.freshness === 'current' && device?.availability === 'online';
   function command(field: string, value: number | boolean) {
     if (!id || !controllable(field)) return;
@@ -145,7 +142,7 @@ export function App() {
         theme={theme}
         toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
         actions={
-          !mount && (
+          control && (
             <button
               type="button"
               className="primary add-purifier"
@@ -176,22 +173,22 @@ export function App() {
         </div>
       </AppHeader>
       <main>
-        {!device && <NoDevice stream={stream} setShowXiaomi={setShowXiaomi} />}
+        {!device && <NoDevice stream={stream} control={control} setShowXiaomi={setShowXiaomi} />}
         {panel && device && (
           <>
             <div className="dashboard">
               <div className="readings-column">
-                <AirPanel panel={panel} control={mountedControl} role={mountedRole} />
+                <AirPanel panel={panel} control={control} role={role} />
                 <FilterPanel values={device.values} />
                 <History id={device.id} key={device.id} />
               </div>
               <div className="controls">
                 <ControlPanel key={id} panel={panel} />
                 <QuickSettings key={'quick-' + id} panel={panel} />
-                <Schedules key={'schedules-' + device.id} device={device} control={mountedControl} />
+                <Schedules key={'schedules-' + device.id} device={device} control={control} />
                 <section className="panel actions">
                   <button
-                    disabled={!mountedControl || operation.busy}
+                    disabled={!control || operation.busy}
                     onClick={() =>
                       void perform(
                         device.name,
@@ -210,7 +207,7 @@ export function App() {
                     רענון מצב
                   </button>
                   <button disabled={operation.busy} onClick={() => setSettings(true)}>
-                    {mount ? 'קיצורים ופרטי המטהר' : 'ניהול חיבור המטהר'}
+                    {control ? 'ניהול חיבור המטהר' : 'קיצורים ופרטי המטהר'}
                   </button>
                 </section>
               </div>
@@ -221,6 +218,7 @@ export function App() {
           <DeviceSettings
             device={device}
             devices={devices}
+            control={control}
             busy={operation.busy}
             close={() => setSettings(false)}
             reconnect={() => setShowXiaomi(true)}
@@ -238,7 +236,7 @@ export function App() {
             }
           />
         )}
-        {!mount && showXiaomi && (
+        {control && showXiaomi && (
           <XiaomiWizard
             close={() => setShowXiaomi(false)}
             manual={() => {
@@ -251,7 +249,7 @@ export function App() {
             }}
           />
         )}
-        {!mount && enroll && (
+        {control && enroll && (
           <Enrollment
             existing={enroll === 'new' ? undefined : enroll}
             close={() => setEnroll(undefined)}
@@ -281,9 +279,11 @@ export function App() {
 
 function NoDevice({
   stream,
+  control,
   setShowXiaomi,
 }: {
   stream: Reading<{ devices: Device[]; selection: string | null }>;
+  control: boolean;
   setShowXiaomi: Dispatch<SetStateAction<boolean>>;
 }) {
   return (
@@ -297,10 +297,8 @@ function NoDevice({
       </h2>
       {stream.freshness === 'current' && (
         <>
-          <p>
-            {mount ? 'יש לחבר מטהר מתוך HomeHub המקומי ב־Windows.' : 'יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home.'}
-          </p>
-          {!mount && <button onClick={() => setShowXiaomi(true)}>חיבור מטהר</button>}
+          <p>יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home.</p>
+          {control && <button onClick={() => setShowXiaomi(true)}>חיבור מטהר</button>}
         </>
       )}
     </section>

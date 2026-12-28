@@ -14,7 +14,7 @@ import { scheduleCatalogueRefresh } from './live-warmup.js';
  */
 
 export const archive = createArchive(byId('camera-archive-controls'), {
-  recordAudio: () => page.recordAudio,
+  recordAudio: page.canControl ? () => page.recordAudio : undefined,
   setCamera(/** @type {Camera | undefined} */ camera) {
     const group = camera?.features?.group;
     if (page.archiveGroup === group) return;
@@ -58,7 +58,7 @@ export function syncCardReviewFullscreen() {
 /** @type {Parameters<typeof bindCardReview<Camera>>[1]} */
 const cardReviewHost = {
   zoomMode: shownIn,
-  recordAudio: () => page.recordAudio,
+  recordAudio: page.canControl ? () => page.recordAudio : undefined,
   siblings: camera => [...devices.values()].filter(item => samePhysical(camera, item)),
   cancelFocusRequest: () => page.focusRequest?.abort(),
   releaseControl: camera => releaseControl(camera, camera.controlTicket, true),

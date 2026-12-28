@@ -23,7 +23,7 @@ import { mount } from './runtime.js';
 
 const policies = new Set(['balanced', 'keep', 'economy']);
 const engines = new Set(['go2rtc', 'xiaomi']);
-const account = mount ? undefined : mountCameraAccount(byId('camera-account-controls'), () => void refreshCatalog());
+const account = mountCameraAccount(byId('camera-account-controls'), mount, () => void refreshCatalog());
 
 /** What the settings of the page do. @type {import('./camera-shell.js').SettingsActions} */
 export const settingsActions = {
@@ -149,7 +149,7 @@ export const settingsActions = {
   },
   checkService: () => void serviceCheck.run(),
   playbackReport: savePlaybackReport,
-  openAccount: () => account?.open(),
+  openAccount: () => account.open(),
   talkProbe: mode => {
     page.talkProbeMode = mode;
     pageView.update({ talkProbe: mode });

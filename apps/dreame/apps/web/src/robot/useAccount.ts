@@ -144,7 +144,7 @@ export function useAccount(input: Input) {
       changeMode(true);
       if (result.vaultIssue === 'cleanupPending') setNotice('vaultCleanupPending');
     } catch (reason) {
-      // The gateway of the home computer never forwards this request, and says so.
+      // The gateway names why it refused, for example an account that may only view.
       setNotice(reason instanceof ApiError && reason.status === 403 ? (reason.message as TextKey) : 'unavailable');
     }
   }

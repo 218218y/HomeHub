@@ -141,18 +141,29 @@ test('Every remote device keeps its own climate display', { timeout: 30_000 }, a
     health: null,
     display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
   };
+  const diagnostic = {
+    version: '1',
+    timezone: 'Asia/Jerusalem',
+    online: 1,
+    networks: [{ name: 'בית', ip: '192.168.1.5', broadcast: '192.168.1.255' }],
+  };
   const writes = [];
-  const connect = async () => {
+  const bodies = [];
+  const connect = async (role = 'control') => {
     const context = await browser.newContext();
     await context.route('http://climate.test/apps/climate/**', async route => {
       const path = new URL(route.request().url()).pathname.replace('/apps/climate', '');
-      if (route.request().method() !== 'GET') writes.push(path);
+      if (route.request().method() !== 'GET') {
+        writes.push(path);
+        bodies.push(route.request().postDataJSON());
+      }
+      if (path === '/api/diagnostics') return route.fulfill({ json: diagnostic });
       if (path === '/api/overview') return route.fulfill({ json: overview });
       if (path.startsWith('/api/')) return route.fulfill({ json: {} });
       if (path !== '/') return route.fulfill({ path: join(web, path) });
       const html = await readFile(join(web, 'index.html'), 'utf8');
-      const role = '<meta name="homehub-gateway-role" content="control"></head>';
-      return route.fulfill({ contentType: 'text/html', body: html.replace('</head>', role) });
+      const mark = `<meta name="homehub-gateway-role" content="${role}"></head>`;
+      return route.fulfill({ contentType: 'text/html', body: html.replace('</head>', mark) });
     });
     await context.routeWebSocket('**/api/events', socket => socket.send(JSON.stringify(overview)));
     const page = await context.newPage();
@@ -173,6 +184,20 @@ test('Every remote device keeps its own climate display', { timeout: 30_000 }, a
   assert.equal(await phone.page.getByRole('combobox', { name: 'סדר מזגנים' }).inputValue(), 'area');
   assert.equal(await computer.size.inputValue(), 'normal');
   assert.deepEqual(writes, [], 'The display of the service itself stays as it is');
+  // The network belongs to the service, and whoever controls it chooses it from every address.
+  const network = page => page.getByRole('combobox', { name: 'רשת סריקה' });
+  const saved = phone.page.waitForResponse(response => response.url().endsWith('/api/display'));
+  await network(phone.page).selectOption('192.168.1.5');
+  await saved;
+  assert.deepEqual(writes, ['/api/display']);
+  assert.deepEqual(bodies, [{ ...overview.display, network: '192.168.1.5' }]);
+  assert.equal(await phone.size.inputValue(), 'large');
+  assert.equal(await phone.page.getByRole('link', { name: 'ייצוא גיבוי' }).isVisible(), true);
+  const viewer = await connect('view');
+  assert.equal(await network(viewer.page).isDisabled(), true);
+  assert.equal(await viewer.page.getByRole('button', { name: 'הסרה' }).isDisabled(), true);
+  assert.equal(await viewer.page.getByRole('link', { name: 'ייצוא גיבוי' }).isVisible(), false);
+  assert.equal(writes.length, 1);
 
   // A damaged store falls back to the display of the service, one choice at a time.
   await phone.page.evaluate(() =>

@@ -639,7 +639,8 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
           await checkShellAssets(mounted, '/apps/aircare');
           await mounted.getByRole('heading', { name: 'מטהר ראשון', exact: true }).waitFor();
           assert.equal(await mounted.getByRole('link', { name: 'דף הבית' }).getAttribute('href'), '/');
-          assert.equal(await mounted.getByRole('button', { name: 'הוספת מטהר' }).count(), 0);
+          const managed = role === 'control' ? 1 : 0;
+          assert.equal(await mounted.getByRole('button', { name: 'הוספת מטהר' }).count(), managed);
           await mounted.locator('.badge.online').waitFor();
           const power = mounted.locator('.power-button');
           assert.equal(await power.isEnabled(), role === 'control');
@@ -653,8 +654,9 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
             await mounted.reload();
             await mounted.getByRole('heading', { name: 'מטהר ראשון', exact: true }).waitFor();
           }
-          await mounted.getByRole('button', { name: 'קיצורים ופרטי המטהר' }).click();
-          assert.equal(await mounted.getByRole('button', { name: 'הסרת מטהר' }).count(), 0);
+          const details = managed ? 'ניהול חיבור המטהר' : 'קיצורים ופרטי המטהר';
+          await mounted.getByRole('button', { name: details }).click();
+          assert.equal(await mounted.getByRole('button', { name: 'הסרת מטהר' }).count(), managed);
           await mounted.getByText('קיצורים במסך הבית', { exact: true }).click();
           await mounted.getByRole('checkbox', { name: 'מטהר ראשון' }).check();
           assert.deepEqual(

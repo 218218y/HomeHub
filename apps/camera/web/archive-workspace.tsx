@@ -8,7 +8,7 @@ import type { DockActions, DockView } from '../public/camera-card-review.js';
 import { CardDock } from './archive-dock.tsx';
 import { EventPanel } from './archive-events.tsx';
 import { ClipStrip } from './archive-export.tsx';
-import { LocalRecordingNote, Notice, TimePreview } from './archive-messages.tsx';
+import { Notice, TimePreview } from './archive-messages.tsx';
 import { NativePlayer } from './archive-native.tsx';
 import { mountArchiveTimeline, Rail, TimelineDates } from './archive-timeline-view.tsx';
 import { mountView } from './mounted-view.tsx';
@@ -300,7 +300,6 @@ function Overlay({
       </Rail>
       <ClipStrip view={clip} actions={actions?.clip} />
       <div className="archive-media-bar">
-        <LocalRecordingNote remote={view.remote} />
         <PlayerMessage view={player} className="archive-player-status" recover={() => actions?.player.recover()} />
         <p className="archive-download-status" role="status">
           {clip.message}

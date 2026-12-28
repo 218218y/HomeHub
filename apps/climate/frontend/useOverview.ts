@@ -5,14 +5,14 @@ import { applicationSocket, jsonObject } from '../../../shared/ui/react/device-c
 import type { Reading } from '../../../shared/ui/react/usePolling';
 import { resolvedTheme, subscribePresentation, themePreference } from '../../../shared/ui/react/presentation';
 
-export const defaultDisplay: Display = {
+export const defaultView: Omit<Display, 'network'> = {
   theme: 'system',
   layout: 'cards',
   size: 'normal',
   sort: 'manual',
   order: [],
-  network: null,
 };
+export const defaultDisplay: Display = { ...defaultView, network: null };
 const empty: Overview = {
   devices: [],
   schedules: [],
@@ -25,6 +25,14 @@ const empty: Overview = {
 // The service sends a snapshot at least every 20 seconds. Silence for two of those
 // periods means the socket is dead, whether or not the browser has noticed.
 const socketSilence = 45_000;
+
+/** What stays this page's own once the service has answered a write. */
+function withoutNetwork(display: Partial<Display> | undefined) {
+  if (!mount) return undefined;
+  const own = { ...display };
+  delete own.network;
+  return own;
+}
 
 /** The state of the service: its latest snapshot, the link that brings it, and the display preferences kept with it. */
 export function useOverview(fail: (error: unknown) => void) {
@@ -155,11 +163,13 @@ export function useOverview(fail: (error: unknown) => void) {
     if (theme) window.homeHubPresentation?.set(theme);
     if (!Object.keys(patch).length || !snapshot || !connected) return;
     if (mount) {
-      // The /display configuration belongs to the computer of the service, not to its remote devices.
-      const own = { ...ownDisplay, ...patch };
+      // Through the gateway each device keeps its own view. Only the network belongs to the service.
+      const { network, ...view } = patch;
+      const own = { ...ownDisplay, ...view };
       setOwnDisplay(own);
       saveDeviceDisplay(own);
-      return;
+      if (network === undefined) return;
+      patch = { network };
     }
     const id = ++writeId.current;
     setOwnDisplay(previous => ({ ...previous, ...patch }));
@@ -174,7 +184,7 @@ export function useOverview(fail: (error: unknown) => void) {
         fail(error);
         void refresh().catch(() => undefined);
       } finally {
-        if (id === writeId.current) setOwnDisplay(undefined);
+        if (id === writeId.current) setOwnDisplay(withoutNetwork);
       }
     });
   }

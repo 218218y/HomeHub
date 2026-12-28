@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { CirclePower, LayoutGrid, List, Power, Radar, Search, Snowflake } from 'lucide-react';
-import { clock, mount, type Action, type Display, type Overview } from './api';
+import { clock, type Action, type Display, type Overview } from './api';
 import { viewOnlyPage } from '../../../shared/ui/react/device-client';
 import { bindPointerReorder } from '../../../shared/ui/pointer-reorder.js';
 import { DeviceCard } from './DeviceCard';
@@ -177,7 +177,7 @@ export function Devices({
         <div className="empty">
           <Snowflake size={32} />
           <strong>{data.devices.length ? 'אין מזגנים שתואמים לסינון' : 'המזגנים יופיעו כאן לאחר הגילוי'}</strong>
-          {!mount && !data.devices.length && (
+          {!viewOnlyPage() && !data.devices.length && (
             <button className="secondary" onClick={addByAddress}>
               הוספה לפי כתובת IP
             </button>
@@ -194,7 +194,7 @@ export function Devices({
               pending={pending.includes(d.id)}
               control={action => void command(d.id, action)}
               favorite={
-                mount
+                viewOnlyPage()
                   ? undefined
                   : () => {
                       void mutate(`/devices/${d.id}`, 'PATCH', {
@@ -274,7 +274,7 @@ function BulkActions({
   return (
     <div className="bulk-actions">
       <div className="row-actions">
-        {!mount && (
+        {!viewOnlyPage() && (
           <button className="secondary" onClick={() => void scan()} disabled={scanning || !connected}>
             <Radar size={18} />
             {scanning ? 'מחפש…' : 'גילוי מזגנים'}

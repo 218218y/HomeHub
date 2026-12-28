@@ -8,15 +8,16 @@ const archiveRecordingTab = crypto.randomUUID();
 /**
  * @param {{
  *   state: import('./recording-state.js').PlayerState, show: import('./recording-parts.js').ShowPlayer,
- *   recordAudio: (() => boolean) | undefined, signal: AbortSignal
+ *   recordAudio: (() => boolean) | undefined, mount: string, signal: AbortSignal
  * }} options Without `recordAudio`, what is watched here cannot be recorded.
  */
-export function archiveCapture({ state, show, recordAudio, signal }) {
+export function archiveCapture({ state, show, recordAudio, mount, signal }) {
   const recording =
     recordAudio &&
     bindMediaRecording(view => show({ recording: view }), archiveRecordingTab, {
       source: () => (state.captureSource?.mediaMs === undefined ? undefined : state.captureSource),
       includeAudio: recordAudio,
+      mount,
       unavailable: () => state.captureHint && (state.speed === 1 ? state.captureHint : 'הקלטה זמינה במהירות 1×'),
       label: 'הקלט צפייה מהארכיון',
     });
@@ -26,7 +27,7 @@ export function archiveCapture({ state, show, recordAudio, signal }) {
     const { generation, camera, view } = state.captureSource;
     // stop() snapshots the last presented frame before the source can change.
     void recording.stop().finally(() =>
-      fetch('/api/live-recordings/' + camera + '/release', {
+      fetch(mount + '/api/live-recordings/' + camera + '/release', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'live-recording' },
         body: JSON.stringify({ id: generation, generation, view, tab: archiveRecordingTab }),

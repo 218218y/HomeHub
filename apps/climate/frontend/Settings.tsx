@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Download, Fan, Radar, Upload } from 'lucide-react';
 import { api, decodeDiagnostic, mount, type Device, type Diagnostic, type Display, type Overview } from './api';
-import { jsonObject } from '../../../shared/ui/react/device-client';
+import { jsonObject, viewOnlyPage } from '../../../shared/ui/react/device-client';
 import { HomeShortcutSettings } from '../../../shared/ui/react/HomeShortcuts';
-import { defaultDisplay } from './useOverview';
+import { defaultView } from './useOverview';
 
 function DisplayChoices({ display, change }: { display: Display; change: (value: Partial<Display>) => void }) {
   return (
@@ -57,8 +57,9 @@ export function Settings({
 }) {
   const [details, setDetails] = useState<Diagnostic | null>(null);
   const [host, setHost] = useState('');
+  const viewOnly = viewOnlyPage();
   useEffect(() => {
-    if (!mount) void api('/diagnostics', decodeDiagnostic).then(setDetails).catch(fail);
+    if (!viewOnly) void api('/diagnostics', decodeDiagnostic).then(setDetails).catch(fail);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Read once when the settings open.
   }, []);
   function diagnostics() {
@@ -73,36 +74,6 @@ export function Settings({
       })
       .catch(fail);
   }
-  if (mount)
-    return (
-      <section className="interior">
-        <div className="section-heading">
-          <div>
-            <h1>הגדרות</h1>
-            <p>תצוגה וקיצורים באתר</p>
-          </div>
-        </div>
-        <div className="settings-grid">
-          <article className="plain-card">
-            <h2>תצוגה וסידור</h2>
-            <p>הבחירות נשמרות במכשיר הזה בלבד.</p>
-            <DisplayChoices display={data.display} change={display} />
-          </article>
-          <article className="plain-card">
-            <h2>ניהול מקומי</h2>
-            <p>גילוי והוספת מזגנים, אבחון רשת וגיבויים זמינים בממשק HomeHub המקומי ב־Windows.</p>
-            <p role="status">
-              {data.health?.running === true
-                ? 'שירות בקרת האקלים פעיל'
-                : data.health?.running === false
-                  ? 'שירות בקרת האקלים מנסה להתאושש'
-                  : 'מצב השירות טרם התקבל'}
-            </p>
-          </article>
-        </div>
-        <HomeShortcutSettings devices={data.devices} />
-      </section>
-    );
   return (
     <section className="interior">
       <div className="section-heading">
@@ -116,7 +87,11 @@ export function Settings({
           <h2>רשת וגילוי</h2>
           <label>
             רשת סריקה
-            <select value={data.display.network || ''} onChange={e => display({ network: e.target.value || null })}>
+            <select
+              disabled={viewOnly}
+              value={data.display.network || ''}
+              onChange={e => display({ network: e.target.value || null })}
+            >
               <option value="">כל הרשתות המקומיות</option>
               {details?.networks.map(n => (
                 <option key={n.ip} value={n.ip}>
@@ -142,53 +117,63 @@ export function Settings({
                 onChange={e => setHost(e.target.value)}
               />
             </label>
-            <button className="secondary" disabled={scanning}>
+            <button className="secondary" disabled={viewOnly || scanning}>
               הוספת מזגן
             </button>
           </form>
-          <button className="secondary" onClick={() => void scan()} disabled={scanning}>
+          <button className="secondary" onClick={() => void scan()} disabled={viewOnly || scanning}>
             <Radar size={17} />
             גילוי אוטומטי
           </button>
         </article>
         <article className="plain-card">
           <h2>תצוגה וסידור</h2>
+          {mount && <p>הבחירות נשמרות במכשיר הזה בלבד.</p>}
           <DisplayChoices display={data.display} change={display} />
-          <button className="secondary" onClick={() => display({ ...defaultDisplay, network: data.display.network })}>
+          <button className="secondary" onClick={() => display(defaultView)}>
             איפוס העדפות תצוגה
           </button>
         </article>
         <article className="plain-card">
-          <h2>שירות מקומי וגיבוי</h2>
-          <p>{details ? `גרסה ${details.version} · שעון ישראל` : 'טוען פרטי שירות…'}</p>
-          <div className="row-actions">
-            <button className="secondary" onClick={diagnostics}>
-              <Download size={17} />
-              דוח אבחון
-            </button>
-            <a className="secondary" href={mount + '/api/backup'}>
-              <Download size={17} />
-              ייצוא גיבוי
-            </a>
-            <label className="secondary upload">
-              <Upload size={17} />
-              ייבוא גיבוי
-              <input
-                type="file"
-                accept="application/json,.json"
-                onChange={async e => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (!file) return;
-                  try {
-                    restore(JSON.parse(await file.text()));
-                  } catch {
-                    fail(new Error('קובץ הגיבוי אינו תקין'));
-                  }
-                }}
-              />
-            </label>
-          </div>
+          <h2>שירות וגיבוי</h2>
+          <p role="status">
+            {data.health?.running === true
+              ? 'שירות בקרת האקלים פעיל'
+              : data.health?.running === false
+                ? 'שירות בקרת האקלים מנסה להתאושש'
+                : 'מצב השירות טרם התקבל'}
+          </p>
+          {details && <p>{`גרסה ${details.version} · שעון ישראל`}</p>}
+          {!viewOnly && (
+            <div className="row-actions">
+              <button className="secondary" onClick={diagnostics}>
+                <Download size={17} />
+                דוח אבחון
+              </button>
+              <a className="secondary" href={mount + '/api/backup'}>
+                <Download size={17} />
+                ייצוא גיבוי
+              </a>
+              <label className="secondary upload">
+                <Upload size={17} />
+                ייבוא גיבוי
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  onChange={async e => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    try {
+                      restore(JSON.parse(await file.text()));
+                    } catch {
+                      fail(new Error('קובץ הגיבוי אינו תקין'));
+                    }
+                  }}
+                />
+              </label>
+            </div>
+          )}
         </article>
       </div>
       <HomeShortcutSettings devices={data.devices} />
@@ -211,7 +196,7 @@ export function Settings({
             <button className="secondary" onClick={() => edit(d.id)}>
               פרטים
             </button>
-            <button className="secondary" onClick={() => remove(d)}>
+            <button className="secondary" disabled={viewOnly} onClick={() => remove(d)}>
               הסרה
             </button>
           </article>

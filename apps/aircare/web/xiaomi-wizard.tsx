@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import { array, bool, decode, deviceClient, num, object, str } from '../../../shared/ui/react/device-client.ts';
 import { DeviceDialog, useOperation } from '../../../shared/ui/react/device-ui.tsx';
 import { usePolling } from '../../../shared/ui/react/usePolling.ts';
+import { mount } from './contracts.ts';
 
 const regions = [
   ['de', 'אירופה'],
@@ -84,12 +85,12 @@ const stages: Record<string, string> = {
   inventory: 'טעינת רשימת המטהרים',
 };
 const api = deviceClient(
-  '/api/xiaomi',
+  mount + '/api/xiaomi',
   { 'X-AirCare-Client': 'web' },
   {
     error: code => problems[code] ?? 'הפעולה מול Xiaomi לא הושלמה.',
     renew: async () => {
-      await fetch('/', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+      await fetch(mount + '/', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
     },
   },
 );
@@ -187,7 +188,7 @@ function Qr({ id, seconds }: { id: string; seconds: number }) {
   useEffect(() => {
     const abort = new AbortController();
     let url: string | undefined;
-    void fetch(`/api/xiaomi/${id}/qr`, {
+    void fetch(`${mount}/api/xiaomi/${id}/qr`, {
       headers: { 'X-AirCare-Client': 'web' },
       cache: 'no-store',
       signal: AbortSignal.any([abort.signal, AbortSignal.timeout(8000)]),
@@ -247,7 +248,7 @@ function Captcha({
     let url: string | undefined;
     setFailed(false);
     setImage('');
-    void fetch(`/api/xiaomi/${id}/captcha/${challenge}`, {
+    void fetch(`${mount}/api/xiaomi/${id}/captcha/${challenge}`, {
       headers: { 'X-AirCare-Client': 'web' },
       cache: 'no-store',
       signal: AbortSignal.any([abort.signal, AbortSignal.timeout(8000)]),
@@ -455,7 +456,7 @@ export function XiaomiWizard({
   return (
     <DeviceDialog title="הוספת מטהרים מחשבון Xiaomi" close={() => leave(close)}>
       {flow === undefined && !reachable && !localOffline && <p role="status">בודק את מצב ההתחברות…</p>}
-      {localOffline && <p role="status">הדפדפן ממתין לחיבור מחדש לשירות AirCare במחשב הזה.</p>}
+      {localOffline && <p role="status">הדפדפן ממתין לחיבור מחדש לשירות AirCare במחשב הבית.</p>}
       {!localOffline && interrupted && flow === null && (
         <p role="status">ניסיון ההתחברות הסתיים כשהשירות חזר לפעול. התחברו מחדש.</p>
       )}
@@ -659,8 +660,8 @@ function SignIn({
             {showPassword ? 'הסתרת סיסמה' : 'הצגת סיסמה'}
           </button>
           <p className="muted">
-            הסיסמה נשלחת לשירות AirCare המקומי בלבד ואינה נשמרת בדיסק. פרטי ההתחברות הזמניים נמחקים עם סיום האימות או
-            ביטולו.
+            הסיסמה נשלחת לשירות AirCare שבמחשב הבית בלבד ואינה נשמרת בדיסק. פרטי ההתחברות הזמניים נמחקים עם סיום האימות
+            או ביטולו.
           </p>
           <button className="primary" disabled={operation.busy || !username.trim() || !password}>
             התחברות לחשבון Xiaomi

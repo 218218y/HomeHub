@@ -2,7 +2,7 @@
 import { readJson } from './bounded-json.js';
 import { checked, decodeLocateResult } from './camera-http.js';
 import { canStartPlayback, isArchived } from './live-choice.js';
-import { devices } from './live-page.js';
+import { devices, page } from './live-page.js';
 import { clearPlayback, reconcile } from './live-player.js';
 import {
   canVerifyRejectedAddress,
@@ -72,12 +72,12 @@ export function recoverPlayback(camera, player, failure) {
   const authRejected = failure === 'deviceAuthentication';
   const canVerifyAddress =
     authRejected &&
-    !mount &&
+    page.canControl &&
     camera.features?.locate &&
     canStartPlayback(camera) &&
     canVerifyRejectedAddress(camera, [...devices.values()], Date.now());
   const canLocate =
-    !mount &&
+    page.canControl &&
     canStartPlayback(camera) &&
     shouldLocateAfterTransport(camera, [...devices.values()], Date.now(), failure, camera.attempt?.firstFrameMs);
   if (camera.native) {
@@ -115,7 +115,7 @@ export function recoverPlayback(camera, player, failure) {
     camera.recoveryBlocked = true;
     camera.error = 'go2rtc דורש אימות חשבון Xiaomi. אפשר לבחור Xiaomi בהגדרות.';
     if (
-      !mount &&
+      page.canControl &&
       !camera.engineRepairAttempted &&
       camera.features?.locate &&
       canVerifyRejectedAddress(camera, [...devices.values()], Date.now())

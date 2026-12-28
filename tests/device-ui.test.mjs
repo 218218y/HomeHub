@@ -605,6 +605,36 @@ async function exerciseLighting(page, actions) {
   const download = page.waitForEvent('download');
   await button('ייצוא גיבוי').click();
   assert.equal((await download).suggestedFilename(), 'lighting-backup.json');
+  await restoreLighting(page, actions);
+}
+
+/** Names a device, deletes its schedule and restores a backup in the page as the gateway shows it. */
+async function manageSwitcher(page, actions) {
+  const button = name => page.getByRole('button', { name, exact: true });
+  await button('תזמונים').click();
+  await button('מחק').first().click();
+  await answerQuestion(page, 'למחוק את התזמון 07:30–08:00 מהמכשיר?', 'אישור');
+  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
+  assert.equal(actions.at(-1).method, 'DELETE');
+  await button('סגירה').click();
+  await button('הגדרות').click();
+  await page.getByLabel('שם לתצוגה').fill('מתג מטבח');
+  await button('שמירה').click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.equal(actions.at(-1).body.alias, 'מתג מטבח');
+  await button('גיבוי ושחזור').click();
+  const saved = { version: 1, devices: [{ id: plug.id, alias: 'שם קודם', room: '', favorite: false }] };
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)) });
+  await button('שחזור העדפות').click();
+  await answerQuestion(page, 'לשחזר שמות, חדרים, מועדפים והעדפות תצוגה?', 'אישור');
+  await page.getByRole('status').filter({ hasText: 'שוחזרו העדפות' }).waitFor();
+  assert.deepEqual(actions.at(-1).body, saved);
+}
+
+/** Restores the profiles and the schedules of the lamp from a file. */
+async function restoreLighting(page, actions) {
   const saved = { version: 1, profiles: [profile], schedules: lightingRules };
   await page
     .locator('input[type=file]')
@@ -615,8 +645,13 @@ async function exerciseLighting(page, actions) {
 }
 
 async function exerciseSwitcher(page, clients, actions) {
-  page.on('dialog', dialog => dialog.accept());
   const button = name => page.getByRole('button', { name, exact: true });
+  // The notice of the action before stays on the page, so the new request itself is waited for.
+  const agree = async question => {
+    const before = actions.length;
+    await answerQuestion(page, question, 'אישור');
+    while (actions.length === before) await page.waitForTimeout(20);
+  };
   for (const client of clients) client.destroy();
   await page.getByRole('status').filter({ hasText: 'מידע ישן' }).waitFor();
   await page.getByRole('status').filter({ hasText: 'מחובר' }).waitFor();
@@ -655,6 +690,7 @@ async function exerciseSwitcher(page, clients, actions) {
   await page.getByLabel('שעת הפעלה').fill('09:10');
   await page.getByLabel('שעת כיבוי').fill('10:10');
   await button('שמירה במכשיר').click();
+  await agree(/^לשמור הפעלה ב־09:10 וכיבוי ב־10:10/);
   await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
   assert.equal(actions.at(-1).method, 'PUT');
   assert.deepEqual(actions.at(-1).body, { revision, start: '09:10', end: '10:10', days: [0] });
@@ -662,10 +698,12 @@ async function exerciseSwitcher(page, clients, actions) {
   await page.getByLabel('שעת כיבוי').fill('12:10');
   await page.getByRole('group', { name: 'ימים' }).getByRole('button', { name: 'ב׳', exact: true }).click();
   await button('שמירה במכשיר').click();
+  await agree(/^לשמור הפעלה ב־11:10 וכיבוי ב־12:10/);
   await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
   assert.equal(actions.at(-1).method, 'POST');
   assert.deepEqual(actions.at(-1).body, { revision, start: '11:10', end: '12:10', days: [0] });
   await button('מחק').first().click();
+  await agree('למחוק את התזמון 07:30–08:00 מהמכשיר?');
   await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
   assert.equal(actions.at(-1).method, 'DELETE');
   await button('סגירה').click();
@@ -697,6 +735,7 @@ async function exerciseSwitcher(page, clients, actions) {
   await button('סגירה').click();
   await button('התראות (1)').click();
   await button('סגירה לאחר בדיקה').click();
+  await agree('לסגור את ההתראה לאחר בדיקת המכשיר?');
   await page.getByRole('status').filter({ hasText: 'ההתראה נסגרה' }).waitFor();
   assert.equal(actions.at(-1).path, '/api/alerts/91');
   await button('סגירה').click();
@@ -716,6 +755,7 @@ async function exerciseSwitcher(page, clients, actions) {
     .locator('input[type=file]')
     .setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)) });
   await button('שחזור העדפות').click();
+  await agree('לשחזר שמות, חדרים, מועדפים והעדפות תצוגה?');
   await page.getByRole('status').filter({ hasText: 'שוחזרו העדפות' }).waitFor();
   assert.deepEqual(actions.at(-1).body, { version: 1, devices });
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
@@ -972,14 +1012,16 @@ test(
                   exact: false,
                 })
                 .waitFor();
+              const cloud = `http://127.0.0.1:${localPort}/cloud?app=` + encodeURIComponent(page.url());
+              await page.goto(cloud);
+              const frame = page.frameLocator('iframe');
               if (app === 'lighting') {
-                const cloud = `http://127.0.0.1:${localPort}/cloud?app=` + encodeURIComponent(page.url());
-                await page.goto(cloud);
-                const frame = page.frameLocator('iframe');
                 await frame.getByRole('button', { name: 'תזמונים', exact: true }).click();
                 await deleteLightingSchedule(frame, actions);
                 await keepLightingProfile(frame, actions);
-              }
+                await frame.getByRole('button', { name: 'הגדרות', exact: true }).click();
+                await restoreLighting(frame, actions);
+              } else await manageSwitcher(frame, actions);
             }
             assert.deepEqual(errors, []);
             await context.close();
@@ -1675,8 +1717,7 @@ test(
     assert.equal(directRequests.length, 0);
     assert.equal(await page.locator('#live-engine').inputValue(), 'xiaomi');
     await page.locator('.view-settings > summary').click();
-    assert.equal(await page.locator('#xiaomi-account-open').isVisible(), false);
-    assert.equal(await page.locator('#xiaomi-account').count(), 0);
+    assert.equal(await page.locator('#xiaomi-account-open').isVisible(), true);
     await page.locator('#live-engine').selectOption('go2rtc');
     await page.locator('.view-settings > summary').click();
     await motorTile.scrollIntoViewIfNeeded();

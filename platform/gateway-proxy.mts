@@ -36,7 +36,7 @@ type Fail = (status: 400 | 502) => void;
 function upstreamHeaders(req: import('node:http').IncomingMessage, target: Target) {
   const headers: Record<string, string> = { host: new URL(target.origin).host, 'sec-fetch-site': 'same-origin' };
   if (req.headers.origin || req.headers.upgrade) headers.origin = target.origin;
-  for (const name of [...inbound, ...target.spec.headers]) {
+  for (const name of [...inbound, ...target.headers]) {
     const value = req.headers[name];
     if (typeof value === 'string') headers[name] = value;
   }

@@ -11,7 +11,6 @@ export function DeviceCard({
   device,
   connected,
   busy,
-  readonly,
   viewOnly,
   alert,
   power,
@@ -22,7 +21,6 @@ export function DeviceCard({
   device: Device;
   connected: boolean;
   busy: boolean;
-  readonly: boolean;
   viewOnly: boolean;
   alert: boolean;
   power: (on: boolean) => void;
@@ -43,7 +41,7 @@ export function DeviceCard({
           className="favorite"
           aria-label="מועדף"
           aria-pressed={Boolean(device.favorite)}
-          disabled={!connected || readonly || busy}
+          disabled={!connected || viewOnly || busy}
           onClick={favorite}
         >
           {device.favorite ? '★' : '☆'}
@@ -120,7 +118,7 @@ export function DeviceCard({
             תזמונים
           </button>
         )}
-        <button disabled={!connected || readonly} onClick={() => open('settings')}>
+        <button disabled={!connected} onClick={() => open('settings')}>
           הגדרות
         </button>
       </div>

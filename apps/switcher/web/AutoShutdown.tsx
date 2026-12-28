@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { useOperation } from '../../../shared/ui/react/device-ui.tsx';
+import type { Ask } from '../../../shared/ui/react/useConfirmation.tsx';
 import { api, results, setting, type Device } from './contracts.ts';
 import { endpoint } from './format.ts';
 
@@ -8,11 +9,13 @@ export function AutoShutdown({
   connected,
   writable,
   operation,
+  ask,
 }: {
   device: Device;
   connected: boolean;
   writable: boolean;
   operation: ReturnType<typeof useOperation>;
+  ask: Ask;
 }) {
   const [seconds, setSeconds] = useState<number | null>(null);
   const [enabled, setEnabled] = useState(false);
@@ -41,9 +44,9 @@ export function AutoShutdown({
   return (
     <form
       className="fields"
-      onSubmit={e => {
+      onSubmit={async e => {
         e.preventDefault();
-        if (seconds === null || (!enabled && !confirm('לבטל כיבוי אוטומטי בשקע גם בהדלקות עתידיות?'))) return;
+        if (seconds === null || (!enabled && !(await ask('לבטל כיבוי אוטומטי בשקע גם בהדלקות עתידיות?')))) return;
         const expected_seconds = seconds;
         void operation.perform(
           async () => {

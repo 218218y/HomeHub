@@ -24,13 +24,3 @@ export function TimePreview({ preview }: Pick<WorkspaceView, 'preview'>) {
     </output>
   );
 }
-
-/** Away from home the button that records the viewing is missing. */
-export function LocalRecordingNote({ remote }: Pick<WorkspaceView, 'remote'>) {
-  if (!remote) return null;
-  return (
-    <small className="archive-capture-local-only">
-      הקלטת הצפייה זמינה בממשק המצלמות המקומי. אפשר עדיין להוריד הקלטות מכרטיס הזיכרון.
-    </small>
-  );
-}

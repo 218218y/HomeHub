@@ -256,29 +256,33 @@ function DeviceActions({ dashboard }: Props) {
   return (
     <div className="station-actions">
       {(!realState.device || account.needsLogin) && (
-        <button className="secondary-button" onClick={account.openConnection}>
+        <button className="secondary-button" disabled={access.readOnlyAccount} onClick={account.openConnection}>
           {t(account.needsLogin ? 'reauthRequired' : 'connect')}
         </button>
       )}
       {(realState.device || session.devices.length > 0) && (
-        <button className="secondary-button" onClick={() => void account.disconnect()}>
+        <button
+          className="secondary-button"
+          disabled={access.readOnlyAccount}
+          onClick={() => void account.disconnect()}
+        >
           {t('logout')}
         </button>
       )}
       <button className="secondary-button" onClick={() => dashboard.changeMode(!demo)}>
         {t(demo ? 'liveMode' : 'demoEnter')}
       </button>
-      {!demo && session.available && (
+      {!demo && session.available && !access.readOnlyAccount && (
         <a className="secondary-button" href={prefix + scopedPath('/diagnostics')} download="dreame-diagnostics.json">
           {t('diagnostics')}
         </a>
       )}
-      {!demo && deviceId && access.liveData && (
+      {!demo && deviceId && access.liveData && !access.readOnlyAccount && (
         <LazySection key={`camera-diagnostics:${view}`} t={t}>
           <CameraDiagnostics path={scopedPath('/diagnostics/camera')} t={t} />
         </LazySection>
       )}
-      {!demo && snapshot.device && (
+      {!demo && snapshot.device && !access.readOnlyAccount && (
         <LazySection key={`hardware:${view}:${snapshot.device.firmware}`} t={t}>
           <HardwareValidation
             device={snapshot.device}

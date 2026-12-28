@@ -39,7 +39,7 @@ import { archiveState } from './archive-parts.js';
  *   onReadOutcome?: (outcome: 'catalog' | 'catalog-error' | 'gap' | 'ended' | 'error') => void,
  *   onNavigate?: (at: number, options: {person?: number | undefined}) => boolean,
  *   onTogglePlayback?: () => void, onTimeline?: (open: boolean) => void, sharedInstant?: () => number | undefined,
- *   recordAudio?: () => boolean, emptyMessage?: string
+ *   recordAudio?: (() => boolean) | undefined, emptyMessage?: string
  * }} [options]
  */
 export function archiveController(
@@ -174,6 +174,7 @@ export function archiveController(
     screen: view.screen,
     show: patch => view.updatePart('player', patch),
     recordAudio,
+    mount,
     ...(fetcher && { fetcher }),
     onSeek: (at, { sameMoment = false } = {}) =>
       void archive.seek(at, {

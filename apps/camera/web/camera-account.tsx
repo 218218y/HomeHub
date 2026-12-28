@@ -2,10 +2,10 @@ import { useLayoutEffect, useRef, type FormEvent, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { readJson } from '../../../shared/ui/bounded-json.js';
+import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
 
 const regions = { de: 'אירופה', cn: 'סין', sg: 'סינגפור', i2: 'הודו', ru: 'רוסיה', us: 'ארצות הברית' };
 const savedId = /^[a-f0-9]{64}$/;
-const accountPath = '/api/xiaomi-account';
 const actionsHeader = { 'X-Camera-Action': 'xiaomi-account' };
 const retryMessage = 'Xiaomi לא השלים את האימות. בדקו את הנתונים ונסו שוב.';
 const unavailableMessage = 'לא ניתן לקרוא כרגע את חשבונות Xiaomi השמורים ב־Windows.';
@@ -91,6 +91,7 @@ function AccountDialog({
 }) {
   const username = useRef<HTMLInputElement>(null);
   const code = useRef<HTMLInputElement>(null);
+  const { ask, confirmation } = useConfirmation();
   useLayoutEffect(() => {
     if (state?.busy) return;
     if (state?.phase === 'signin') username.current?.focus();
@@ -104,6 +105,19 @@ function AccountDialog({
     const fields = Object.fromEntries(new FormData(event.currentTarget));
     event.currentTarget.reset();
     actions.signIn(action, fields);
+  }
+  async function remove({ saved, selected }: State) {
+    const index = saved.findIndex(item => item.id === selected);
+    const account = saved[index];
+    if (
+      account &&
+      (await ask(
+        'לנתק את חשבון Xiaomi השמור ב־HomeHub (' +
+          accountLabel(account, index) +
+          ')? השידורים הישירים של החשבון ייסגרו.',
+      ))
+    )
+      actions.run('remove');
   }
   return (
     <dialog
@@ -160,7 +174,7 @@ function AccountDialog({
         hidden={!state.saved.length}
         onSubmit={event => {
           event.preventDefault();
-          actions.run('remove');
+          void remove(state);
         }}
       >
         <label>
@@ -240,11 +254,12 @@ function AccountDialog({
       <button type="button" className="button" onClick={actions.close}>
         סגור
       </button>
+      {confirmation}
     </dialog>
   );
 }
 
-function cancelChallenge(key: string) {
+function cancelChallenge(accountPath: string, key: string) {
   void fetch(accountPath + '/signin', {
     method: 'POST',
     keepalive: true,
@@ -253,13 +268,9 @@ function cancelChallenge(key: string) {
   }).catch(() => {});
 }
 
-function clearChallenge(current: Session) {
-  const key = current.key;
-  current.key = undefined;
-  if (key) cancelChallenge(key);
-}
-
-export function mountCameraAccount(element: HTMLElement, catalogChanged: () => void) {
+/** `mount` is where the gateway serves this application, and empty at home. */
+export function mountCameraAccount(element: HTMLElement, mount: string, catalogChanged: () => void) {
+  const accountPath = mount + '/api/xiaomi-account';
   const root = createRoot(element);
   const dialog = { current: null as HTMLDialogElement | null };
   let active: AbortController | undefined;
@@ -278,6 +289,11 @@ export function mountCameraAccount(element: HTMLElement, catalogChanged: () => v
       if (session && !session.state.busy && !session.key) setPhase(session, 'signin');
     },
   };
+  function clearChallenge(current: Session) {
+    const key = current.key;
+    current.key = undefined;
+    if (key) cancelChallenge(accountPath, key);
+  }
   const render = () =>
     root.render(<AccountDialog dialog={dialog} state={session && { ...session.state }} actions={actions} />);
   function close() {
@@ -337,19 +353,6 @@ export function mountCameraAccount(element: HTMLElement, catalogChanged: () => v
     const id = current.state.selected;
     if ((kind === 'refresh' || kind === 'remove') && !savedId.test(id)) return;
     if (kind === 'import' && !current.state.importReady) return;
-    if (kind === 'remove') {
-      const index = current.state.saved.findIndex(item => item.id === id);
-      const account = current.state.saved[index];
-      if (
-        !account ||
-        !confirm(
-          'לנתק את חשבון Xiaomi השמור ב־HomeHub (' +
-            accountLabel(account, index) +
-            ')? השידורים הישירים של החשבון ייסגרו.',
-        )
-      )
-        return;
-    }
     const path = kind === 'remove' ? '/saved/' + id : kind === 'refresh' ? '/saved/' + id + '/refresh' : '/' + kind;
     if (kind === 'preview') current.state.importReady = false;
     void operation(current, kind === 'remove' ? 'מנתק את החשבון…' : 'קורא את רשימת המצלמות מ־Xiaomi…', async () => {
@@ -401,7 +404,7 @@ export function mountCameraAccount(element: HTMLElement, catalogChanged: () => v
           return reloadAfterChange(current, 'החשבון אומת.');
         }
         if (current.signal.aborted) {
-          cancelChallenge(result.key);
+          cancelChallenge(accountPath, result.key);
           throw current.signal.reason;
         }
         current.key = result.key;

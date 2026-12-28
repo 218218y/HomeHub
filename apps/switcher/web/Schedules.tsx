@@ -1,6 +1,7 @@
 import { WeekdayPicker } from '../../../shared/ui/react/WeekdayPicker.tsx';
 import { useEffect, useState } from 'react';
 import type { useOperation } from '../../../shared/ui/react/device-ui.tsx';
+import type { Ask } from '../../../shared/ui/react/useConfirmation.tsx';
 import { api, dateTime, plan, result, results, weekdays } from './contracts.ts';
 import type { Device, Plan, Slot } from './contracts.ts';
 import { heading } from './format.ts';
@@ -23,7 +24,7 @@ function details(item: Slot) {
       .join(' · ') + (item.end < item.start ? ' · כיבוי ביום הבא' : '')
   );
 }
-function confirmSchedule(values: Draft, items: Slot[], id?: string) {
+function scheduleQuestion(values: Draft, items: Slot[], id?: string) {
   const minute = (text: string) => Number(text.slice(0, 2)) * 60 + Number(text.slice(3));
   const windows = (item: Draft) =>
     item.days.map(day => ({
@@ -45,9 +46,9 @@ function confirmSchedule(values: Draft, items: Slot[], id?: string) {
     .filter(([day]) => values.days.includes(day))
     .map(([, name]) => name)
     .join(' · ');
-  return confirm(
+  return (
     `לשמור הפעלה ב־${values.start} וכיבוי ב־${values.end}${values.end < values.start ? ' ביום הבא' : ''} בימים ${days}?` +
-      (overlap ? '\nחלון הפעולה חופף לתזמון שבועי פעיל אחר במכשיר.' : ''),
+    (overlap ? '\nחלון הפעולה חופף לתזמון שבועי פעיל אחר במכשיר.' : '')
   );
 }
 export function Schedules({
@@ -55,11 +56,13 @@ export function Schedules({
   connected,
   writable,
   operation,
+  ask,
 }: {
   device: Device;
   connected: boolean;
   writable: boolean;
   operation: ReturnType<typeof useOperation>;
+  ask: Ask;
 }) {
   const endpoint = `devices/${device.id}/schedules`;
   const [schedule, setSchedule] = useState<Plan>();
@@ -131,8 +134,12 @@ export function Schedules({
                     aria-label={`תזמון ${item.start} עד ${item.end}`}
                     aria-checked={item.enabled}
                     disabled={readonly || Number(item.id) > 15}
-                    onClick={() => {
-                      if (item.enabled || !item.days.length || confirmSchedule(item, schedule.items, item.id))
+                    onClick={async () => {
+                      if (
+                        item.enabled ||
+                        !item.days.length ||
+                        (await ask(scheduleQuestion(item, schedule.items, item.id)))
+                      )
                         mutate('/' + item.id, 'PATCH', { revision: schedule.revision, enabled: !item.enabled });
                     }}
                   >
@@ -152,8 +159,8 @@ export function Schedules({
                   )}
                   <button
                     disabled={readonly || Number(item.id) > 15}
-                    onClick={() => {
-                      if (confirm(`למחוק את התזמון ${item.start}–${item.end} מהמכשיר?`))
+                    onClick={async () => {
+                      if (await ask(`למחוק את התזמון ${item.start}–${item.end} מהמכשיר?`))
                         mutate('/' + item.id, 'DELETE', { revision: schedule.revision });
                     }}
                   >
@@ -169,13 +176,13 @@ export function Schedules({
               <summary>{edit ? 'עריכת תזמון באותו חריץ' : 'תזמון שבועי חדש'}</summary>
               <form
                 className="fields"
-                onSubmit={e => {
+                onSubmit={async e => {
                   e.preventDefault();
                   if (!draft.days.length || draft.start === draft.end) {
                     setNotice('בחרו ימים ושעות הפעלה וכיבוי שונות.', true);
                     return;
                   }
-                  if (!confirmSchedule(draft, schedule.items, edit)) return;
+                  if (!(await ask(scheduleQuestion(draft, schedule.items, edit)))) return;
                   const { start, end, days } = draft;
                   mutate(
                     edit ? '/' + edit : '',

@@ -17,13 +17,27 @@ const dreameFloor = (match: RegExpExecArray) => {
   return floor >= -(1n << 63n) && floor < 1n << 63n;
 };
 type Route = readonly [RegExp, readonly string[], ((match: RegExpExecArray) => boolean)?];
-type AppPolicy = { page: string; read: Route[]; control: Route[]; headers: string[]; cookie?: string; socket?: string };
+type AppPolicy = {
+  page: string;
+  read: Route[];
+  control: Route[];
+  headers: string[];
+  /** Headers that only an account with control may send. */
+  controlHeaders?: string[];
+  /** The one address that receives a file larger than an ordinary request. */
+  upload?: { path: RegExp; limit: number };
+  cookie?: string;
+  socket?: string;
+};
 const route = (pattern: string, methods = 'GET HEAD', validate?: (match: RegExpExecArray) => boolean): Route => {
   const expression = new RegExp('^(?:' + pattern + ')$');
   return validate ? [expression, methods.split(' '), validate] : [expression, methods.split(' ')];
 };
 const file = '/assets/[A-Za-z0-9_.-]+';
 
+// The site is the way into the house, so an account with control reaches here everything that the pages
+// of an application do at home. What stays out is what no page asks for: health and schema addresses, and
+// the requests that the services of this computer send each other. tests/gateway-routes.test.mjs lists them.
 const policy = {
   camera: {
     page: '/cameras/',
@@ -34,19 +48,28 @@ const policy = {
       route('/api/devices/' + cameraId + '/archive/\\d{1,10}', 'POST'),
     ],
     control: [
-      route('/api/devices/' + cameraId + '/(?:step|control|quality|talk|power|settings)', 'POST'),
+      route(
+        '/api/devices/' + cameraId + '/(?:step|control|quality|talk|power|settings|locate|catalog-warmup|catalog-live)',
+        'POST',
+      ),
       route('/api/devices/' + cameraId + '/(?:power|settings)', 'GET'),
-      route('/api/live-recordings/' + cameraId + '/(?:start|stop|status|ticket)', 'POST'),
+      route('/api/live-recordings/' + cameraId + '/(?:start|stop|status|ticket|release)', 'POST'),
       route('/api/live-recordings/download/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', 'GET'),
       route('/api/cameras/' + cameraId + '/presentation', 'PATCH'),
+      route('/api/cameras/' + cameraId + '/live-network'),
+      route('/api/xiaomi-account'),
+      route('/api/xiaomi-account/(?:signin|preview|import|refresh|saved/[a-f0-9]{64}/refresh)', 'POST'),
+      route('/api/xiaomi-account/saved/[a-f0-9]{64}', 'DELETE'),
     ],
     socket: '/stream',
     headers: ['x-camera-action'],
+    controlHeaders: ['x-camera-capture-tab'],
   },
   dreame: {
     page: '/',
     cookie: 'dreame_local',
     headers: ['x-dreame-csrf'],
+    upload: { path: new RegExp('^/api/v1/devices/' + segment + '/voice/custom$'), limit: 16 * 1024 * 1024 },
     read: [
       route('/|/health|/favicon\\.svg|' + file),
       route(
@@ -71,7 +94,7 @@ const policy = {
     ],
     control: [
       route(
-        '/api/v1/(?:device|default-device|drive|commands(?:/' +
+        '/api/v1/(?:login|logout|device|default-device|drive|commands(?:/' +
           segment +
           ')?|devices/' +
           segment +
@@ -86,6 +109,8 @@ const policy = {
       route('/api/v1/devices/' + segment + '/cleaning-defaults', 'POST'),
       route(dreameMapRefresh, 'POST'),
       route(dreameAttention, 'POST'),
+      route('/api/v1/diagnostics(?:/(?:camera|hardware))?|/api/v1/devices/' + segment + '/voice'),
+      route('/api/v1/devices/' + segment + '/voice/(?:official|custom)', 'POST'),
     ],
   },
   climate: {
@@ -99,7 +124,12 @@ const policy = {
     ],
     control: [
       route('/api/devices/' + segment + '/state', 'PATCH'),
-      route('/api/(?:power|groups/' + segment + '/execute)', 'POST'),
+      route('/api/devices/' + segment, 'PATCH DELETE'),
+      route('/api/(?:power|discovery|groups|groups/' + segment + '/execute)', 'POST'),
+      route('/api/groups/' + segment, 'PATCH DELETE'),
+      route('/api/display', 'PUT'),
+      route('/api/diagnostics'),
+      route('/api/backup', 'GET HEAD POST'),
       route('/api/(?:schedules|schedule-batch|schedules/' + segment + '/skip)', 'POST'),
       route('/api/schedules/' + segment, 'PATCH DELETE'),
     ],
@@ -114,11 +144,11 @@ const policy = {
       route('/api/lighting/(?:overview|devices(?:/' + segment + '(?:/capabilities|/timer)?)?|profiles|schedules)'),
     ],
     control: [
-      route('/api/lighting/devices/' + segment + '/(?:state|main|ambient)', 'PATCH'),
+      route('/api/lighting/devices/' + segment + '/(?:state|main|ambient|name)', 'PATCH'),
       route(
         '/api/lighting/(?:devices/' +
           segment +
-          '/timer|profiles/' +
+          '/(?:timer|power-on-default)|discovery|backup|profiles/' +
           segment +
           '/apply|profiles(?:/capture)?|preview|schedules|schedules/' +
           segment +
@@ -129,6 +159,7 @@ const policy = {
       route('/api/lighting/profiles/' + segment, 'PATCH DELETE'),
       route('/api/lighting/preview/' + segment, 'DELETE'),
       route('/api/lighting/schedules/' + segment, 'PATCH DELETE'),
+      route('/api/lighting/backup'),
     ],
   },
   switcher: {
@@ -138,14 +169,28 @@ const policy = {
       route('/|/dashboard\\.js|/style\\.css|' + file),
       route('/api/(?:devices(?:/' + segment + '/(?:state|auto-shutdown|schedules))?|summary|events|history)'),
     ],
-    control: [route('/api/devices/' + segment + '/power', 'POST')],
+    control: [
+      route('/api/devices/' + segment + '/(?:power|schedules)', 'POST'),
+      route('/api/devices/' + segment + '/(?:preferences|auto-shutdown)|/api/alerts/' + segment, 'PATCH'),
+      route('/api/devices/' + segment + '/schedules/' + segment, 'PATCH PUT DELETE'),
+      route('/api/backup', 'GET HEAD PUT'),
+      route('/api/diagnostics'),
+    ],
   },
   aircare: {
     page: '/',
     cookie: 'homehub_aircare',
     headers: ['x-aircare-client'],
     read: [route('/|/health|' + file), route('/api/devices(?:/[a-f0-9]{8}/history)?|/api/schedules')],
-    control: [route('/api/devices/[a-f0-9]{8}/(?:refresh|command)', 'POST'), route('/api/schedules', 'POST')],
+    control: [
+      route('/api/devices(?:/[a-f0-9]{8}/(?:refresh|command))?|/api/schedules', 'POST'),
+      route('/api/devices/[a-f0-9]{8}', 'PATCH DELETE'),
+      // Signing in to the Xiaomi account that the purifiers belong to, and choosing them from it.
+      route('/api/xiaomi'),
+      route('/api/xiaomi(?:/password|/' + segment + '/(?:captcha|email/send|email/verify|refresh|import))?', 'POST'),
+      route('/api/xiaomi/' + segment + '/(?:qr|captcha/\\d{1,4})'),
+      route('/api/xiaomi/' + segment, 'DELETE'),
+    ],
   },
 } satisfies Record<string, AppPolicy>;
 
@@ -195,14 +240,17 @@ export function appPolicy(path: string, method: string | undefined, account: Acc
   const upstream = match?.[2];
   if (!isLanApp(id) || !upstream || !method || !account.apps.includes(id)) return null;
   const spec: AppPolicy = policy[id];
+  const control = account.role === 'control';
   const allowed = upgrade
     ? method === 'GET' && spec.socket === upstream
-    : [...spec.read, ...(account.role === 'control' ? spec.control : [])].some(([pattern, methods, validate]) => {
+    : [...spec.read, ...(control ? spec.control : [])].some(([pattern, methods, validate]) => {
         if (!methods.includes(method)) return false;
         const parsed = pattern.exec(upstream);
         return parsed !== null && (!validate || validate(parsed));
       });
-  return allowed ? { id: id as GatewayTarget, mount: lanPath(id), upstream, spec } : null;
+  if (!allowed) return null;
+  const headers = [...spec.headers, ...((control && spec.controlHeaders) || [])];
+  return { id: id as GatewayTarget, mount: lanPath(id), upstream, spec, headers };
 }
 
 // The management page of the Hub, at the same addresses as on the home computer itself. It
@@ -236,5 +284,7 @@ export function managementPolicy(path: string, method: string | undefined, accou
   const allowed = [...management.read, ...management.control].some(
     ([pattern, methods]) => methods.includes(method) && pattern.test(path),
   );
-  return allowed ? { id: 'hub' as GatewayTarget, mount: '', upstream: path, spec: management } : null;
+  return allowed
+    ? { id: 'hub' as GatewayTarget, mount: '', upstream: path, spec: management, headers: management.headers }
+    : null;
 }

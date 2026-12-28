@@ -202,6 +202,9 @@ async function loginBody(req: IncomingMessage) {
   return { name: input.name, key: input.key, remember: 'remember' in input && input.remember === true };
 }
 
+/** How long a request without a file may take to arrive. */
+const arrivalTimeout = 15000;
+
 export async function listenGateway(
   settings: Settings,
   directory: string,
@@ -270,13 +273,18 @@ export async function listenGateway(
   const server = createServer(
     {
       ...tls,
-      requestTimeout: 15000,
+      // Of a whole upload. Any other request has arrivalTimeout, below.
+      requestTimeout: 120000,
       headersTimeout: 10000,
       handshakeTimeout: 10000,
       maxHeaderSize: 8192,
       keepAliveTimeout: 5000,
     },
     async (req, res) => {
+      let upload = false;
+      setTimeout(() => {
+        if (!req.complete && !upload) req.destroy();
+      }, arrivalTimeout).unref();
       // Until a request is handed to an application, every refusal here also says
       // that nothing was sent to one. After that, only the application may say it.
       let forwarding = false;
@@ -415,11 +423,12 @@ export async function listenGateway(
             : fail(403);
         }
         const length = Number(req.headers['content-length'] || 0);
+        upload = match.spec.upload?.path.test(match.upstream) === true;
         if (
           req.headers['transfer-encoding'] ||
           !Number.isSafeInteger(length) ||
           length < 0 ||
-          length > 512 * 1024 ||
+          length > ((upload && match.spec.upload?.limit) || 512 * 1024) ||
           (safe(req.method) && length)
         )
           return fail(413);

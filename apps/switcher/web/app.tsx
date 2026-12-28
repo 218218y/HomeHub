@@ -41,7 +41,6 @@ export function App() {
   const [query, setQuery] = useState('');
   const [panel, setPanel] = useState<Panel>();
   const { theme, setTheme } = useTheme();
-  const readonly = Boolean(mount);
   usePageRole();
   const viewOnly = viewOnlyPage();
   const summaryFailed = useDeviceDetails(devices, connected);
@@ -150,7 +149,6 @@ export function App() {
                 device={device}
                 connected={connected}
                 busy={operation.busy}
-                readonly={readonly}
                 viewOnly={viewOnly}
                 alert={alerts.some(event => event.device_id === device.id)}
                 power={on => void power(device, on)}
@@ -174,10 +172,10 @@ export function App() {
         </section>
         <footer className="footer">
           <button onClick={() => setPanel({ kind: 'history' })}>יומן פעולות</button>
-          <button disabled={readonly} onClick={() => setPanel({ kind: 'diagnostics' })}>
+          <button disabled={viewOnly} onClick={() => setPanel({ kind: 'diagnostics' })}>
             אבחון חיבור
           </button>
-          <button disabled={readonly} onClick={() => setPanel({ kind: 'backup' })}>
+          <button disabled={viewOnly} onClick={() => setPanel({ kind: 'backup' })}>
             גיבוי ושחזור
           </button>
         </footer>
@@ -189,7 +187,6 @@ export function App() {
           devices={devices}
           alerts={alerts}
           connected={connected}
-          readonly={readonly}
           viewOnly={viewOnly}
           operation={operation}
           power={power}

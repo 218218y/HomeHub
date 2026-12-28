@@ -49,7 +49,8 @@ test('Only authorized controllers may edit shared climate and lighting schedules
       assert.equal(appPolicy(prefix + suffix, method, view), null);
       assert.equal(appPolicy(prefix + suffix, method, { ...control, apps: [] }), null);
     }
-    assert.equal(appPolicy(prefix + '/backup', 'POST', control), null);
+    assert.ok(appPolicy(prefix + '/backup', 'POST', control));
+    assert.equal(appPolicy(prefix + '/backup', 'GET', view), null);
   }
   assert.ok(appPolicy('/apps/climate/api/schedule-batch', 'POST', control));
   assert.equal(appPolicy('/apps/climate/api/schedule-batch', 'POST', view), null);
@@ -186,6 +187,13 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
       res.once('close', archiveSessionReleased.resolve);
       res.writeHead(200, { 'Content-Type': 'text/plain' });
       return res.flushHeaders();
+    }
+    if (req.url.endsWith('/voice/custom')) {
+      // The engine reads the whole pack before it answers.
+      let received = 0;
+      req.on('data', chunk => (received += chunk.length));
+      req.on('end', () => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ received })));
+      return;
     }
     if (req.url === '/cameras/') {
       return res.writeHead(200, { 'Content-Type': 'text/html' }).end('<html><head></head><body>Camera</body></html>');
@@ -457,7 +465,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     return JSON.parse(response.body);
   };
   assert.deepEqual(await refused(app, 'POST', session), { error: 'Forbidden', reason: 'viewOnly' });
-  assert.deepEqual(await refused('/apps/switcher/api/backup', 'GET', control), {
+  assert.deepEqual(await refused('/apps/switcher/api/schema', 'GET', control), {
     error: 'Forbidden',
     reason: 'homeOnly',
   });
@@ -556,7 +564,14 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     [cameraApi + '/talk', 'POST', 'talk'],
     [cameraApi + '/power', 'GET'],
     [cameraApi + '/power', 'POST', 'power'],
-    ...['start', 'stop', 'status', 'ticket'].map(verb => [recordingApi + '/' + verb, 'POST', 'live-recording']),
+    ...['start', 'stop', 'status', 'ticket', 'release'].map(verb => [
+      recordingApi + '/' + verb,
+      'POST',
+      'live-recording',
+    ]),
+    ...['locate', 'catalog-warmup', 'catalog-live'].map(verb => [cameraApi + '/' + verb, 'POST', verb]),
+    ['/api/xiaomi-account', 'GET'],
+    ['/api/xiaomi-account/signin', 'POST', 'xiaomi-account'],
     [downloadPath, 'GET'],
   ]) {
     const headers = cookie => ({ ...withSession(cookie), ...(action && { 'X-Camera-Action': action }) });
@@ -586,9 +601,9 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     [cameraApi + '/talk', 'GET'],
     [cameraApi + '/quality', 'GET'],
     [cameraApi + '/power/1', 'POST'],
-    [recordingApi + '/release', 'POST'],
+    [recordingApi + '/release', 'GET'],
     [downloadPath + '/extra', 'GET'],
-    ['/api/xiaomi-account/signin', 'POST'],
+    ['/api/xiaomi-account/saved/not-an-id', 'DELETE'],
     ['/api/devices/not-an-id/power', 'POST'],
   ]) {
     const before = calls.length;
@@ -622,8 +637,13 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
     403,
   );
   assert.equal((await send(selection, { method: 'GET', headers: withSession(control) })).status, 403);
-  for (const path of ['/apps/dreame/api/v1/login', '/apps/dreame/api/v1/logout', '/apps/dreame/api/v1/device/extra']) {
-    assert.equal((await send(path, { method: 'POST', headers: withSession(control), body })).status, 403);
+  for (const [path, status] of [
+    ['/apps/dreame/api/v1/login', 200],
+    ['/apps/dreame/api/v1/logout', 200],
+    ['/apps/dreame/api/v1/device/extra', 403],
+  ]) {
+    assert.equal((await send(path, { method: 'POST', headers: withSession(control), body })).status, status);
+    assert.equal((await send(path, { method: 'POST', headers: withSession(session), body })).status, 403);
   }
   assert.equal(
     (
@@ -735,15 +755,30 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   );
   assert.equal(calls.at(-1).url, acknowledge.slice('/apps/dreame'.length));
   assert.equal(calls.at(-1).headers['x-dreame-csrf'], 'csrf-proof');
-  // Voice installation intentionally remains host-local, including status.
+  // A voice pack is the only large file that a page sends. Only whoever controls the robot may send one.
   const voice = mapBase.split('/maps/')[0] + '/voice';
-  assert.equal((await send(voice, { headers: withSession(control) })).status, 403);
-  for (const action of ['official', 'custom']) {
-    assert.equal(
-      (await send(voice + '/' + action, { method: 'POST', headers: withSession(control), body: '{}' })).status,
-      403,
-    );
-  }
+  assert.equal((await send(voice, { headers: withSession(control) })).status, 200);
+  assert.equal((await send(voice, { headers: withSession(readOnly) })).status, 403);
+  const pack = JSON.stringify({ file: 'x'.repeat(600 * 1024) });
+  const post = (path, session, body) => send(path, { method: 'POST', headers: withSession(session), body });
+  assert.deepEqual(JSON.parse((await post(voice + '/custom', control, pack)).body), { received: pack.length });
+  assert.equal((await post(voice + '/custom', readOnly, '{}')).status, 403);
+  assert.equal((await post(voice + '/official', control, '{}')).status, 200);
+  const beforeRefusals = calls.length;
+  // The size is refused as announced, before the file itself is sent.
+  const announce = (path, length) =>
+    new Promise((resolve, reject) => {
+      const headers = { ...withSession(control), 'Content-Length': length };
+      const req = request(settings.origin + path, { ca, family: 4, agent: false, method: 'POST', headers }, res => {
+        resolve(res.statusCode);
+        req.destroy();
+      });
+      req.on('error', reject);
+      req.flushHeaders();
+    });
+  assert.equal(await announce(voice + '/official', 512 * 1024 + 1), 413);
+  assert.equal(await announce(voice + '/custom', 16 * 1024 * 1024 + 1), 413);
+  assert.equal(calls.length, beforeRefusals);
   const css = await send('/apps/dreame/assets/dreame.css', { headers: withSession(readOnly) });
   assert.equal(css.status, 200);
   const font = new URL(/url\(([^)]+)\)/.exec(css.body)[1], 'https://localhost/apps/dreame/assets/dreame.css').pathname;
@@ -2244,7 +2279,15 @@ test('Cloud build keeps apps in a sandboxed frame and delegates only the configu
   const output = await buildCloudWeb(config, folder);
   const html = await fs.readFile(join(output, 'index.html'), 'utf8');
   const sandbox = /sandbox="([^"]+)"/.exec(html)[1].split(' ');
-  assert.deepEqual(sandbox, ['allow-scripts', 'allow-same-origin', 'allow-forms', 'allow-downloads']);
+  // A link of an application opens an ordinary tab, but nothing in the frame may move the site itself.
+  assert.deepEqual(sandbox, [
+    'allow-scripts',
+    'allow-same-origin',
+    'allow-forms',
+    'allow-downloads',
+    'allow-popups',
+    'allow-popups-to-escape-sandbox',
+  ]);
   assert.doesNotMatch(html, /allowfullscreen/);
   assert.match(html, /id="connection-header"/);
   const css = await fs.readFile(join(output, 'site.css'), 'utf8');
@@ -2984,6 +3027,87 @@ test('Expired remembered sessions are not restored and legacy accounts retain th
   restarted.shutdown();
 });
 
+test('only a voice pack may arrive slowly, and only from whoever controls the robot', async t => {
+  let gateway, upstream, access;
+  const directory = await testWorkspace(t, 'slow-gateway', () => {
+    access?.shutdown();
+    for (const server of [gateway, upstream]) {
+      server?.closeAllConnections();
+      server?.close();
+    }
+  });
+  const ca = await testCertificate(directory);
+  access = await gatewayAccess(directory);
+  const accounts = [];
+  for (const role of ['control', 'view']) accounts.push(await access.update('set', role, role, 'dreame'));
+  upstream = createServer((req, res) => {
+    req.resume().on('end', () => res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}'));
+  });
+  upstream.listen(0, '127.0.0.1');
+  await once(upstream, 'listening');
+  const local = 'http://127.0.0.1:' + upstream.address().port;
+  const settings = {
+    address: '127.0.0.1',
+    hostname: 'localhost',
+    port: 0,
+    origin: '',
+    homeOrigin: local,
+    accepts: address => address === '127.0.0.1',
+  };
+  gateway = await listenGateway(settings, directory, access, { target: () => local, status: () => [] });
+  settings.origin = 'https://localhost:' + gateway.address().port;
+  /** Sends the beginning of a request. Its answer is a status, or nothing when the connection was cut. */
+  const begin = async (path, cookie, headers = {}) => {
+    const arrived = once(gateway, 'request');
+    const req = request(settings.origin + path, {
+      ca,
+      family: 4,
+      agent: false,
+      method: 'POST',
+      headers: { Origin: settings.origin, 'Content-Length': 2, ...(cookie && { Cookie: cookie }), ...headers },
+    });
+    const answer = new Promise(done => {
+      req.on('response', res => done({ status: res.statusCode, cookie: res.headers['set-cookie']?.[0].split(';')[0] }));
+      req.on('error', () => done(undefined));
+    });
+    req.write('{');
+    await arrived;
+    return { answer, finish: () => req.end('}') };
+  };
+  const cookies = [];
+  for (const { name, accessKey } of accounts) {
+    const body = JSON.stringify({ name, key: accessKey });
+    const response = await new Promise((done, fail) => {
+      const headers = {
+        Origin: settings.origin,
+        'X-HomeHub-LAN': 'portal',
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+      };
+      request(settings.origin + '/session', { ca, family: 4, agent: false, method: 'POST', headers }, done)
+        .on('error', fail)
+        .end(body);
+    });
+    response.resume();
+    cookies.push(response.headers['set-cookie'][0].split(';')[0]);
+  }
+  const [control, view] = cookies;
+  const voice = '/apps/dreame/api/v1/devices/a8ca7f58-93e9-40af-b467-995639bba9b8/voice/';
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pack = await begin(voice + 'custom', control);
+  const command = await begin(voice + 'official', control);
+  const login = await begin('/session', undefined, {
+    'X-HomeHub-LAN': 'portal',
+    'Content-Type': 'application/json',
+  });
+  assert.equal((await (await begin(voice + 'custom', view)).answer).status, 403);
+  t.mock.timers.tick(15000);
+  assert.equal(await command.answer, undefined, 'a slow command is cut');
+  assert.equal(await login.answer, undefined, 'a slow login is cut');
+  pack.finish();
+  assert.equal((await pack.answer).status, 200);
+});
+
 test('AirCare mount forwards only enrolled-device operations, scoped cookie and required header', async t => {
   let gateway, upstream, access;
   const dir = await testWorkspace(t, 'aircare-gateway', () => {
@@ -3128,13 +3252,23 @@ test('AirCare mount forwards only enrolled-device operations, scoped cookie and 
   assert.equal(JSON.parse(stale.body).devices[0].availability, 'offline');
   const refreshed = await send(mount + '/api/devices/aabbccdd/refresh', 'POST', cookie, '{}');
   assert.equal(JSON.parse(refreshed.body).availability, 'online');
-  const count = seen.length;
+  // Whoever controls the purifiers also adds, names and removes them from here.
   for (const [method, route] of [
     ['POST', '/api/devices'],
     ['PATCH', '/api/devices/aabbccdd'],
     ['DELETE', '/api/devices/aabbccdd'],
     ['GET', '/api/xiaomi'],
     ['POST', '/api/xiaomi/password'],
+  ]) {
+    const body = method === 'GET' ? undefined : '{}';
+    const before = seen.length;
+    assert.equal((await send(mount + route, method, vc, body)).status, 403, 'view ' + method + ' ' + route);
+    assert.equal(seen.length, before);
+    assert.equal((await send(mount + route, method, cookie, body)).status, 200, method + ' ' + route);
+  }
+  const count = seen.length;
+  for (const [method, route] of [
+    ['POST', '/api/devices/aabbccdd/scheduled-command'],
     ['POST', '/api/devices/invalid/command'],
     ['GET', '/api/devices/aabbccdd/command'],
   ]) {

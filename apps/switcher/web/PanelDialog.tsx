@@ -1,6 +1,7 @@
 import { HomeShortcutSettings } from '../../../shared/ui/react/HomeShortcuts.tsx';
 import { downloadJson, jsonObject, num, object } from '../../../shared/ui/react/device-client.ts';
 import { DeviceDialog, type useOperation } from '../../../shared/ui/react/device-ui.tsx';
+import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
 import { AutoShutdown } from './AutoShutdown.tsx';
 import { api, dateTime, labels, result } from './contracts.ts';
 import type { ActionEvent, Device } from './contracts.ts';
@@ -31,7 +32,6 @@ export function PanelDialog({
   devices,
   alerts,
   connected,
-  readonly,
   viewOnly,
   operation,
   power,
@@ -44,7 +44,6 @@ export function PanelDialog({
   devices: Device[];
   alerts: ActionEvent[];
   connected: boolean;
-  readonly: boolean;
   viewOnly: boolean;
   operation: ReturnType<typeof useOperation>;
   power: (device: Device, on: boolean, minutes?: number) => Promise<unknown>;
@@ -52,6 +51,7 @@ export function PanelDialog({
   display: { filter: string; theme: string };
   restoreDisplay: (display: Record<string, unknown>) => void;
 }) {
+  const { ask, confirmation } = useConfirmation();
   const selected = 'id' in panel ? devices.find(device => device.id === panel.id) : undefined;
   return (
     <DeviceDialog
@@ -84,7 +84,7 @@ export function PanelDialog({
             חדר
             <input name="room" maxLength={45} defaultValue={selected.room} />
           </label>
-          <button disabled={!connected || operation.busy}>שמירה</button>
+          <button disabled={viewOnly || !connected || operation.busy}>שמירה</button>
         </form>
       )}
       {panel.kind === 'timer' && selected && (
@@ -109,8 +109,9 @@ export function PanelDialog({
           key={selected.id}
           device={selected}
           connected={connected && selected.online}
-          writable={!readonly}
+          writable={!viewOnly}
           operation={operation}
+          ask={ask}
         />
       )}
       {panel.kind === 'schedule' && selected && (
@@ -118,8 +119,9 @@ export function PanelDialog({
           key={selected.id}
           device={selected}
           connected={connected}
-          writable={!readonly}
+          writable={!viewOnly}
           operation={operation}
+          ask={ask}
         />
       )}
       {panel.kind === 'calendar' && (
@@ -145,9 +147,9 @@ export function PanelDialog({
                     </button>
                   )}
                   <button
-                    disabled={!connected || readonly || operation.busy}
-                    onClick={() => {
-                      if (confirm('לסגור את ההתראה לאחר בדיקת המכשיר?'))
+                    disabled={!connected || viewOnly || operation.busy}
+                    onClick={async () => {
+                      if (await ask('לסגור את ההתראה לאחר בדיקת המכשיר?'))
                         void operation.perform(() => api(`alerts/${event.id}`, result, 'PATCH', {}), 'ההתראה נסגרה');
                     }}
                   >
@@ -179,14 +181,14 @@ export function PanelDialog({
           </button>
           <form
             className="fields"
-            onSubmit={e => {
+            onSubmit={async e => {
               e.preventDefault();
               const file = new FormData(e.currentTarget).get('file');
               if (!(file instanceof File) || file.size > 32000 || file.size === 0) {
                 operation.setNotice('בחרו קובץ גיבוי JSON תקין.', true);
                 return;
               }
-              if (!confirm('לשחזר שמות, חדרים, מועדפים והעדפות תצוגה?')) return;
+              if (!(await ask('לשחזר שמות, חדרים, מועדפים והעדפות תצוגה?'))) return;
               void operation.perform(
                 async () => {
                   const backup: unknown = JSON.parse(await file.text());
@@ -211,6 +213,7 @@ export function PanelDialog({
           </form>
         </>
       )}
+      {confirmation}
     </DeviceDialog>
   );
 }

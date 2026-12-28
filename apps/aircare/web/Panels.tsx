@@ -3,7 +3,7 @@ import { bool, num } from '../../../shared/ui/react/device-client.ts';
 import { freshnessLabel } from '../../../shared/ui/react/device-ui.tsx';
 import type { usePageRole } from '../../../shared/ui/react/usePageRole.ts';
 import type { usePolling } from '../../../shared/ui/react/usePolling.ts';
-import { availability, modeNames, mount, type Device } from './contracts.ts';
+import { availability, modeNames, type Device } from './contracts.ts';
 import { ModeIcon, RangeControl, Segments, Toggle, coverage } from './controls.tsx';
 
 type Feed = ReturnType<typeof usePolling<{ devices: Device[] }>>;
@@ -33,15 +33,14 @@ function panelQuality({ pm25 }: Values, online: boolean): keyof typeof qualityLa
 function connectionHint(device: Device, stream: Feed) {
   if (stream.freshness === 'refreshing') return 'מתבצעת קריאה עדכנית; השליטה תהיה זמינה לאחר אימות מצב המטהר.';
   if (stream.freshness !== 'current')
-    return 'לא התקבלה תשובה עדכנית משירות AirCare. נסו לרענן את המצב; אם הבעיה נמשכת בדקו את השער ואת השירות המקומי.';
+    return 'לא התקבלה תשובה עדכנית משירות AirCare. נסו לרענן את המצב; אם הבעיה נמשכת בדקו שהשירות פעיל במחשב הבית.';
   return {
     offline:
-      'שירות AirCare לא קיבל תשובה מאומתת מהמטהר ברשת הביתית. בדקו שהוא פועל, את כתובת ה־IP ואת החיבור בממשק המקומי.',
-    needsAuthorization:
-      'שירות AirCare לא הצליח לקרוא את הרשאת המטהר. יש לבדוק את החיבור השמור בממשק המקומי של Windows.',
-    identityMismatch: 'המכשיר בכתובת השמורה אינו המטהר הרשום. יש לעדכן את החיבור בממשק המקומי.',
+      'שירות AirCare לא קיבל תשובה מאומתת מהמטהר ברשת הביתית. בדקו שהוא פועל, את כתובת ה־IP ואת הפרטים בכפתור ״ניהול חיבור המטהר״.',
+    needsAuthorization: 'שירות AirCare לא הצליח לקרוא את הרשאת המטהר. חברו אותו מחדש בכפתור ״ניהול חיבור המטהר״.',
+    identityMismatch: 'המכשיר בכתובת השמורה אינו המטהר הרשום. עדכנו את החיבור בכפתור ״ניהול חיבור המטהר״.',
     waiting: 'שירות AirCare ממתין לקריאה ראשונה מהמטהר.',
-    pendingVerification: 'החיבור למטהר ממתין לאימות בממשק המקומי.',
+    pendingVerification: 'החיבור למטהר ממתין לאימות. השלימו אותו בכפתור ״ניהול חיבור המטהר״.',
     stale: 'שירות AirCare דיווח שהמדידה האחרונה אינה עדכנית. נסו לרענן את המצב.',
     unverified: 'הפעולה האחרונה לא אומתה על ידי המטהר. רעננו את מצב המטהר לפני פקודה נוספת.',
     online: '',
@@ -176,7 +175,7 @@ export function AirPanel({
           {hint}
         </p>
       )}
-      {mount && !control && (
+      {!control && (
         <p className="mode-note" role="status">
           {role === 'view'
             ? 'החשבון מחובר בהרשאת צפייה בלבד; השליטה ורענון יזום אינם זמינים.'

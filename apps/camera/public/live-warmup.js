@@ -17,7 +17,7 @@ let catalogueWakeAt = Infinity;
 
 /** @param {number} delay */
 export function scheduleCatalogueRefresh(delay) {
-  if (shortcut || mount || !page.active || document.hidden || page.catalogueWarmup) return;
+  if (shortcut || !page.canControl || !page.active || document.hidden || page.catalogueWarmup) return;
   const wakeAt = performance.now() + delay;
   if (wakeAt >= catalogueWakeAt) return;
   clearTimeout(catalogueWarmupTimer);
@@ -35,8 +35,8 @@ export function clearCatalogueWakeup() {
 }
 
 async function warmCatalogue() {
-  if (mount || !page.active || document.hidden || !page.inventoryAvailable || page.catalogueWarmup || archive.active)
-    return;
+  if (!page.canControl || !page.active || document.hidden) return;
+  if (!page.inventoryAvailable || page.catalogueWarmup || archive.active) return;
   const now = performance.now();
   const showing = page.cardReview?.timelineVisible ? page.cardReview.camera : undefined;
   const cameras = [...devices.values()];
@@ -100,7 +100,7 @@ async function warmCatalogue() {
     const body = viaLive ? JSON.stringify({ view: camera.owner, tab: liveTab }) : undefined;
     if (body) headers['Content-Type'] = 'application/json';
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(58000)]);
-    const response = await fetch('/api/devices/' + camera.id + '/' + action, {
+    const response = await fetch(mount + '/api/devices/' + camera.id + '/' + action, {
       method: 'POST',
       headers,
       ...(body && { body }),

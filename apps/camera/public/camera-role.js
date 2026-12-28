@@ -7,6 +7,14 @@
 import { lostRole, readJson } from './bounded-json.js';
 
 /**
+ * Whether the page offers what changes a camera. A mount is a transport, not a permission: a mounted page without a
+ * role (including one from an older gateway) offers nothing. At home there is no mount.
+ * @param {string} mount
+ */
+export const mayControl = mount =>
+  !mount || document.querySelector('meta[name="homehub-gateway-role"]')?.getAttribute('content') === 'control';
+
+/**
  * @param {() => void} onLost
  * @param {{ fetch?: typeof fetch, document?: Document, window?: Window, interval?: number }} [environment]
  */

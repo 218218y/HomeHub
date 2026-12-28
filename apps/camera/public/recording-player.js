@@ -30,6 +30,7 @@ function playerStatus(show) {
 /**
  * @param {{
  *   screen: HTMLElement, show: import('./recording-parts.js').ShowPlayer, recordAudio?: (() => boolean) | undefined,
+ *   mount?: string,
  *   onSeek: (at: number, options?: {sameMoment?: boolean}) => void,
  *   onPosition?: (at: number) => void, onStopped?: () => void, onFrame?: () => void,
  *   onEnded?: (boundary: import('./archive-coverage.js').Boundary) => boolean,
@@ -42,6 +43,7 @@ export function recordingPlayer({
   screen,
   show,
   recordAudio,
+  mount = '',
   onSeek,
   onPosition = () => {},
   onEnded = () => false,
@@ -60,7 +62,7 @@ export function recordingPlayer({
   const status = playerStatus(show);
   const video = /** @type {HTMLVideoElement} */ (screen.querySelector('video'));
   const zoom = attachZoom(screen, video, () => !video.hidden && video.videoWidth > 0, lifetime.signal);
-  const capture = archiveCapture({ state, show, recordAudio, signal: lifetime.signal });
+  const capture = archiveCapture({ state, show, recordAudio, mount, signal: lifetime.signal });
   // The parts call each other, so they share one object and each adds what it offers.
   const player = /** @type {import('./recording-parts.js').Player} */ ({
     state,

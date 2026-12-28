@@ -32,7 +32,12 @@ export function useConfirmation(labels = hebrew) {
       ref={dialog}
       className="confirmation"
       aria-label={labels.title}
-      onClose={event => answer.current?.(event.currentTarget.returnValue === 'confirm')}
+      onClose={event => {
+        // React also reports it to a window that holds the question, and that window stays open.
+        event.stopPropagation();
+        answer.current?.(event.currentTarget.returnValue === 'confirm');
+      }}
+      onCancel={event => event.stopPropagation()}
     >
       <form method="dialog">
         <p>{question}</p>

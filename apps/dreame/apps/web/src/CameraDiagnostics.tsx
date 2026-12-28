@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Camera } from 'lucide-react';
 import type { CameraDiagnostic } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
-import { read } from './api';
+import { prefix, read } from './api';
 import { Modal } from './Modal';
 
 const providers = { alibaba: 'Alibaba', tencent: 'Tencent', agora: 'Agora' };
@@ -77,7 +77,7 @@ export function CameraDiagnostics({ path, t }: { path: string; t: (key: TextKey)
               </dl>
               <a
                 className="secondary-button"
-                href="/api/v1/diagnostics/camera"
+                href={prefix + path}
                 download="dreame-camera-diagnostics.json"
                 onClick={event => {
                   event.preventDefault();

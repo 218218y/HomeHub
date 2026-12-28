@@ -191,7 +191,6 @@ export function App() {
             data={data}
             viewOnly={viewOnly}
             liveUnavailable={liveUnavailable}
-            remote={Boolean(mount)}
             editDisabled={editDisabled}
             operation={operation}
             mutate={mutate}

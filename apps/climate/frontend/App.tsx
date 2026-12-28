@@ -231,7 +231,7 @@ export function App() {
           close={() => setActiveDevice(null)}
           control={action => void command(selected.id, action)}
           save={
-            mount
+            viewOnlyPage()
               ? undefined
               : details =>
                   mutate(`/devices/${selected.id}`, 'PATCH', details)

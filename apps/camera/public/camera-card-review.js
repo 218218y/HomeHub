@@ -3,11 +3,9 @@
 // which card is under review and owns the archive claim; `host` is that boundary.
 import { archiveController } from './archive-controller.js';
 import { localParts } from './archive-timeline.js';
-import { emptyWorkspace as initialWorkspace } from './archive-view.js';
+import { emptyWorkspace } from './archive-view.js';
 import { mountCardWorkspace } from './camera-shell.js';
-
 import { mount } from './runtime.js';
-const emptyWorkspace = { ...initialWorkspace, remote: Boolean(mount) };
 
 /**
  * @typedef {import('./archive-contracts.js').Catalog} Catalog
@@ -56,7 +54,7 @@ const checkedAt = new Intl.DateTimeFormat('he-IL', {
  * @template {ReviewCamera} T
  * @param {T} camera
  * @param {{
- *   zoomMode: (camera: T) => 'page' | 'focus' | 'fullscreen', recordAudio: () => boolean,
+ *   zoomMode: (camera: T) => 'page' | 'focus' | 'fullscreen', recordAudio: (() => boolean) | undefined,
  *   siblings: (camera: T) => T[], cancelFocusRequest: () => void, releaseControl: (camera: T) => Promise<void>,
  *   defaultVolume: () => number, warmingUp: (camera: T) => boolean, phaseChanged: () => void,
  *   scheduleCatalogueRefresh: (delay: number) => void, claim: (group: string) => void,

@@ -1636,9 +1636,22 @@ async function exerciseRecordingControl(browser, mount = '') {
       assert.equal(await power.count(), 0);
     }
     if (mount) {
+      // The account of the cameras is managed from every address, by whoever controls them.
+      const accountPaths = [];
+      await page.route('**/api/xiaomi-account', route => {
+        accountPaths.push(new URL(route.request().url()).pathname);
+        return route.fulfill({ json: { accounts: 0, saved: [] } });
+      });
+      const openAccount = page.locator('#xiaomi-account-open');
+      await page.locator('.view-settings > summary').click();
+      await openAccount.click();
+      await page.locator('#xiaomi-signin-open:enabled').waitFor();
+      assert.deepEqual(accountPaths, [mount + '/api/xiaomi-account']);
+      await page.locator('#xiaomi-account').getByRole('button', { name: 'סגור' }).click();
       role = 'view';
       await page.reload();
       await tile.waitFor();
+      assert.equal(await openAccount.evaluate(node => node.hidden), true);
       await page.waitForFunction(
         () =>
           document.querySelector('[data-action=settings]').hidden &&

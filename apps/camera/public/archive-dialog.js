@@ -3,14 +3,12 @@
 import { archiveController } from './archive-controller.js';
 import { bindNativeArchive } from './archive-native.js';
 import { archiveHours, localSeconds } from './archive-timeline.js';
-import { emptyWorkspace as initialWorkspace } from './archive-view.js';
+import { emptyWorkspace } from './archive-view.js';
 import { catalogNotice } from './camera-http.js';
 import { mountArchiveDialog, mountArchivePlayer } from './camera-shell.js';
 import * as runtime from './runtime.js';
 
-const { nativeArchive } = runtime;
-
-const emptyWorkspace = { ...initialWorkspace, remote: Boolean(runtime.mount) };
+const { mount, nativeArchive } = runtime;
 
 /**
  * @typedef {import('./archive-contracts.js').Clip} Clip
@@ -56,7 +54,7 @@ const emptyPicker = {
  * }} T
  * @param {HTMLElement} container
  * @param {{
- *   setCamera: (camera: T | undefined) => void, releaseLive: (camera: T) => void, recordAudio: () => boolean
+ *   setCamera: (camera: T | undefined) => void, releaseLive: (camera: T) => void, recordAudio: (() => boolean) | undefined
  * }} host
  */
 export function createArchive(container, { setCamera, releaseLive, recordAudio }) {
@@ -114,7 +112,7 @@ export function createArchive(container, { setCamera, releaseLive, recordAudio }
   });
   const workspace = mountArchivePlayer(view.player, emptyWorkspace);
   const archive = archiveController(workspace, {
-    mount: runtime.mount,
+    mount,
     active: false,
     recordAudio,
     blocked: () => native.active(),

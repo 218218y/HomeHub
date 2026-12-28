@@ -1,5 +1,6 @@
 // The live camera page: what it knows about its cameras, and the view that shows it.
 import { mount } from './runtime.js';
+import { mayControl } from './camera-role.js';
 import { mountLivePage } from './camera-shell.js';
 import { observeShortcutSize, shortcutMode } from './home-shortcuts.js';
 import { readCameraPreferences } from './layout-preference.js';
@@ -52,8 +53,6 @@ import { createLiveQualityPreference } from './live-quality-preference.js';
  */
 /** @param {string} id */
 export const byId = id => /** @type {HTMLElement} */ (document.getElementById(id));
-/** @type {HTMLMetaElement | null} */
-export const role = document.querySelector('meta[name="homehub-gateway-role"]');
 
 /**
  * What the parts of the page share. Each part changes only the values of its own subject.
@@ -76,9 +75,7 @@ export const role = document.querySelector('meta[name="homehub-gateway-role"]');
  * }}
  */
 export const page = {
-  // A mount is a transport, not a permission. Fail closed for a mounted page
-  // without a role (including an older gateway). Local access is unchanged.
-  canControl: !mount || role?.content === 'control',
+  canControl: mayControl(mount),
   active: true,
   inventoryAvailable: false,
   backgroundPaused: false,
@@ -157,7 +154,6 @@ export const pageView = mountLivePage(byId('live-page'), {
   layouts: preferences.layouts,
   quality: liveQualityPreference.defaultValue,
   canControl: page.canControl,
-  localAccount: !mount,
 });
 /** Holds the cards of the cameras. The page shows it, and the cards move in it by themselves. */
 export const grid = byId('camera-grid');

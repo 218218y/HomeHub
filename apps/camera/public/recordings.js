@@ -3,7 +3,7 @@ import { archiveController } from './archive-controller.js';
 import { bindNativeArchive } from './archive-native.js';
 import { claimArchives } from './archive-presence.js';
 import { archiveHours, localInstants, localParts } from './archive-timeline.js';
-import { emptyWorkspace as initialWorkspace } from './archive-view.js';
+import { emptyWorkspace } from './archive-view.js';
 import { catalogNotice } from './camera-http.js';
 import {
   createInventoryReader,
@@ -11,10 +11,9 @@ import {
   recordingSelectionBlock,
   recordingSelectionLimit,
 } from './camera-inventory.js';
+import { mayControl } from './camera-role.js';
 import { mountRecordingsPage, mountReviewTile } from './camera-shell.js';
 import * as runtime from './runtime.js';
-
-const emptyWorkspace = { ...initialWorkspace, remote: Boolean(runtime.mount) };
 
 /**
  * @typedef {import('./camera-inventory.js').CameraRow} CameraRow
@@ -166,7 +165,7 @@ function addTile(camera) {
   /** @type {Tile['archive']} */
   const archive = archiveController(view, {
     mount,
-    recordAudio: () => true,
+    recordAudio: mayControl(mount) ? () => true : undefined,
     claim: group => claim(tile, group),
     blocked: () => native.active(),
     emptyMessage: 'אין הקלטה במצלמה הזו ברגע שנבחר.',

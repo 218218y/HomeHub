@@ -3,7 +3,7 @@
 // fails this test until someone decides who may reach it through the gateway:
 //   view    - any LAN account that was granted the application
 //   control - only a control account
-//   local   - never through the gateway; home computer only
+//   local   - never through the gateway: no page asks for it, only the services of the home computer
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -38,38 +38,31 @@ const routes = {
       'GET ' + cameraDevice + 'archive/{clip}',
       'POST ' + cameraDevice + 'archive/{clip}',
     ],
-    control: ['step', 'control', 'quality', 'talk', 'power', 'settings']
+    control: ['step', 'control', 'quality', 'talk', 'power', 'settings', 'locate', 'catalog-warmup', 'catalog-live']
       .map(action => 'POST ' + cameraDevice + action)
       .concat(
         'GET ' + cameraDevice + 'power',
         'GET ' + cameraDevice + 'settings',
         'PATCH /api/cameras/{camera}/presentation',
-        ['start', 'stop', 'status', 'ticket'].map(action => 'POST /api/live-recordings/{camera}/' + action),
+        ['start', 'stop', 'status', 'ticket', 'release'].map(action => 'POST /api/live-recordings/{camera}/' + action),
         'GET /api/live-recordings/download/{ticket}',
+        'GET /api/cameras/{camera}/live-network',
+        // Xiaomi account credentials and imports.
+        'GET /api/xiaomi-account',
+        'POST /api/xiaomi-account/signin',
+        'POST /api/xiaomi-account/preview',
+        'POST /api/xiaomi-account/import',
+        'POST /api/xiaomi-account/refresh',
+        'DELETE /api/xiaomi-account/saved/{secret}',
+        'POST /api/xiaomi-account/saved/{secret}/refresh',
       ),
-    // Address recovery, catalogue warm-up and viewing capture run only on the
-    // home computer: the pages do not call them through a gateway mount.
     local: [
-      'POST ' + cameraDevice + 'locate',
-      'POST ' + cameraDevice + 'catalog-warmup',
-      'POST ' + cameraDevice + 'catalog-live',
-      'POST /api/live-recordings/{camera}/release',
-      'GET /api/cameras/{camera}/live-network',
       'GET /health/live',
       'GET /engine/video-rtc.js',
       // The gateway redirects these entry aliases itself.
       'GET /',
       'GET /cameras',
       'GET /cameras/recordings',
-      // Xiaomi account credentials and imports.
-      'GET /api/xiaomi-account',
-      'POST /api/xiaomi-account',
-      'POST /api/xiaomi-account/signin',
-      'POST /api/xiaomi-account/preview',
-      'POST /api/xiaomi-account/import',
-      'POST /api/xiaomi-account/refresh',
-      'POST /api/xiaomi-account/saved/{secret}',
-      'POST /api/xiaomi-account/saved/{secret}/refresh',
     ],
   },
   dreame: {
@@ -96,6 +89,14 @@ const routes = {
       'GET /api/v1/commands/{id}',
     ],
     control: [
+      'POST /api/v1/login',
+      'POST /api/v1/logout',
+      'GET /api/v1/diagnostics',
+      'GET /api/v1/diagnostics/camera',
+      'GET /api/v1/diagnostics/hardware',
+      'GET /api/v1/devices/{device}/voice',
+      'POST /api/v1/devices/{device}/voice/official',
+      'POST /api/v1/devices/{device}/voice/custom',
       'POST /api/v1/device',
       'POST /api/v1/default-device',
       'POST /api/v1/drive',
@@ -110,19 +111,11 @@ const routes = {
       'POST /api/v1/devices/{device}/map-refresh',
       'POST /api/v1/devices/{device}/attention/{notice}/acknowledge',
     ],
-    // Account sign-in, diagnostics, voice packages and the coordination and
+    // An address that only refuses, a report for support, and the coordination and
     // replication endpoints between this computer's own services.
     local: [
-      'POST /api/v1/login',
-      'POST /api/v1/logout',
       'POST /api/v1/schedules',
-      'GET /api/v1/diagnostics',
-      'GET /api/v1/diagnostics/camera',
-      'GET /api/v1/diagnostics/hardware',
       'GET /api/v1/diagnostics/handoff-history',
-      'GET /api/v1/devices/{device}/voice',
-      'POST /api/v1/devices/{device}/voice/official',
-      'POST /api/v1/devices/{device}/voice/custom',
       ...['replica', 'pass-presets'].flatMap(name =>
         ['GET', 'PUT'].map(method => method + ' ' + internal + name + '/{device}/{id}'),
       ),
@@ -176,11 +169,6 @@ const routes = {
       'POST /api/schedules/{id}/skip',
       'DELETE /api/schedules/{id}',
       'POST /api/schedule-batch',
-    ],
-    local: [
-      'GET /home',
-      'HEAD /home',
-      'GET /health/homehub',
       'PATCH /api/devices/{id}',
       'DELETE /api/devices/{id}',
       'POST /api/discovery',
@@ -192,6 +180,7 @@ const routes = {
       'GET /api/backup',
       'POST /api/backup',
     ],
+    local: ['GET /home', 'HEAD /home', 'GET /health/homehub'],
   },
   lighting: {
     view: [
@@ -222,18 +211,13 @@ const routes = {
       'PATCH /api/lighting/schedules/{id}',
       'POST /api/lighting/schedules/{id}/skip',
       'DELETE /api/lighting/schedules/{id}',
-    ],
-    local: [
-      'GET /home',
-      'HEAD /home',
-      'GET /health',
-      'GET /openapi.json',
       'POST /api/lighting/discovery',
       'PATCH /api/lighting/devices/{id}/name',
       'POST /api/lighting/devices/{id}/power-on-default',
       'GET /api/lighting/backup',
       'POST /api/lighting/backup',
     ],
+    local: ['GET /home', 'HEAD /home', 'GET /health', 'GET /openapi.json'],
   },
   switcher: {
     view: [
@@ -246,11 +230,8 @@ const routes = {
       'GET /api/devices/{uid}/auto-shutdown',
       'GET /api/devices/{uid}/schedules',
     ],
-    control: ['POST /api/devices/{uid}/power'],
-    local: [
-      'GET /home',
-      'HEAD /home',
-      'GET /health',
+    control: [
+      'POST /api/devices/{uid}/power',
       'PATCH /api/devices/{uid}/preferences',
       'PATCH /api/devices/{uid}/auto-shutdown',
       'POST /api/devices/{uid}/schedules',
@@ -261,8 +242,8 @@ const routes = {
       'GET /api/backup',
       'PUT /api/backup',
       'GET /api/diagnostics',
-      'GET /api/schema',
     ],
+    local: ['GET /home', 'HEAD /home', 'GET /health', 'GET /api/schema'],
   },
   aircare: {
     view: [
@@ -273,13 +254,12 @@ const routes = {
       'GET /api/devices/{aircare}/history',
       'GET /api/schedules',
     ],
-    control: ['POST /api/devices/{aircare}/refresh', 'POST /api/devices/{aircare}/command', 'POST /api/schedules'],
-    local: [
-      'GET /home',
-      'HEAD /home',
+    control: [
+      'POST /api/devices/{aircare}/refresh',
+      'POST /api/devices/{aircare}/command',
+      'POST /api/schedules',
       'POST /api/devices',
       'PATCH /api/devices/{aircare}',
-      'POST /api/devices/{aircare}/scheduled-command',
       'DELETE /api/devices/{aircare}',
       'GET /api/xiaomi',
       'POST /api/xiaomi',
@@ -293,6 +273,8 @@ const routes = {
       'POST ' + xiaomi + '/refresh',
       'POST ' + xiaomi + '/import',
     ],
+    // The scheduler of this computer sends the planned command itself.
+    local: ['GET /home', 'HEAD /home', 'POST /api/devices/{aircare}/scheduled-command'],
   },
 };
 

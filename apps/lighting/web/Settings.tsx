@@ -12,7 +12,6 @@ type Props = {
   data: Overview | undefined;
   viewOnly: boolean;
   liveUnavailable: boolean;
-  remote: boolean;
   editDisabled: boolean;
   operation: ReturnType<typeof useOperation>;
   mutate: (path: string, method: string, body: unknown, feedback: string) => Promise<unknown>;
@@ -26,14 +25,13 @@ const Section = ({ title, children }: { title: string; children: ReactNode }) =>
 );
 
 export function Settings(props: Props) {
-  const { data, viewOnly, liveUnavailable, remote, operation } = props;
+  const { data, viewOnly, liveUnavailable, operation } = props;
   const { ask, confirmation } = useConfirmation();
   return (
     <section className="screen">
       <header className="screen-head">
         <div>
           <h2 data-page-entry>הגדרות</h2>
-          {remote && <p>שינוי שם, גילוי מנורה, ברירת מחדל בהתקן וגיבוי פתוחים רק בדף התאורה המקומי של מחשב הבית.</p>}
         </div>
       </header>
       <HomeShortcutSettings devices={data?.device ? [{ id: data.device.id, name: data.name }] : []} />
@@ -61,7 +59,7 @@ export function Settings(props: Props) {
   );
 }
 
-function LampSettings({ data, remote, editDisabled, operation, mutate }: Props) {
+function LampSettings({ data, editDisabled, operation, mutate }: Props) {
   return (
     <Section title="המנורה">
       {data?.device ? (
@@ -97,7 +95,7 @@ function LampSettings({ data, remote, editDisabled, operation, mutate }: Props) 
           שם המנורה
           <input key={data?.name} name="name" required maxLength={80} defaultValue={data?.name} />
         </label>
-        <button disabled={remote || editDisabled || !data?.device}>שינוי שם</button>
+        <button disabled={editDisabled || !data?.device}>שינוי שם</button>
       </form>
       <form
         className="with-button"
@@ -115,7 +113,7 @@ function LampSettings({ data, remote, editDisabled, operation, mutate }: Props) 
           כתובת IP אופציונלית
           <input name="address" dir="ltr" maxLength={15} inputMode="decimal" />
         </label>
-        <button disabled={remote || editDisabled}>גילוי מנורה</button>
+        <button disabled={editDisabled}>גילוי מנורה</button>
       </form>
     </Section>
   );
@@ -123,13 +121,12 @@ function LampSettings({ data, remote, editDisabled, operation, mutate }: Props) 
 
 type Ask = ReturnType<typeof useConfirmation>['ask'];
 
-function PowerOnDefault({ data, viewOnly, liveUnavailable, remote, operation, ask }: Props & { ask: Ask }) {
+function PowerOnDefault({ data, viewOnly, liveUnavailable, operation, ask }: Props & { ask: Ask }) {
   return (
     <button
       disabled={
         viewOnly ||
         liveUnavailable ||
-        remote ||
         !data?.device?.commands.some(item => item === 'set_default' || item === 'bg_set_default')
       }
       onClick={async () => {
@@ -145,25 +142,25 @@ function PowerOnDefault({ data, viewOnly, liveUnavailable, remote, operation, as
   );
 }
 
-function Backup({ data, remote, editDisabled, operation, ask }: Props & { ask: Ask }) {
+function Backup({ data, viewOnly, editDisabled, operation, ask }: Props & { ask: Ask }) {
   return (
     <Section title="גיבוי ואבחון">
       <p>הגיבוי כולל את הפרופילים ואת התזמונים המקומיים.</p>
       <div className="actions">
         <button
-          disabled={remote}
+          disabled={viewOnly}
           onClick={() =>
             void operation.perform(async () => downloadJson('lighting-backup.json', await api('/backup', jsonObject)))
           }
         >
           ייצוא גיבוי
         </button>
-        <label className="button file" data-disabled={remote || editDisabled}>
+        <label className="button file" data-disabled={editDisabled}>
           ייבוא גיבוי
           <input
             type="file"
             accept=".json,application/json"
-            disabled={remote || editDisabled}
+            disabled={editDisabled}
             onChange={async event => {
               const file = event.target.files?.[0];
               event.target.value = '';

@@ -123,7 +123,7 @@ export function archiveReading(archive) {
       requests.pathFor(target) + '/' + match.start + '?' + params,
       at - match.start,
       reopen,
-      !requests.mount && target.features?.archiveRecording ? target.id : undefined,
+      target.features?.archiveRecording ? target.id : undefined,
       { nearestFrame },
     );
   }

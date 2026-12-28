@@ -6,7 +6,7 @@ import type { WorkspaceView } from '../public/archive-view.js';
 import type { DockActions, DockView } from '../public/camera-card-review.js';
 import { EventPanel } from './archive-events.tsx';
 import { ArchiveMenu } from './archive-menu.tsx';
-import { LocalRecordingNote, Notice } from './archive-messages.tsx';
+import { Notice } from './archive-messages.tsx';
 import { Rail, TimelineDates } from './archive-timeline-view.tsx';
 import { flag } from './mounted-view.tsx';
 import { PlayerMessage } from './recording-transport.tsx';
@@ -143,7 +143,6 @@ function Information({
         {dock.clock}
       </time>
       <span className="camera-archive-catalog-info">{dock.catalog}</span>
-      <LocalRecordingNote remote={view.remote} />
       <PlayerMessage view={player} className="archive-player-status" recover={() => view.actions?.player.recover()} />
       <Notice notice={notice} />
       {dock.shown && dock.phase === 'live' && <OtherDay day={dock.day} choose={actions.day} />}

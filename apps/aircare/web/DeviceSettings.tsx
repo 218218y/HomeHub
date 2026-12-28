@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { HomeShortcutSettings } from '../../../shared/ui/react/HomeShortcuts.tsx';
 import { DeviceDialog } from '../../../shared/ui/react/device-ui.tsx';
-import { mount, type Device } from './contracts.ts';
+import type { Device } from './contracts.ts';
 
 export function DeviceSettings({
   device,
   devices,
+  control,
   busy,
   close,
   reconnect,
@@ -14,6 +15,7 @@ export function DeviceSettings({
 }: {
   device: Device;
   devices: Device[];
+  control: boolean;
   busy: boolean;
   close: () => void;
   reconnect: () => void;
@@ -22,12 +24,12 @@ export function DeviceSettings({
 }) {
   const [confirm, setConfirm] = useState(false);
   return (
-    <DeviceDialog title={mount ? 'קיצורים ופרטי המטהר' : 'ניהול חיבור המטהר'} close={close}>
+    <DeviceDialog title={control ? 'ניהול חיבור המטהר' : 'קיצורים ופרטי המטהר'} close={close}>
       <HomeShortcutSettings devices={devices} />
       <p dir="ltr" className="model">
         {device.model} · {device.ip}
       </p>
-      {!mount && (
+      {control && (
         <div className="actions">
           <button
             onClick={() => {

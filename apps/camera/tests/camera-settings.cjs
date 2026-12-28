@@ -65,6 +65,10 @@ async function exerciseCameraSettings(browser, origin) {
       json: { accounts: 1, saved: [{ id: account, region: 'de', suffix: '45', state: 'complete' }] },
     });
   });
+  await page.route('**/api/xiaomi-account/saved/' + account, route => {
+    requests.push(route.request().method());
+    return route.fulfill({ json: { removed: true } });
+  });
   await page.route('**/api/xiaomi-account/signin', async route => {
     assert.equal(route.request().headers()['x-camera-action'], 'xiaomi-account');
     const body = route.request().postDataJSON();
@@ -222,6 +226,17 @@ async function exerciseCameraSettings(browser, origin) {
     await openAccount();
     await accountDialog.getByText('חשבונות מוגנים: 1').waitFor();
     assert.equal(await verification.count(), 0);
+    // The page asks by itself: the frame of the cloud site suppresses confirm().
+    const question = accountDialog.getByRole('dialog', { name: 'אישור פעולה' });
+    const remove = accountDialog.locator('#xiaomi-account-remove');
+    await remove.click();
+    await question.getByRole('button', { name: 'ביטול', exact: true }).click();
+    assert.equal(requests.length, 3);
+    await remove.click();
+    await question.getByText('לנתק את חשבון Xiaomi', { exact: false }).waitFor();
+    await question.getByRole('button', { name: 'אישור', exact: true }).click();
+    await accountDialog.getByText('החשבון השמור נותק.', { exact: false }).waitFor();
+    assert.deepEqual(requests, ['start', 'answer', 'cancel', 'DELETE']);
     assert.deepEqual(errors, []);
   } finally {
     editorReply.resolve();

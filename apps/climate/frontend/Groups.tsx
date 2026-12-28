@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Plus, Zap } from 'lucide-react';
-import { mount, type Action, type Device, type Group, type Overview } from './api';
+import type { Action, Device, Group, Overview } from './api';
 import { viewOnlyPage } from '../../../shared/ui/react/device-client';
 import { Modal } from './Controls';
 import { ActionFields } from './Schedules';
@@ -32,7 +32,7 @@ export function Groups({
           <h1 data-page-entry>תרחישים</h1>
           <p>פקודות שמורות למספר מזגנים בלחיצה.</p>
         </div>
-        {!mount && (
+        {!viewOnlyPage() && (
           <button className="primary" disabled={!data.devices.length} onClick={() => edit({})}>
             <Plus size={18} />
             תרחיש חדש
@@ -60,7 +60,7 @@ export function Groups({
               >
                 הפעלת תרחיש
               </button>
-              {!mount && (
+              {!viewOnlyPage() && (
                 <>
                   <button className="secondary" onClick={() => edit(group)}>
                     עריכה

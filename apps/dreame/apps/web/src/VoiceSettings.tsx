@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Volume2 } from 'lucide-react';
 import type { TextKey } from '../../../packages/i18n';
-import { mount, prefix } from './api';
+import { prefix } from './api';
 import { useQuestion } from './useQuestion';
 import { boundedJson } from '../../../../../shared/ui/react/device-client.ts';
 
@@ -27,7 +27,6 @@ const maxBytes = 16 * 1024 * 1024;
 const messages = {
   he: {
     title: 'שפת הודעות השואב',
-    local: 'ניהול חבילות קול זמין ביישום המקומי במחשב המארח בלבד.',
     unsupported: 'ניהול חבילות קול טרם אומת לדגם זה.',
     current: 'מזהה שפה בשואב',
     unknown: 'לא ידוע',
@@ -62,7 +61,6 @@ const messages = {
   },
   en: {
     title: 'Robot voice prompts',
-    local: 'Voice pack management is available in the host computer’s local app only.',
     unsupported: 'Voice pack management has not been qualified for this model.',
     current: 'Reported voice ID',
     unknown: 'Unknown',
@@ -138,7 +136,7 @@ export function VoiceSettings({ device, model, csrf, disabled, docked, hebrew, t
   const [notice, setNotice] = useState('');
   const path = `${prefix}/devices/${encodeURIComponent(device)}/voice`;
   useEffect(() => {
-    if (mount || !supported || disabled) return;
+    if (!supported || disabled) return;
     const controller = new AbortController();
     let active = false;
     async function update() {
@@ -213,7 +211,8 @@ export function VoiceSettings({ device, model, csrf, disabled, docked, hebrew, t
       const response = await fetch(path + (official === undefined ? `/custom?${query}` : '/official'), {
         method: 'POST',
         cache: 'no-store',
-        signal: AbortSignal.timeout(45000),
+        // A custom package is a file that may have to travel from outside the house.
+        signal: AbortSignal.timeout(official === undefined ? 150_000 : 45_000),
         headers: {
           'X-Dreame-CSRF': newest.current.csrf,
           'Content-Type': official === undefined ? 'application/octet-stream' : 'application/json',
@@ -250,9 +249,7 @@ export function VoiceSettings({ device, model, csrf, disabled, docked, hebrew, t
         </span>
         <h2>{t.title}</h2>
       </div>
-      {mount ? (
-        <p>{t.local}</p>
-      ) : !supported ? (
+      {!supported ? (
         <p>{t.unsupported}</p>
       ) : (
         <>
