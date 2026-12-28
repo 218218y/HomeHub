@@ -265,7 +265,11 @@ impl Worker<'_> {
             .active_id
             .zip(floors.current)
             .is_some_and(|(id, read)| {
-                !maps::temporary_map(&read.frame) && self.tracker.push(id, read.frame, true)
+                if maps::temporary_map(&read.frame) {
+                    return false;
+                }
+                let unchanged = read.requested_at.is_some() && self.tracker.confirms(&read.frame);
+                self.tracker.push(id, read.frame, true) || unchanged
             });
         if applied {
             self.last_frame = Some(Instant::now());

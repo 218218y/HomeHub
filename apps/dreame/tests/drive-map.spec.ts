@@ -387,7 +387,7 @@ for (const phase of ['idle', 'docked'] as const)
     });
   }
 
-test('clean here waits for a recent live position and sends one small zone', async ({ page }) => {
+test('clean here ends the drive, asks the robot where it is and sends one small zone', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
   const snapshot: Snapshot = {
     ...emptySnapshot,
@@ -412,10 +412,41 @@ test('clean here waits for a recent live position and sends one small zone', asy
       },
     }),
   );
-  await page.route('**/api/v1/drive', route => route.fulfill({ json: { available: true, stopUncertain: false } }));
+  const log: string[] = [];
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, stopUncertain: false } });
+    const { action } = route.request().postDataJSON();
+    if (log.at(-1) !== action) log.push(action);
+    return route.fulfill({
+      json:
+        action === 'arm'
+          ? { lease: 'fixture' }
+          : action === 'stop'
+            ? { state: 'stopAcknowledged' }
+            : { accepted: true },
+    });
+  });
+  const publish = (next: Partial<Snapshot>) =>
+    page.evaluate(
+      value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })),
+      { ...snapshot, ...next },
+    );
+  const seen = (progressAt: number, x: number) => ({
+    live: { id: floor.id, robot: { x, y: 0, angle: 90 }, activeRooms: [] },
+    freshness: { http: 'fresh', mqtt: 'fresh', robot: 'fresh', progressAt } as const,
+  });
+  // A robot at rest reports nothing new by itself, so its last position can be much older than now.
+  const at = Date.now() - 3_600_000;
+  const answers: number[] = [];
+  await page.route('**/api/v1/devices/test-robot/map-refresh', async route => {
+    log.push('refresh');
+    for (const x of answers) await publish(seen(at + 1000, x));
+    return route.fulfill({ json: { status: 'confirmed', floor: floor.id } });
+  });
   const commands: unknown[] = [];
   await page.route('**/api/v1/commands', route => {
     const { id, command } = route.request().postDataJSON();
+    log.push(command.kind);
     commands.push(command);
     return route.fulfill({ json: { id, status: 'verified' } });
   });
@@ -423,12 +454,22 @@ test('clean here waits for a recent live position and sends one small zone', asy
   await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Manual drive' });
   const cleanHere = dialog.getByRole('button', { name: 'Clean here' });
-  await expect(cleanHere).toBeDisabled();
-  await page.evaluate(
-    value => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(value) })),
-    { ...snapshot, freshness: { http: 'fresh', mqtt: 'fresh', robot: 'fresh', progressAt: Date.now() } },
-  );
+  // The button always answers: with the cleaning, or with the reason.
   await cleanHere.click();
+  await expect(dialog.getByRole('alert')).toHaveText('The robot reported no recent position. Try again in a moment.');
+  expect(commands).toEqual([]);
+
+  await publish(seen(at, 900));
+  await dialog.getByRole('group', { name: 'Manual drive' }).focus();
+  await page.keyboard.press('ArrowUp');
+  await expect(dialog.locator('.drive-status')).toContainText('Standing still.');
+  await publish({ ...seen(at, 900), phase: 'unknown' });
+  log.length = 0;
+  answers.push(0);
+  await cleanHere.click();
+  await expect(dialog.getByText('Waiting for the robot to finish driving…')).toBeVisible();
+  await expect.poll(() => log).toEqual(['stop']);
+  await publish(seen(at, 900));
   await expect
     .poll(() => commands)
     .toEqual([
@@ -441,6 +482,8 @@ test('clean here waits for a recent live position and sends one small zone', asy
         zone: [-750, -750, 750, 750],
       },
     ]);
+  expect(log).toEqual(['stop', 'refresh', 'zone']);
+  await expect(dialog).toHaveCount(0);
 });
 
 test('a charging robot is drawn at the verified dock on the active floor only', async ({ page }) => {

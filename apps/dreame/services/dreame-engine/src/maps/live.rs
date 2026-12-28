@@ -51,6 +51,16 @@ impl LiveMap {
         self.needs_full_frame || self.merged.path().len() < 2
     }
 
+    /// Whether the robot, when asked, answered that it is where the last frame showed it. A robot
+    /// at rest can answer with the frame that is already known, which adds nothing to draw.
+    pub fn confirms(&self, frame: &Frame) -> bool {
+        self.merged.current().is_some_and(|known| {
+            known.header.map_id == frame.header.map_id
+                && known.header.robot == frame.header.robot
+                && known.header.robot != Pose::ABSENT
+        })
+    }
+
     /// A cloud snapshot was read for this floor. Pushed frames must identify
     /// the current floor or belong to the running frame sequence.
     pub fn push(&mut self, floor: i64, mut frame: Frame, cloud_snapshot: bool) -> bool {
@@ -255,7 +265,18 @@ mod tests {
         assert_eq!(view["activeZones"], json!([[100.0, 100.0, 200.0, 200.0]]));
         assert_eq!(view["coverage"]["mop"], "M0 0L75 50L100 50M0 100L75 150");
         assert_eq!(view["coverage"]["sweep"], "M0 100L75 150M0 200L120 200");
-        assert!(!live.push(5, frame(FrameType::I, 42, json!({"curid":5})), true));
+        let known = frame(FrameType::I, 42, json!({"curid":5}));
+        assert!(live.confirms(&known), "the robot stands where it was");
+        assert!(!live.push(5, known, true));
+        let mut elsewhere = frame(FrameType::I, 42, json!({"curid":5}));
+        elsewhere.header.robot = Pose::new(50, 101, 90);
+        assert!(!live.confirms(&elsewhere));
+        elsewhere.header = Header {
+            map_id: 15,
+            robot: Pose::new(50, 100, 90),
+            ..elsewhere.header
+        };
+        assert!(!live.confirms(&elsewhere), "another floor");
         assert!(!live.push(
             5,
             frame(FrameType::P, 44, json!({"curid":6,"tr":"S10,10L25,25"})),
@@ -264,6 +285,7 @@ mod tests {
         assert_eq!(live.view(5).unwrap(), view);
 
         let mut missing_baseline = LiveMap::new(2);
+        assert!(!missing_baseline.confirms(&frame(FrameType::I, 1, json!({}))));
         assert!(!missing_baseline.push(
             5,
             frame(FrameType::P, 40, json!({"curid":5,"tr":"l100,200L20,25"})),
