@@ -34,7 +34,7 @@ import { createCameraGroups } from './camera-shortcut-power.tsx';
 import { cameraShortcutIdentity } from './camera-shortcut-contract.mts';
 import { NativeShortcut } from './native-shortcut.tsx';
 import { nativeApp } from './native-shortcut-contract.mts';
-import { Icon } from '../../shared/ui/react/Icon.tsx';
+import { ShortcutHeading, ShortcutUnavailable, type ShortcutFrame } from './shortcut-presentation.tsx';
 
 const apps: Record<string, { label: string; page: string; home?: { icon: string; art: string } }> = registry.apps;
 const localPorts = () => parseShortcutPorts(document.documentElement.dataset.shortcutPorts ?? '');
@@ -214,7 +214,7 @@ export function HomeDevices({
     if (!key) return;
     keyboardFocus.current = undefined;
     const tile = [...(grid.current?.children ?? [])].find(child => (child as HTMLElement).dataset.id === key);
-    tile?.querySelector<HTMLElement>('header > span')?.focus({ preventScroll: true });
+    tile?.querySelector<HTMLElement>('.shortcut-title')?.focus({ preventScroll: true });
   }, [signature]);
   const sync = useCallback(
     () =>
@@ -278,7 +278,7 @@ export function HomeDevices({
     });
     return () => binding.dispose();
   }, [sortable, signature, applyOrder]);
-  function keyboardOrder(event: KeyboardEvent<HTMLSpanElement>, key: string) {
+  function keyboardOrder(event: KeyboardEvent<HTMLElement>, key: string) {
     if (
       !sortable ||
       !event.altKey ||
@@ -330,78 +330,52 @@ export function HomeDevices({
           url.searchParams.set('shortcutParent', location.origin);
           const status = statuses?.find(row => row.id === item.app);
           const available = shortcutAvailable(item, status, gateway, current);
+          const opens = !gateway || status?.available;
+          const frame: ShortcutFrame = {
+            app: app.label,
+            icon: app.home?.icon,
+            href: opens ? (gateway || item.app === 'camera' ? path : '/apps/' + item.app) : undefined,
+            remove: () => remove(item),
+            reorder: sortable ? event => keyboardOrder(event, key) : undefined,
+          };
           return (
             <ShortcutTile item={item} label={app.label} art={app.home?.art} key={key}>
-              <header title={sortable ? 'לחיצה ארוכה וגרירה לסידור' : undefined}>
-                <span
-                  role={sortable ? 'group' : undefined}
-                  tabIndex={sortable ? 0 : undefined}
-                  aria-keyshortcuts={sortable ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-                  aria-label={sortable ? app.label + ' · לסידור באמצעות המקלדת: Alt וחץ למעלה או למטה' : undefined}
-                  onKeyDown={event => keyboardOrder(event, key)}
-                >
-                  {app.home && (
-                    <span className="shortcut-app-icon" aria-hidden="true">
-                      <Icon name={app.home.icon} />
-                    </span>
-                  )}
-                  <bdi>{app.label}</bdi>
-                </span>
-                <div>
-                  <a
-                    href={
-                      gateway
-                        ? status?.available
-                          ? path
-                          : undefined
-                        : item.app === 'camera'
-                          ? app.page
-                          : '/apps/' + item.app
-                    }
-                    aria-label={'פתיחת ' + app.label}
-                    title="פתיחת האפליקציה"
-                  >
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M8 5H19V16M19 5 5 19" />
-                    </svg>
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => remove(item)}
-                    aria-label={'הסרת קיצור של ' + app.label}
-                    title="הסרת הקיצור בלבד"
-                  >
-                    <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="m6 6 12 12M18 6 6 18" />
-                    </svg>
-                  </button>
-                </div>
-              </header>
               {available ? (
                 item.app === 'camera' ? (
-                  <CameraTile
-                    url={url}
-                    item={item}
-                    label={app.label}
+                  <>
+                    <ShortcutHeading frame={frame} />
+                    <CameraTile
+                      url={url}
+                      item={item}
+                      label={app.label}
+                      gateway={gateway}
+                      control={control}
+                      groups={cameraGroups}
+                    />
+                  </>
+                ) : item.app === 'dreame' ? (
+                  <DreameShortcut frame={frame} id={item.id} gateway={gateway} control={control} />
+                ) : nativeApp(item.app) ? (
+                  <NativeShortcut
+                    frame={frame}
+                    target={{ app: item.app, id: item.id }}
                     gateway={gateway}
                     control={control}
-                    groups={cameraGroups}
                   />
-                ) : item.app === 'dreame' ? (
-                  <DreameShortcut id={item.id} gateway={gateway} control={control} />
-                ) : nativeApp(item.app) ? (
-                  <NativeShortcut target={{ app: item.app, id: item.id }} gateway={gateway} control={control} />
                 ) : (
-                  <DeviceFrame url={url} item={item} label={app.label} />
+                  <>
+                    <ShortcutHeading frame={frame} />
+                    <DeviceFrame url={url} item={item} label={app.label} />
+                  </>
                 )
               ) : (
-                <p className="home-shortcut-unavailable" role="status">
+                <ShortcutUnavailable frame={frame}>
                   {!current
                     ? 'ממתין למצב שירות עדכני…'
                     : status
                       ? (labels[status.status] ?? 'מצב לא ידוע')
                       : 'בודק זמינות השירות…'}
-                </p>
+                </ShortcutUnavailable>
               )}
             </ShortcutTile>
           );

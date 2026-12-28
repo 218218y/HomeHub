@@ -108,6 +108,14 @@ test('native shortcuts project exact enrolled identities and preserve control ca
   };
   const projected = decodeCard(air, { devices: [a] });
   assert.equal(projected.controls.length, 4);
+  const measured = {
+    ...a,
+    values: { ...a.values, temperature: 22.799999237060547, humidity: 47, filterRemaining: 81 },
+  };
+  assert.deepEqual(decodeCard(air, { devices: [measured] }).details, ['22.8°C', '47% לחות', '81% מסנן']);
+  measured.values.power = false;
+  assert.deepEqual(decodeCard(air, { devices: [measured] }).details, ['כבוי', '22.8°C', '47% לחות', '81% מסנן']);
+  assert.equal(decodeCard(air, { devices: [measured] }).active, false);
   assert.equal(projected.controls.filter(x => x.selected).length, 1);
   assert.equal(decodeCard(air, { devices: [{ ...a, availability: 'stale' }] }).online, false);
   assert.throws(() => decodeCard(air, { devices: [a, a] }));
@@ -135,6 +143,10 @@ test('native shortcuts project exact enrolled identities and preserve control ca
     [0, 23, 25],
   );
   assert.equal(decodeCard(climate, { devices: [{ ...c, state: { ...c.state, fahrenheit: 1 } }] }).controls.length, 1);
+  const cooling = { ...c, area: 'סלון', state: { ...c.state, mode: 1, fan: 0, room: 26.04 } };
+  assert.deepEqual(decodeCard(climate, { devices: [cooling] }).details, ['קירור', 'מפוח אוטומטי', 'בחדר 26°', 'סלון']);
+  cooling.state.power = 0;
+  assert.deepEqual(decodeCard(climate, { devices: [cooling] }).details, ['כבוי', 'בחדר 26°', 'סלון']);
 });
 
 test('native shortcut routes use existing gateway permissions and accept only explicit typed commands', () => {
