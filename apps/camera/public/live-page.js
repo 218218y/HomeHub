@@ -67,7 +67,7 @@ export const byId = id => /** @type {HTMLElement} */ (document.getElementById(id
  *   catalogReadyMs: number | undefined, firstLiveFrameMs: number | undefined,
  *   catalogueWarmup: {controller: AbortController, camera: Camera, viaLive: boolean} | undefined,
  *   archiveGroup: string | undefined, archiveLiveId: string | undefined, otherArchives: Set<string>,
- *   cardReview: Camera['review'] | undefined,
+ *   cardReviews: Set<NonNullable<Camera['review']>>,
  *   allStreams: {
  *     startedAt: number, requested: number, eligible: number, remaining: Set<string>, cancelled: boolean,
  *     alternates: number, firstMs: number | null, allMs: number | null
@@ -99,11 +99,12 @@ export const page = {
   catalogReadyMs: undefined,
   firstLiveFrameMs: undefined,
   catalogueWarmup: undefined,
-  // The camera whose recordings are open, here or in another tab.
+  // The camera whose recordings are open in the window of the archive.
   archiveGroup: undefined,
   archiveLiveId: undefined,
   otherArchives: new Set(),
-  cardReview: undefined,
+  // The cards whose recordings are open. Each keeps its own recording until it returns to live.
+  cardReviews: new Set(),
   // The last request to start all cameras, and how long its pictures took.
   allStreams: undefined,
 };

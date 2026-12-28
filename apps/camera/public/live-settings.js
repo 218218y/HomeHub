@@ -66,7 +66,7 @@ export const settingsActions = {
       updateTile(camera);
       if (camera.soundEnabled && camera.live && !camera.archivePaused) camera.player?.resume();
     }
-    if (page.cardReview?.claimed) page.cardReview.setDefaultAudio(value);
+    for (const review of page.cardReviews) if (review.group !== undefined) review.setDefaultAudio(value);
     savePreferences();
   },
   volume(value) {

@@ -49,7 +49,7 @@ export function applyCatalogRows(cameras, sources, preview = false) {
     editor?.close(id);
     clearTimeout(camera.retryTimer);
     clearPlayback(camera);
-    if (page.cardReview?.camera === camera) closeCardReview();
+    closeCardReview(camera);
     void camera.fullscreen.close(false);
     camera.review?.dispose();
     camera.controlsLifetime.abort();
@@ -72,8 +72,7 @@ export function applyCatalogRows(cameras, sources, preview = false) {
     camera.go2rtcAvailable = go2rtcAvailable;
     camera.go2rtcConfigured = go2rtcConfigured;
     if (page.inventoryAvailable) {
-      if (page.cardReview?.camera === camera && (!features?.recordings || camera.features?.group !== features.group))
-        closeCardReview();
+      if (!features?.recordings || camera.features?.group !== features.group) closeCardReview(camera);
       camera.features = features;
       if (features?.power && !cameraPower.get(features.group)?.busy) {
         if (features.powerPending) cameraPower.set(features.group, { on: null });
@@ -102,7 +101,7 @@ function setCatalogPending(camera, pending) {
     camera.cancelMove();
     camera.talk.stop();
     archive.closeCamera(camera);
-    if (page.cardReview?.camera === camera) closeCardReview();
+    closeCardReview(camera);
     camera.controlOpening?.abort();
     void releaseControl(camera);
   }

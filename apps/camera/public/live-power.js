@@ -102,9 +102,9 @@ async function switchPower(camera, desired, expected) {
       return;
     changing = true;
     if (!desired) {
-      if (page.cardReview?.camera.features?.group === group) closeCardReview();
       for (const item of peers()) {
         archive.closeCamera(item);
+        closeCardReview(item);
         await item.recording.stop();
         setWanted(item, false);
       }

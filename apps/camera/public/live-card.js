@@ -133,9 +133,9 @@ function cardActions(camera) {
   const { id } = camera;
   return {
     approachTimeline() {
-      if (page.cardReview?.camera !== camera)
-        openCardReview(camera, camera.fullscreen.active, { passive: true })?.revealTimeline();
-      if (page.cardReview?.camera === camera) scheduleCatalogueRefresh(400);
+      if (!camera.review || !page.cardReviews.has(camera.review))
+        openCardReview(camera, camera.fullscreen.active)?.revealTimeline();
+      scheduleCatalogueRefresh(400);
     },
     toggleTimeline() {
       openCardReview(camera, camera.fullscreen.active)?.toggleTimeline();

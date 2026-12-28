@@ -12,11 +12,6 @@ function announce() {
   channel?.postMessage({ owner, groups, group: groups[0] });
 }
 
-/** @param {string | undefined} next */
-export function claimArchive(next) {
-  claimArchives(next ? [next] : []);
-}
-
 /** @param {string[]} next */
 export function claimArchives(next) {
   const unique = [...new Set(next)].sort();
@@ -41,7 +36,7 @@ export function watchArchives(changed) {
   }
   channel.addEventListener('message', ({ data }) => {
     if (!data || typeof data.owner !== 'string') return;
-    const claimed = (Array.isArray(data.groups) ? data.groups.slice(0, 12) : [data.group]).filter(
+    const claimed = (Array.isArray(data.groups) ? data.groups.slice(0, 64) : [data.group]).filter(
       /** @param {unknown} group @returns {group is string} */
       group => typeof group === 'string' && /^[a-f0-9]{24}$/.test(group),
     );
@@ -55,4 +50,4 @@ export function watchArchives(changed) {
 channel?.addEventListener('message', ({ data }) => {
   if (data?.discover === true && groups.length) announce();
 });
-window.addEventListener('pagehide', () => claimArchive(undefined));
+window.addEventListener('pagehide', () => claimArchives([]));
