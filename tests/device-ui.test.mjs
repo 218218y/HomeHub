@@ -16,6 +16,7 @@ import {
   lightSummary,
   profileAction,
   toneColor,
+  valueAt,
 } from '../apps/lighting/web/light.ts';
 import { nearTime, scheduleLight } from '../apps/lighting/web/schedule-action.ts';
 import { withoutManifest } from '../platform/gateway-proxy.mts';
@@ -209,6 +210,10 @@ test('A lamp is drawn in the colours that it reports, and a profile keeps one ki
   for (let kelvin = 2700; kelvin < 6500; kelvin += 100) assert.ok(blue(kelvin) <= blue(kelvin + 100), String(kelvin));
   assert.equal(kelvinColor(2000), kelvinColor(2700));
   assert.equal(kelvinColor(9000), kelvinColor(6500));
+  // A press on a slider: the ends are reached half a thumb before the edge, and every value is a step.
+  const level = at => valueAt(at, 228, 28, { min: 1, max: 100, step: 1 });
+  assert.deepEqual([-5, 14, 114, 214, 300].map(level), [1, 1, 51, 100, 100]);
+  assert.equal(valueAt(101, 226, 26, { min: 2700, max: 6500, step: 50 }) % 50, 0);
 
   const reported = { ambient_power: true, ambient_rgb: 0xff0000, ambient_kelvin: 4000, ambient_hue: 220 };
   assert.deepEqual(
@@ -416,6 +421,30 @@ async function answerQuestion(page, question, answer) {
   await dialog.waitFor({ state: 'hidden' });
 }
 
+/** Marks, saves and deletes a profile in the page as the gateway shows it. */
+async function keepLightingProfile(page, actions) {
+  await page.getByRole('button', { name: 'פרופילים', exact: true }).click();
+  const card = page.getByRole('article', { name: profile.name });
+  const last = async (method, path) => {
+    await page
+      .locator('#notice')
+      .getByText(/נשמר|עודכן|נמחק/)
+      .waitFor();
+    assert.deepEqual([actions.at(-1).method, actions.at(-1).path], [method, '/api/lighting/profiles' + path]);
+    await page.locator('#notice').getByRole('button').click();
+    await page.locator('#notice').waitFor({ state: 'detached' });
+  };
+  await card.getByRole('button', { name: profile.favorite ? 'הסר ממועדפים' : 'הוסף למועדפים' }).click();
+  await last('PATCH', '/' + profile.id);
+  assert.equal(actions.at(-1).body.favorite, !profile.favorite);
+  await page.getByRole('textbox', { name: 'שמירת המצב הנוכחי' }).fill('ערב חדש');
+  await page.getByRole('button', { name: 'שמור מצב' }).click();
+  await last('POST', '/capture');
+  await card.getByRole('button', { name: 'מחק', exact: true }).click();
+  await answerQuestion(page, 'למחוק את הפרופיל ״' + profile.name + '״?', 'אישור');
+  await last('DELETE', '/' + profile.id);
+}
+
 /** Refuses to delete a schedule, and then deletes it. The page may be a frame of another page. */
 async function deleteLightingSchedule(page, actions) {
   const [item] = lightingRules;
@@ -449,12 +478,18 @@ async function exerciseLighting(page, actions) {
   const chosen = Number(await level.inputValue());
   // The page is the built one: the build may drop a colour that the source has.
   const bar = await level.evaluate(element => {
-    const { backgroundImage, backgroundColor, backgroundSize } = getComputedStyle(element);
-    return { backgroundImage, backgroundColor, backgroundSize };
+    const groove = element.parentElement;
+    const drawn = groove.querySelector('.level');
+    return {
+      image: getComputedStyle(drawn).backgroundImage,
+      rest: getComputedStyle(groove).backgroundColor,
+      part: drawn.getBoundingClientRect().right - groove.getBoundingClientRect().left,
+      width: groove.clientWidth,
+    };
   });
-  assert.match(bar.backgroundImage, /^linear-gradient/, 'the chosen level is drawn');
-  assert.notEqual(bar.backgroundColor, 'rgba(0, 0, 0, 0)', 'the rest of the level is drawn');
-  assert.notEqual(bar.backgroundSize, 'auto', 'the drawn part follows the level');
+  assert.match(bar.image, /^linear-gradient/, 'the chosen level is drawn');
+  assert.notEqual(bar.rest, 'rgba(0, 0, 0, 0)', 'the rest of the level is drawn');
+  assert.ok(Math.abs(bar.part / bar.width - chosen / 100) < 0.05, 'the bar ends at the chosen level');
   assert.ok(chosen > 70 && chosen < 90, 'the pull reached ' + chosen);
   await page.locator('.stage').getByText(`ראשית ${chosen}%`, { exact: false }).waitFor();
   assert.equal(actions.length, before, 'nothing is sent while the slider is held');
@@ -464,6 +499,20 @@ async function exerciseLighting(page, actions) {
     actions.slice(before).map(({ body }) => body),
     [{ main_brightness: chosen, transition_ms: 0 }],
   );
+  // Under the mouse the slider names the level that a press there gives, and the press gives it.
+  const pointed = page.locator('.pointed');
+  for (const part of [0.02, 0.37, 0.9]) {
+    await page.mouse.move(track.x + track.width * part, track.y + track.height / 2);
+    const named = Number((await pointed.textContent()).replace('%', ''));
+    await page.mouse.down();
+    await pointed.waitFor({ state: 'detached' });
+    assert.equal(Number(await level.inputValue()), named, 'the press gives the level that was named');
+    await page.mouse.up();
+    await page.locator('#notice').getByText('מצב התאורה אומת').waitFor();
+    assert.deepEqual(actions.at(-1).body, { main_brightness: named, transition_ms: 0 });
+  }
+  await page.mouse.move(0, 0);
+  await pointed.waitFor({ state: 'detached' });
   await button('תאורת לילה').click();
   await page.locator('#notice').getByText('מצב התאורה אומת').waitFor();
   assert.equal(actions.at(-1).body.main_night, true);
@@ -863,9 +912,8 @@ test(
                 await assertPrimaryContrast(page, power);
                 await profiles.click();
                 const newProfile = page.getByRole('button', { name: 'פרופיל חדש', exact: true });
-                // Mounted HTTPS intentionally makes profile editing read-only.
-                if (!https) await assertPrimaryContrast(page, newProfile);
-                else assert.equal(await newProfile.isDisabled(), true);
+                // Whoever controls the lamp keeps its profiles from every address.
+                await assertPrimaryContrast(page, newProfile);
                 await control.click();
               }
               await header.getByRole('button', { name: 'מצב בהיר' }).click();
@@ -930,6 +978,7 @@ test(
                 const frame = page.frameLocator('iframe');
                 await frame.getByRole('button', { name: 'תזמונים', exact: true }).click();
                 await deleteLightingSchedule(frame, actions);
+                await keepLightingProfile(frame, actions);
               }
             }
             assert.deepEqual(errors, []);

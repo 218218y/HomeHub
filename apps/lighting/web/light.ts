@@ -48,6 +48,17 @@ export function toneColor(hue: number, saturation: number): number {
   return packed([part(5), part(3), part(1)]);
 }
 
+/** The value that a slider takes from a press at a place on it. Its thumb stays inside, so the ends are half a thumb in. */
+export function valueAt(
+  at: number,
+  width: number,
+  thumb: number,
+  { min, max, step }: { min: number; max: number; step: number },
+): number {
+  const part = Math.min(1, Math.max(0, (at - thumb / 2) / (width - thumb)));
+  return min + Math.round((part * (max - min)) / step) * step;
+}
+
 export function colorTone(color: number): { hue: number; saturation: number } {
   const [r, g, b] = channels(color);
   const most = Math.max(r, g, b);
@@ -92,6 +103,14 @@ export function changedLight(light: LampState, change: Action): LampState {
   return { ...light, ...change, ...(mode && { ambient_mode: mode }) };
 }
 
+/** A deeper shade of a light, for a bar that stands on a surface in the colour of that same light. */
+export function barColor(color: number): number {
+  const { hue, saturation } = colorTone(color);
+  return packed(
+    channels(toneColor(hue, saturation + (100 - saturation) * 0.34)).map(part => Math.round(part * 0.95)) as Rgb,
+  );
+}
+
 /** Low light is still seen as light, so its picture never fades to nothing. */
 const level = (on: boolean | undefined, brightness = 60) => (on ? 0.5 + brightness / 200 : 0);
 
@@ -99,6 +118,8 @@ const level = (on: boolean | undefined, brightness = 60) => (on ? 0.5 + brightne
 export const lightStyle = (light: LampState) => ({
   '--lamp-main': css(mainColor(light)),
   '--lamp-main-level': level(light.main_power, light.main_night ? 1 : light.main_brightness),
+  '--lamp-main-bar': css(barColor(mainColor(light))),
+  '--lamp-halo-bar': css(barColor(haloColor(light))),
   '--lamp-halo': css(haloColor(light)),
   '--lamp-halo-level': level(light.ambient_power, light.ambient_brightness),
 });

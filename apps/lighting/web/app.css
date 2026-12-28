@@ -71,10 +71,12 @@ main { width: var(--header-width); margin: 0 auto; padding-block: 16px 40px; }
    lights are registered, so that they pass from one colour to the next as the lamp itself does. */
 @property --lamp-main { syntax: '<color>'; inherits: true; initial-value: #ffdcb4; }
 @property --lamp-halo { syntax: '<color>'; inherits: true; initial-value: #e6a040; }
+@property --lamp-main-bar { syntax: '<color>'; inherits: true; initial-value: #f2b070; }
+@property --lamp-halo-bar { syntax: '<color>'; inherits: true; initial-value: #f2a050; }
 @property --lamp-main-level { syntax: '<number>'; inherits: true; initial-value: 0; }
 @property --swatch { syntax: '<color>'; inherits: true; initial-value: transparent; }
 @property --lamp-halo-level { syntax: '<number>'; inherits: true; initial-value: 0; }
-.lamp, .light-card { transition: --lamp-main .3s ease, --lamp-halo .3s ease, --lamp-main-level .3s ease, --lamp-halo-level .3s ease; }
+.lamp, .light-card { transition: --lamp-main .3s ease, --lamp-halo .3s ease, --lamp-main-bar .3s ease, --lamp-halo-bar .3s ease, --lamp-main-level .3s ease, --lamp-halo-level .3s ease; }
 .lamp { position: relative; isolation: isolate; display: grid; place-items: center; width: 100%; min-width: 0; container-type: inline-size; }
 .lamp > * { grid-area: 1 / 1; }
 .lamp-disc {
@@ -147,12 +149,12 @@ main { width: var(--header-width); margin: 0 auto; padding-block: 16px 40px; }
 
 /* One light: its surface has the colour that the light gives. */
 .light-card {
-  --light: var(--lamp-main); --light-level: var(--lamp-main-level);
+  --light: var(--lamp-main); --light-bar: var(--lamp-main-bar); --light-level: var(--lamp-main-level);
   --light-line: light-dark(#4a2f1524, #ffffff24);
   position: relative; isolation: isolate; display: grid; align-content: start; gap: 16px; min-width: 0; padding: 18px;
   border: 1px solid color-mix(in srgb, var(--light) 30%, var(--edge)); border-radius: var(--radius-5xl); background: var(--surface); box-shadow: var(--shadow); overflow: hidden;
 }
-.light-card[data-light="halo"] { --light: var(--lamp-halo); --light-level: var(--lamp-halo-level); }
+.light-card[data-light="halo"] { --light: var(--lamp-halo); --light-bar: var(--lamp-halo-bar); --light-level: var(--lamp-halo-level); }
 .light-card::before {
   content: ''; position: absolute; z-index: -1; inset: 0; opacity: calc(var(--light-level) * .62); pointer-events: none;
   background: radial-gradient(120% 90% at 12% -10%, var(--light), transparent 78%);
@@ -169,33 +171,42 @@ main { width: var(--header-width); margin: 0 auto; padding-block: 16px 40px; }
 .power[aria-pressed="true"] { border-color: transparent; background: var(--accent); color: var(--on-accent); }
 .power:hover:not(:disabled) { box-shadow: 0 0 0 4px light-dark(#8e4a1824, #ffd29529); }
 
-/* A slider that is as thick as a finger. The browser moves it, so the keyboard and a scrolling page work as usual. */
-.track { display: grid; gap: 6px; min-width: 0; --part: 0; }
+/* A slider that is as thick as a finger (Track.tsx). The browser moves it, so the keyboard and a scrolling page work as usual. */
+.track { display: grid; gap: 6px; min-width: 0; }
 .track-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: var(--text-md); font-weight: var(--weight-semibold); }
 .track output { direction: ltr; font-variant-numeric: tabular-nums; }
 .track[data-look="level"] output { font-size: 30px; line-height: 1; letter-spacing: -.03em; font-weight: var(--weight-bold); }
-.track input {
-  --thumb: 26px; --track: var(--raised);
-  appearance: none; width: 100%; height: 30px; min-height: 0; margin: 0; padding: 0; overflow: hidden;
-  border: 1px solid var(--light-line, var(--edge)); border-radius: var(--radius-pill); background: var(--track); cursor: pointer; touch-action: pan-y;
+.groove { --thumb: 26px; --part: 0; position: relative; display: block; height: 30px; border-radius: var(--radius-pill); box-shadow: inset 0 0 0 1px var(--light-line, var(--edge)); }
+.groove input {
+  appearance: none; position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; margin: 0; padding: 0;
+  border: 0; border-radius: inherit; background: transparent; cursor: pointer; touch-action: pan-y;
 }
-.track input::-webkit-slider-runnable-track { height: 100%; }
-.track input::-webkit-slider-thumb {
-  appearance: none; width: var(--thumb); height: 100%; border: 4px solid #fff; border-radius: var(--radius-pill); background: transparent; box-shadow: 0 0 0 1px #00000033, 0 1px 5px #00000059;
+.groove input::-webkit-slider-runnable-track { height: 100%; }
+.groove input::-webkit-slider-thumb { appearance: none; width: var(--thumb); height: 100%; border: 4px solid #fff; border-radius: var(--radius-pill); background: transparent; box-shadow: 0 0 0 1px #00000033, 0 1px 5px #00000059; }
+.groove input::-moz-range-thumb { box-sizing: border-box; width: var(--thumb); height: 100%; border: 4px solid #fff; border-radius: var(--radius-pill); background: transparent; box-shadow: 0 0 0 1px #00000033; }
+.track[data-look="white"] .groove { background: linear-gradient(90deg, #ffb469, #ffd2a1 21%, #ffeeda 47%, #f6f5ff 74%, #d5e4ff); }
+.track[data-look="hue"] .groove { background: linear-gradient(90deg, #f33, #ff3 17%, #3f3 33%, #3ff 50%, #33f 67%, #f3f 83%, #f33); }
+.track[data-look="saturation"] .groove { background: linear-gradient(90deg, #fff, var(--tone, #f33)); }
+/* The level: a bar of light in a groove. Its handle is the small white line near the end of the bar. */
+.track[data-look="level"] .groove {
+  height: 58px; border-radius: var(--radius-4xl); background: light-dark(#fffdf9, #0f0c0a);
+  box-shadow: inset 0 0 0 1px light-dark(#4a2f1533, #ffffff29), inset 0 2px 6px light-dark(#4a2f151f, #00000080);
 }
-.track input::-moz-range-thumb { width: var(--thumb); height: 100%; border: 4px solid #fff; border-radius: var(--radius-pill); background: transparent; box-shadow: 0 0 0 1px #00000033; }
-.track[data-look="level"] input {
-  --thumb: 22px; height: 58px; border-radius: var(--radius-4xl);
-  --edge-of-light: calc(var(--part) * (100% - 22px) + 22px);
-  background: linear-gradient(90deg, color-mix(in srgb, var(--light, var(--accent)) 58%, light-dark(#fff, #2a2019)), var(--light, var(--accent))) 0 / var(--edge-of-light) 100% no-repeat, light-dark(#5a3a1a14, #ffffff14);
+.level {
+  position: absolute; inset-block: 5px; left: 5px; width: calc(var(--part) * (100% - var(--thumb)) + var(--thumb) - 10px); border-radius: var(--radius-3xl);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--light-bar, var(--accent)) 62%, light-dark(#fff, #2a2019)), var(--light-bar, var(--accent))); box-shadow: 0 1px 4px light-dark(#4a2f1533, #00000080);
 }
-.track[data-look="level"] input::-webkit-slider-thumb { border: 0; border-radius: 0; box-shadow: none; background: linear-gradient(light-dark(#4a2f15, #fff), light-dark(#4a2f15, #fff)) 60% 50% / 4px 24px no-repeat; }
-.track[data-look="level"] input::-moz-range-thumb { border: 0; border-radius: 0; box-shadow: none; background: linear-gradient(light-dark(#4a2f15, #fff), light-dark(#4a2f15, #fff)) 60% 50% / 4px 24px no-repeat; }
-.track[data-look="white"] input { --track: linear-gradient(90deg, #ffb469, #ffd2a1 21%, #ffeeda 47%, #f6f5ff 74%, #d5e4ff); }
-.track[data-look="hue"] input { --track: linear-gradient(90deg, #f33, #ff3 17%, #3f3 33%, #3ff 50%, #33f 67%, #f3f 83%, #f33); }
-.track[data-look="saturation"] input { --track: linear-gradient(90deg, #fff, var(--tone, #f33)); }
+.track[data-look="level"] input::-webkit-slider-thumb { border: solid transparent; border-width: 17px 11px; border-radius: calc(11px + var(--radius-xs)) / calc(17px + var(--radius-xs)); background: linear-gradient(#fff, #fff) padding-box; box-shadow: none; filter: drop-shadow(0 1px 2px #0000006b); }
+.track[data-look="level"] input::-moz-range-thumb { border: solid transparent; border-width: 17px 11px; border-radius: calc(11px + var(--radius-xs)) / calc(17px + var(--radius-xs)); background: linear-gradient(#fff, #fff) padding-box; box-shadow: none; }
 .track[data-known="false"] input::-webkit-slider-thumb { opacity: 0; }
-.track[data-known="false"][data-look="level"] input { background: var(--raised); }
+/* What a press at the place of the mouse gives. */
+.pointed { position: absolute; z-index: 1; inset-block: 0; width: 0; border-inline-start: 2px dotted light-dark(#2b1c1080, #ffffff99); pointer-events: none; }
+.pointed > span {
+  position: absolute; bottom: calc(100% + 5px); left: 0; transform: translateX(-50%); padding: 4px 9px; border-radius: var(--radius-lg); background: light-dark(#33261b, #fff4e6); color: light-dark(#fffaf3, #2a1a0c);
+  box-shadow: 0 3px 10px #00000040; font-size: var(--text-md); font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; line-height: 1.2; white-space: nowrap;
+}
+.track[data-look="level"] .pointed > span { bottom: auto; top: 50%; left: 9px; transform: translateY(-50%); }
+.track[data-look="level"] .pointed[data-side="before"] > span { left: auto; right: 11px; }
 /* A light that is off keeps its values in sight, without their colour. */
 .light-card[data-on="false"] { border-color: var(--edge); }
 .light-card[data-on="false"] :is(.track, .choice, .whites, .halo-color) { filter: saturate(.25); opacity: .55; }
