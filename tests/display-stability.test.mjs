@@ -1641,11 +1641,12 @@ test(
 );
 
 test(
-  'The remote desktop button of the framed home page opens the application on Android and downloads a connection on Windows',
+  'The remote desktop button of the framed home page opens the application of the device, and offers a file beside it',
   { timeout: 40000 },
   async t => {
     const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
     const { connectionFile, connectionLink } = await import('../platform/remote-desktop.mjs');
+    const { homeSettings } = await import('../platform/home-settings.mts');
     const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
     t.after(() => browser.close());
     const computer = 'home-remote.example.test';
@@ -1681,20 +1682,21 @@ test(
     await phone.frame.getByRole('button', { name: label }).click();
     await phone.page.waitForFunction(() => window.opened.length);
     assert.deepEqual(await phone.opened(), [connectionLink(computer, 'android')]);
-    await phone.frame.getByText(computer, { exact: false }).waitFor();
+    await phone.frame.getByText(homeSettings.homeComputer, { exact: false }).waitFor();
     assert.equal(
       await inner.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
       true,
     );
     const windows = await open();
+    await windows.frame.getByRole('button', { name: label }).click();
+    await windows.page.waitForFunction(() => window.opened.length);
+    assert.deepEqual(await windows.opened(), [connectionLink(computer, 'windows')]);
     const [download] = await Promise.all([
       windows.page.waitForEvent('download'),
-      windows.frame.getByRole('button', { name: label }).click(),
+      windows.frame.getByRole('button', { name: 'הורדת קובץ חיבור' }).click(),
     ]);
     assert.equal(download.suggestedFilename(), 'HomeHub.rdp');
-    assert.equal(await readFile(await download.path(), 'utf8'), connectionFile(computer));
-    assert.deepEqual(await windows.opened(), []);
-    assert.equal(await windows.frame.getByRole('button', { name: 'הורדת קובץ חיבור' }).isHidden(), true);
+    assert.equal(await readFile(await download.path(), 'utf8'), connectionFile(homeSettings.homeComputer));
   },
 );
 

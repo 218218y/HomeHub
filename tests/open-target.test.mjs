@@ -131,13 +131,21 @@ test('the pin is one word per computer; auto removes it and anything unreadable 
 });
 
 test('the addresses of the home are canonical HTTPS origins, and nothing else is accepted', () => {
-  const valid = { format: 1, site: 'https://home.example.com', cloudProject: `https://${'a'.repeat(20)}.supabase.co` };
-  assert.deepEqual(parseHomeSettings(valid), { site: valid.site, cloudProject: valid.cloudProject });
+  const addresses = {
+    site: 'https://home.example.com',
+    homeComputer: 'home-remote.example.com',
+    cloudProject: `https://${'a'.repeat(20)}.supabase.co`,
+  };
+  const valid = { format: 1, ...addresses };
+  assert.deepEqual(parseHomeSettings(valid), addresses);
   for (const change of [
     { format: 2 },
     { site: 'http://home.example.com' },
     { site: 'https://home.example.com/path' },
     { site: undefined },
+    { homeComputer: undefined },
+    { homeComputer: 'home-remote.example.com:3389' },
+    { homeComputer: 'home /admin' },
     { cloudProject: 'https://project.example.com' },
     { cloudProject: valid.cloudProject + '/' },
     { key: 'secret' },

@@ -1,19 +1,23 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { httpsOrigin } from './cloud-origin.mts';
 import { projectOrigin } from './cluster/project-transport.mts';
+import { isComputerName } from './remote-desktop.mjs';
 
 export interface HomeSettings {
   /** The site that a computer opens when its gateway names no other. */
   readonly site: string;
+  /** The Tailscale name of the home computer, whose screen the home page opens. */
+  readonly homeComputer: string;
   /** The cloud project of this home. Dreame runs across computers are allowed on it alone. */
   readonly cloudProject: string;
 }
 
 export function parseHomeSettings(input: unknown): HomeSettings {
   if (typeof input !== 'object' || input === null) throw new Error('Invalid home settings');
-  const { format, site, cloudProject, ...unknown } = input as Record<string, unknown>;
+  const { format, site, homeComputer, cloudProject, ...unknown } = input as Record<string, unknown>;
   if (format !== 1 || Object.keys(unknown).length) throw new Error('Unknown home settings format');
-  return { site: httpsOrigin(site).origin, cloudProject: projectOrigin(cloudProject) };
+  if (!isComputerName(homeComputer)) throw new Error('Invalid home computer name');
+  return { site: httpsOrigin(site).origin, homeComputer, cloudProject: projectOrigin(cloudProject) };
 }
 
 // The build puts config/home.json beside this module; a source checkout reads it where it is.

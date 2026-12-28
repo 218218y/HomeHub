@@ -1,3 +1,5 @@
+import { homeSettings } from './home-settings.mts';
+
 const page =
   '<!doctype html><html lang="he" dir="rtl" data-presentation="portal"><head><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width,initial-scale=1"><title>מרכז הבית</title>' +
@@ -41,7 +43,10 @@ export function portalPage(cloudOrigin: string | undefined, releaseId: string | 
     '</head>',
     '<meta name="homehub-gateway-scope" content="' + (scopes[scope ?? 'lan'] ?? 'lan') + '"></head>',
   );
-  return body;
+  return body.replace(
+    '</head>',
+    '<meta name="homehub-home-computer" content="' + homeSettings.homeComputer + '"></head>',
+  );
 }
 
 export const style =
@@ -82,7 +87,8 @@ if (presentation) {
 const login = document.querySelector('#login');
 const loginHelp = document.querySelector('#login-help');
 const manage = document.querySelector('#manage');
-const remoteDesktop = createRemoteDesktop({ window, document, scope, cloudOrigin });
+const homeComputer = document.querySelector('meta[name="homehub-home-computer"]')?.content;
+const remoteDesktop = createRemoteDesktop({ window, document, computer: homeComputer, cloudOrigin });
 const logout = document.querySelector('#logout');
 const notice = document.querySelector('#notice');
 const apps = document.querySelector('#apps');

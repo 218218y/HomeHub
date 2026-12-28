@@ -28,6 +28,7 @@ import { cloudOrigins, cloudFramePolicy } from '../platform/cloud-origin.mts';
 import { buildCloudWeb } from '../scripts/build-cloud-web.mts';
 import { withoutManifest } from '../platform/gateway-proxy.mts';
 import { listenGateway } from '../platform/gateway.mts';
+import { homeSettings } from '../platform/home-settings.mts';
 import { connectionLink, deviceKind } from '../platform/remote-desktop.mjs';
 import { appPolicy } from '../platform/gateway-policy.mts';
 import { gatewayBinding } from '../platform/gateway-network.mts';
@@ -1316,12 +1317,7 @@ async function loadCloudSite({
   });
   const frameFrom = () => ({
     ...placeholderFrom(),
-    contentWindow: {
-      sent: [],
-      postMessage(data, origin) {
-        this.sent.push([JSON.parse(JSON.stringify(data)), origin]);
-      },
-    },
+    contentWindow: {},
     cloneNode() {
       return frameFrom();
     },
@@ -1877,10 +1873,9 @@ test('Cloud site honors a fixed path, keeps choices for the visit without storag
   assert.equal(foreign.calls.length, 0);
 });
 
-test('Cloud site names the home computer to the connected page and opens its screen only on a click there', async () => {
+test('Cloud site opens the screen of the home computer only on a click in the connected page', async () => {
   const userAgent = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36';
   const ask = { type: 'homehub:remote-desktop', version: 1 };
-  const named = origin => [{ type: 'homehub:home-computer', version: 1, name: 'home-remote.example.test' }, origin];
   const gateways = {
     local: 'https://home-lan.example.test:38739',
     remote: 'https://home-remote.example.test:38739',
@@ -1895,7 +1890,6 @@ test('Cloud site names the home computer to the connected page and opens its scr
     // The home page is loaded again on the way back from an application.
     site.ready(path);
     const { contentWindow } = site.elements.gateway;
-    assert.deepEqual(contentWindow.sent, [named(gateways[path]), named(gateways[path])]);
     site.window.listeners.message({ origin: 'https://evil.example', source: contentWindow, data: ask });
     site.window.listeners.message({ origin: gateways[path], source: {}, data: ask });
     site.ready(path, { ...ask, version: 2 });
@@ -1913,7 +1907,6 @@ test('Cloud site names the home computer to the connected page and opens its scr
   await single.settle();
   single.ready('local');
   single.ready('local', ask);
-  assert.deepEqual(single.elements.gateway.contentWindow.sent, []);
   assert.equal(single.location.href, undefined);
 });
 
@@ -2267,6 +2260,9 @@ test('Default cloud site configuration is present in source and matches the depl
     preferredOrder: ['remote', 'local'],
     localHome: 'http://127.0.0.1:38732/',
   });
+  // The installation and the gateway page name the same computer as the site.
+  assert.equal(homeSettings.site, config.cloudOrigin);
+  assert.equal(homeSettings.homeComputer, new URL(config.gateways.remote).hostname);
 });
 
 test('Cloud build validates the preferred path order and the local Hub address and publishes them to the site', async t => {
@@ -2834,6 +2830,7 @@ test('A refused login says whose key is needed and how to make another', async (
     assert.match(page, /lan-account set household control all/);
     assert.match(page, /<a id="manage"[^>]* aria-label="ניהול מערכת"[^>]* hidden>/);
     assert.match(page, /<button id="remote-desktop"[^>]* aria-label="שליטה מרחוק במחשב הבית"[^>]* hidden>/);
+    assert.ok(page.includes('<meta name="homehub-home-computer" content="' + homeSettings.homeComputer + '">'));
   }
   const views = [];
   let code = 401;

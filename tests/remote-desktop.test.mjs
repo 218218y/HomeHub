@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import test from 'node:test';
 import { connectionFile, connectionLink, createRemoteDesktop, deviceKind } from '../platform/remote-desktop.mjs';
 
@@ -18,9 +21,11 @@ test('Each device gets what its Remote Desktop application opens', () => {
     'intent://full%20address=s%3Ahome-remote.example.test%3A3389#Intent;scheme=rdp;package=com.microsoft.rdc.androidx;end',
   );
   const link = connectionLink(computer, 'other');
+  assert.equal(connectionLink(computer, 'windows'), 'homehub-remote-desktop:connect');
   assert.equal(link, 'rdp://full%20address=s%3Ahome-remote.example.test%3A3389');
   assert.equal(decodeURIComponent(link), 'rdp://full address=s:home-remote.example.test:3389');
-  for (const device of ['android', 'other']) assert.ok(URL.canParse(connectionLink(computer, device)), device);
+  for (const device of ['windows', 'android', 'other'])
+    assert.ok(URL.canParse(connectionLink(computer, device)), device);
   const file = connectionFile(computer);
   assert.match(file, /^full address:s:home-remote\.example\.test:3389\r\n/);
   assert.match(file, /\r\nauthentication level:i:2\r\nenablecredsspsupport:i:1\r\n/);
@@ -32,7 +37,49 @@ test('Each device gets what its Remote Desktop application opens', () => {
   }
 });
 
-function openPage({ device = 'windows', scope = 'tailnet', framed = false, cloud = cloudOrigin } = {}) {
+test(
+  'The installed Windows link always opens the home computer and ignores what is written in it',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    const script = `$ErrorActionPreference = 'Stop'
+      . $env:HOMEHUB_COMMON_SCRIPT
+      $parent = 'HKCU:\\Software\\HomeHub-Test-' + [guid]::NewGuid().ToString('N')
+      try {
+        $key = "$parent\\link"
+        # An update registers it again, also for another computer.
+        RegisterHomeHubRemoteDesktop $key 'old.example.test'
+        RegisterHomeHubRemoteDesktop $key '${computer}'
+        $refused = @(foreach ($name in '', 'a b', 'a" /shadow:1 "', '-a', "a\`n", '%1') {
+          try { RegisterHomeHubRemoteDesktop $key $name } catch { 'refused' }
+        }).Count
+        $item = Get-Item -LiteralPath $key
+        @{
+          scheme = Split-Path -Leaf $RemoteDesktopLink
+          name = $item.GetValue('')
+          protocol = $item.GetValue('URL Protocol')
+          command = (Get-Item -LiteralPath "$key\\shell\\open\\command").GetValue('')
+          system = Join-Path $env:SystemRoot 'System32'
+          refused = $refused
+        } | ConvertTo-Json -Compress
+      } finally { if (Test-Path -LiteralPath $parent) { Remove-Item -LiteralPath $parent -Recurse -Force } }`;
+    const common = fileURLToPath(new URL('../scripts/Common.ps1', import.meta.url));
+    const { stdout } = await promisify(execFile)(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      { env: { ...process.env, HOMEHUB_COMMON_SCRIPT: common }, windowsHide: true, timeout: 60000 },
+    );
+    const { system, ...link } = JSON.parse(stdout);
+    assert.deepEqual(link, {
+      scheme: new URL(connectionLink(computer, 'windows')).protocol.slice(0, -1),
+      name: 'URL:HomeHub remote desktop',
+      protocol: '',
+      command: `"${system}\\mstsc.exe" /v:${computer}:3389`,
+      refused: 6,
+    });
+  },
+);
+
+function openPage({ device = 'windows', name = computer, framed = false } = {}) {
   const element = hidden => ({
     hidden,
     textContent: '',
@@ -52,7 +99,7 @@ function openPage({ device = 'windows', scope = 'tailnet', framed = false, cloud
   const window = {
     ...element(false),
     navigator: { userAgent: agents[device] },
-    location: { hostname: computer, href: 'https://' + computer + ':38739/' },
+    location: { href: 'https://' + computer + ':38739/' },
   };
   window.parent = framed ? { postMessage: (...message) => sent.push(message) } : window;
   const document = {
@@ -63,15 +110,12 @@ function openPage({ device = 'windows', scope = 'tailnet', framed = false, cloud
       },
     }),
   };
-  const remote = createRemoteDesktop({ window, document, scope, cloudOrigin: cloud });
-  const tell = (name, { origin = cloudOrigin, source = window.parent, version = 1 } = {}) =>
-    window.listeners.message({ origin, source, data: { type: 'homehub:home-computer', version, name } });
+  const remote = createRemoteDesktop({ window, document, computer: name, cloudOrigin });
   return {
     remote,
     window,
     sent,
     downloads,
-    tell,
     button: nodes['#remote-desktop'],
     help: nodes['#remote-desktop-help'],
     text: nodes['#remote-desktop-text'],
@@ -79,56 +123,44 @@ function openPage({ device = 'windows', scope = 'tailnet', framed = false, cloud
   };
 }
 
-test('The button appears only for an allowed account that knows the home computer', t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const direct = openPage();
-  assert.equal(direct.button.hidden, true);
-  direct.remote.allow(true);
-  assert.equal(direct.button.hidden, false);
-  direct.button.listeners.click();
-  assert.equal(direct.help.hidden, false);
-  direct.remote.allow(false);
-  assert.deepEqual([direct.button.hidden, direct.help.hidden], [true, true], 'signing out removes both');
-  // The gateway of another computer, opened without the site, does not know which one is the home computer.
-  const own = openPage({ scope: 'this-pc' });
-  own.remote.allow(true);
-  assert.equal(own.button.hidden, true);
-  const framed = openPage({ scope: 'this-pc', framed: true });
-  framed.remote.allow(true);
-  for (const [name, message] of [
-    [computer, { origin: 'https://evil.example' }],
-    [computer, { source: {} }],
-    [computer, { version: 2 }],
-    ['evil.example/x', {}],
-  ]) {
-    framed.tell(name, message);
-    assert.equal(framed.button.hidden, true);
+test('The button appears only for an allowed account, on a page that names the home computer', () => {
+  const page = openPage();
+  assert.equal(page.button.hidden, true);
+  page.remote.allow(true);
+  assert.equal(page.button.hidden, false);
+  page.button.listeners.click();
+  assert.equal(page.help.hidden, false);
+  page.remote.allow(false);
+  assert.deepEqual([page.button.hidden, page.help.hidden], [true, true], 'signing out removes both');
+  for (const name of [null, '', 'evil.example/x']) {
+    const unnamed = openPage({ name });
+    unnamed.remote.allow(true);
+    assert.equal(unnamed.button.hidden, true);
   }
-  framed.tell(computer);
-  assert.equal(framed.button.hidden, false);
 });
 
-test('A click opens the connection by itself, or asks the site when the page is inside it', t => {
+test('A click opens the application, or asks the site when the page is inside it, and downloads nothing', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const windows = openPage({ framed: true });
-  windows.remote.allow(true);
-  windows.tell(computer);
-  windows.button.listeners.click();
-  assert.deepEqual([windows.downloads, windows.sent], [['HomeHub.rdp'], []]);
-  assert.equal(windows.file.hidden, true);
+  for (const device of ['windows', 'android', 'other']) {
+    const direct = openPage({ device });
+    direct.remote.allow(true);
+    direct.button.listeners.click();
+    assert.equal(direct.window.location.href, connectionLink(computer, device));
+    const framed = openPage({ device, framed: true });
+    framed.remote.allow(true);
+    const before = framed.window.location.href;
+    framed.button.listeners.click();
+    assert.equal(framed.window.location.href, before);
+    assert.deepEqual(framed.sent, [[{ type: 'homehub:remote-desktop', version: 1 }, cloudOrigin]]);
+    // The file remains for a computer without HomeHub, and for the application on a phone.
+    for (const page of [direct, framed]) {
+      assert.deepEqual(page.downloads, []);
+      page.file.listeners.click();
+      assert.deepEqual(page.downloads, ['HomeHub.rdp']);
+    }
+  }
   const phone = openPage({ device: 'android' });
   phone.remote.allow(true);
   phone.button.listeners.click();
-  assert.equal(phone.window.location.href, connectionLink(computer, 'android'));
   assert.ok(phone.text.textContent.includes(computer), 'the address can be typed by hand');
-  assert.deepEqual([phone.file.hidden, phone.downloads], [false, []]);
-  phone.file.listeners.click();
-  assert.deepEqual(phone.downloads, ['HomeHub.rdp']);
-  const tablet = openPage({ device: 'android', framed: true });
-  tablet.remote.allow(true);
-  tablet.tell(computer);
-  const before = tablet.window.location.href;
-  tablet.button.listeners.click();
-  assert.equal(tablet.window.location.href, before);
-  assert.deepEqual(tablet.sent, [[{ type: 'homehub:remote-desktop', version: 1 }, cloudOrigin]]);
 });
