@@ -347,7 +347,7 @@ const qualityJobNames = [
   'python-apps (aircare)',
   'portable-streams (22.16.0)',
   'portable-streams (24.11.1)',
-  'portable-streams (24.22.3)',
+  'portable-streams (24.24.0)',
 ];
 
 test('distribution source evidence requires every passing CI lane and report from the package commit', async t => {
@@ -372,7 +372,7 @@ test('distribution source evidence requires every passing CI lane and report fro
     'python-aircare',
     'streams-22.16.0',
     'streams-24.11.1',
-    'streams-24.22.3',
+    'streams-24.24.0',
   ];
   const report = {
     headSha: commit,
