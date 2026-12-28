@@ -120,11 +120,14 @@ const policy = {
           segment +
           '/timer|profiles/' +
           segment +
-          '/apply|schedules|schedules/' +
+          '/apply|profiles(?:/capture)?|preview|schedules|schedules/' +
           segment +
           '/skip)',
         'POST',
       ),
+      // A profile and its preview light the lamp as a state does, so whoever controls the lamp may keep one.
+      route('/api/lighting/profiles/' + segment, 'PATCH DELETE'),
+      route('/api/lighting/preview/' + segment, 'DELETE'),
       route('/api/lighting/schedules/' + segment, 'PATCH DELETE'),
     ],
   },

@@ -48,11 +48,9 @@ export function App() {
   const { theme, setTheme } = useTheme();
   const { startPreview, stopPreview, settlePreview } = usePreview(operation);
   const current = feed.freshness === 'current';
-  const readonly = Boolean(mount);
-  const editDisabled = !current || operation.busy || readonly;
   usePageRole();
   const viewOnly = viewOnlyPage();
-  const scheduleEditDisabled = !current || operation.busy || viewOnly;
+  const editDisabled = !current || operation.busy || viewOnly;
   const liveUnavailable = !current || !data?.online || !data.device || operation.busy || data.pending;
   const liveDisabled = viewOnly || liveUnavailable;
   const state = data?.state ?? {};
@@ -166,7 +164,6 @@ export function App() {
             loading={freshnessLabel(feed)}
             current={current}
             liveDisabled={liveDisabled}
-            readonly={readonly}
             editDisabled={editDisabled}
             profile={profile}
             edit={setProfile}
@@ -180,7 +177,7 @@ export function App() {
         {tab === 'schedules' && (
           <Schedules
             data={data}
-            disabled={scheduleEditDisabled}
+            disabled={editDisabled}
             day={day}
             showDay={setDay}
             schedule={schedule}
@@ -194,7 +191,7 @@ export function App() {
             data={data}
             viewOnly={viewOnly}
             liveUnavailable={liveUnavailable}
-            readonly={readonly}
+            remote={Boolean(mount)}
             editDisabled={editDisabled}
             operation={operation}
             mutate={mutate}

@@ -16,6 +16,7 @@ import {
   usualHalo,
   warmest,
 } from './light.ts';
+import { Track } from './Track.tsx';
 
 /** `change` shows a value that is still being chosen, `commit` takes the chosen one, `cancel` forgets it. */
 export type LightEdit = {
@@ -23,78 +24,6 @@ export type LightEdit = {
   commit: (action: Action) => void;
   cancel: () => void;
 };
-
-type Look = 'level' | 'white' | 'hue' | 'saturation';
-
-export function Track({
-  label,
-  name = label,
-  look,
-  min,
-  max,
-  step = 1,
-  value,
-  shown,
-  disabled,
-  change,
-  commit,
-  cancel,
-}: {
-  label: string;
-  name?: string;
-  look: Look;
-  min: number;
-  max: number;
-  step?: number;
-  value: number | undefined;
-  shown: string;
-  disabled: boolean;
-  change: (value: number) => void;
-  commit: (value: number) => void;
-  cancel: () => void;
-}) {
-  const moved = useRef<{ from: number | undefined; to: number }>(undefined);
-  function finish() {
-    const chosen = moved.current;
-    moved.current = undefined;
-    if (!chosen) return;
-    if (chosen.to === chosen.from) cancel();
-    else commit(chosen.to);
-  }
-  const part = value === undefined ? 0 : (value - min) / (max - min);
-  return (
-    <label className="track" data-look={look} data-known={value !== undefined}>
-      <span className="track-head">
-        {label}
-        <output>{value === undefined ? '—' : shown}</output>
-      </span>
-      <input
-        aria-label={name}
-        aria-valuetext={value === undefined ? 'לא ידוע' : shown}
-        dir="ltr"
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value ?? min}
-        disabled={disabled}
-        style={{ '--part': part } as CSSProperties}
-        onChange={event => {
-          const to = event.currentTarget.valueAsNumber;
-          moved.current = { from: moved.current ? moved.current.from : value, to };
-          change(to);
-        }}
-        onPointerUp={finish}
-        onPointerCancel={() => {
-          moved.current = undefined;
-          cancel();
-        }}
-        onKeyUp={finish}
-        onBlur={finish}
-      />
-    </label>
-  );
-}
 
 /** One light with its switch, on a surface in the colour of what it gives. */
 export function LightCard({
@@ -195,7 +124,7 @@ function WhiteField({
         max={coolest}
         step={50}
         value={value}
-        shown={value + 'K'}
+        unit="K"
         disabled={disabled}
         change={change}
         commit={commit}
@@ -221,7 +150,7 @@ export function MainFields({
         min={1}
         max={100}
         value={light.main_brightness}
-        shown={light.main_brightness + '%'}
+        unit="%"
         disabled={disabled}
         change={main_brightness => change({ main_brightness })}
         commit={main_brightness => commit({ main_brightness })}
@@ -377,7 +306,7 @@ function HaloColor({ light, disabled, change, commit, cancel }: { light: LampSta
         min={0}
         max={359}
         value={known ? hue : undefined}
-        shown={hue + '°'}
+        unit="°"
         disabled={disabled}
         change={value => change(tone(value, saturation || 100))}
         commit={value => commit(tone(value, saturation || 100))}
@@ -389,7 +318,7 @@ function HaloColor({ light, disabled, change, commit, cancel }: { light: LampSta
         min={0}
         max={100}
         value={known ? saturation : undefined}
-        shown={saturation + '%'}
+        unit="%"
         disabled={disabled}
         change={value => change(tone(hue, value))}
         commit={value => commit(tone(hue, value))}
@@ -421,7 +350,7 @@ export function HaloFields({
         min={1}
         max={100}
         value={light.ambient_brightness}
-        shown={light.ambient_brightness + '%'}
+        unit="%"
         disabled={disabled}
         change={ambient_brightness => change({ ambient_brightness })}
         commit={ambient_brightness => commit({ ambient_brightness })}

@@ -44,7 +44,6 @@ export function Profiles({
   loading,
   current,
   liveDisabled,
-  readonly,
   editDisabled,
   profile,
   edit,
@@ -58,7 +57,6 @@ export function Profiles({
   loading: string;
   current: boolean;
   liveDisabled: boolean;
-  readonly: boolean;
   editDisabled: boolean;
   profile: Profile | null | undefined;
   edit: (profile: Profile | null) => void;
@@ -76,7 +74,7 @@ export function Profiles({
         existing={profile ?? undefined}
         state={data?.state ?? {}}
         busy={editDisabled}
-        canPreview={!liveDisabled && !readonly}
+        canPreview={!liveDisabled}
         close={close}
         save={save}
         preview={preview}
@@ -108,7 +106,7 @@ export function Profiles({
           שמירת המצב הנוכחי
           <input name="name" placeholder="שם הפרופיל" required maxLength={80} />
         </label>
-        <button disabled={liveDisabled || readonly}>שמור מצב</button>
+        <button disabled={liveDisabled}>שמור מצב</button>
       </form>
       <StatusLine className="empty">
         {data

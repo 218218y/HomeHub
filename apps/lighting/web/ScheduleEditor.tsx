@@ -4,9 +4,10 @@ import { WeekdayPicker, weekOrder } from '../../../shared/ui/react/WeekdayPicker
 import type { Action, Profile, Rule, Schedule } from './contracts.ts';
 import { actions } from './light.ts';
 import { Lamp } from './Lamp.tsx';
-import { ColorPicker, Track } from './LightFields.tsx';
+import { ColorPicker } from './LightFields.tsx';
 import { EditorHead } from './ProfileEditor.tsx';
 import { actionTitles, localInput, scheduleChoice, scheduleLight } from './schedule-action.ts';
+import { Track } from './Track.tsx';
 
 const kinds = { weekly: 'שבועי', range: 'טווח שעות', once: 'חד־פעמי', countdown: 'ספירה לאחור' };
 type Kind = keyof typeof kinds;
@@ -144,7 +145,7 @@ function ActionPanel({
           min={1}
           max={100}
           value={level}
-          shown={level + '%'}
+          unit="%"
           disabled={busy}
           change={setLevel}
           commit={setLevel}
