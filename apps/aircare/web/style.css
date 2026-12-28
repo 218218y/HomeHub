@@ -14,7 +14,7 @@ button, input, select { font: inherit; }
 button, select, input { min-height: 42px; border: 1px solid var(--edge); border-radius: var(--radius-md); background: var(--raised); color: var(--text); }
 button { padding: 7px 14px; cursor: pointer; }
 input, select { padding: 6px 10px; min-width: 0; }
-button:hover:not(:disabled), button[aria-pressed='true'], button.primary { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+button:hover:not(:disabled, [aria-pressed='true']), button[aria-pressed='true'], button.primary { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 button:disabled { cursor: default; opacity: .55; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .dashboard { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 12px; align-items: start; }
@@ -114,6 +114,7 @@ main { width: var(--header-width); margin-inline: auto; padding: 8px 0 16px; }
 .power-button svg { width: 26px; height: 26px; }
 .power-button[aria-pressed='true'] { background: var(--accent); color: var(--page); border-color: var(--accent); }
 :root[data-theme='light'] .power-button[aria-pressed='true'] { color: #fff; }
+.power-button:hover:not(:disabled) { box-shadow: 0 0 0 4px var(--accent-soft); }
 .modes { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin-block: 18px 4px; }
 .modes button { display: grid; justify-items: center; gap: 4px; padding: 9px 2px; border-radius: var(--radius-2xl); min-height: 74px; font-size: var(--text-base); }
 .modes button span { font-size: var(--text-3xl); line-height: 1.15; }

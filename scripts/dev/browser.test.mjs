@@ -28,6 +28,42 @@ async function isolatedPort(component) {
   return { ...component, port, origin: 'http://127.0.0.1:' + port };
 }
 
+/** A chosen button has a fill of its own. The style of a button under the mouse must not take that fill away. */
+async function assertChosenButtonsReadable(page, app) {
+  const theme = value => page.evaluate(next => window.homeHubPresentation.set(next), value);
+  let checked = 0;
+  for (const name of ['dark', 'light']) {
+    await theme(name);
+    for (const button of await page.locator('button[aria-pressed="true"]:enabled:visible').all()) {
+      await button.hover();
+      const { label, ratio } = await button.evaluate(async element => {
+        await Promise.all(element.getAnimations({ subtree: true }).map(animation => animation.finished));
+        const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const layers = [];
+        for (let node = element; node; node = node.parentElement)
+          layers.unshift(getComputedStyle(node).backgroundColor);
+        const paint = color => {
+          context.fillStyle = color;
+          context.fillRect(0, 0, 1, 1);
+          const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map(value =>
+            value <= 10 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4,
+          );
+          return r * 0.2126 + g * 0.7152 + b * 0.0722;
+        };
+        const ground = layers.map(paint).at(-1);
+        const ink = paint(getComputedStyle(element).color);
+        return {
+          label: element.getAttribute('aria-label') ?? element.textContent,
+          ratio: (Math.max(ink, ground) + 0.05) / (Math.min(ink, ground) + 0.05),
+        };
+      });
+      assert.ok(ratio >= 4.5, `${app}, ${name}: "${label}" under the mouse has a contrast of ${ratio.toFixed(2)}`);
+      checked++;
+    }
+  }
+  return checked;
+}
+
 const ready = {
   hub: '#home-apps a[data-state="ready"]',
   camera: '#camera-grid .camera-card:not([data-catalog-pending])',
@@ -80,7 +116,8 @@ test('All seven source interfaces run in Edge and navigation stays in DEV', { ti
         page.locator('[role="note"]').getByText('DEV', { exact: false }).waitFor(),
         page.locator(ready[id]).first().waitFor(),
       ]);
-      t.diagnostic(`${id} ready`);
+      const chosen = await assertChosenButtonsReadable(page, id);
+      t.diagnostic(`${id} ready, ${chosen} chosen buttons under the mouse`);
     } catch (cause) {
       throw new Error(`DEV ${id} failed to start or render at ${url}`, { cause });
     }
