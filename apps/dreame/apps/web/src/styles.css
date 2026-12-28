@@ -579,26 +579,12 @@ button:is([aria-pressed="true"], [aria-current="page"]):disabled {
 .native-shortcuts-modal { width: min(920px, calc(100vw - 24px)); box-sizing: border-box; }
 .native-shortcuts-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .native-shortcuts-toolbar .info-copy { flex: 1 1 15em; }
-.native-shortcut-list, .native-shortcut-stages, .native-shortcut-stages ul { list-style: none; padding: 0; margin: 8px 0; }
+.native-shortcut-list { list-style: none; padding: 0; margin: 8px 0; }
 .native-shortcut-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr)); gap: 8px; }
 .native-shortcut-list [aria-pressed="true"] { border-color: var(--selected-line); background: var(--accent-soft); }
 .native-shortcut-detail { padding-top: 8px; border-top: 1px solid var(--edge); }
-.native-shortcut-stages { display: grid; gap: 8px; }
-.native-shortcut-stages > li { padding: 8px 10px; border: 1px solid var(--edge); border-radius: var(--radius-lg); }
-.native-shortcut-stages ul > li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; }
-.native-shortcut-stages ul span { color: var(--muted); }
-.plan-card-heading { display: flex; align-items: center; gap: 7px; }
-.plan-card .plan-card-heading h3 { margin: 0; }
 .plan-card > .secondary-button { justify-self: start; }
 .plan-quick-list { display: grid; gap: 6px; }
-.plan-quick { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 6px 9px;
-  text-align: start; color: var(--text); background: var(--surface); border: 1px solid var(--control-line); border-radius: var(--radius-md); }
-.plan-quick span { display: grid; gap: 2px; min-width: 0; }
-.plan-quick strong { overflow-wrap: anywhere; }
-.plan-quick small { color: var(--muted); }
-.plan-quick svg { flex: none; }
-.plan-report { padding: 9px 11px; border: 1px solid var(--edge); border-radius: var(--radius-md); background: var(--raised); }
-.plan-report[data-ready="true"] { border-inline-start: 3px solid #087c64; }
 .plan-calibration { width: min(760px, calc(100vw - 24px)); }
 .plan-calibration .map-stage { min-height: clamp(240px, 43vh, 440px); }
 .plan-calibration .map-footer { display: none; }
@@ -606,8 +592,6 @@ button:is([aria-pressed="true"], [aria-current="page"]):disabled {
 .plan-fields select, .plan-fields input { min-width: 0; }
 .plan-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .plan-actions [aria-pressed="true"] { border-color: var(--text); }
-.plan-calibration label.plan-confirm { display: flex; align-items: center; gap: 8px; }
-.plan-confirm input { min-height: 0; accent-color: #087c64; }
 .plan-coverage { fill: #087c64; fill-opacity: .45; }
 .zone-draft.plan-exclusion { fill: #d82038; fill-opacity: .35; stroke: #d82038; }
 @media (min-width: 741px) {
@@ -790,7 +774,6 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 
 
 /* Compact, keyboard-accessible cleaning routines. */
-.plan-card-heading > .icon-button { margin-inline-start: auto; }
 .plan-shortcut-tile { display:grid; gap:8px; padding:12px; border:1px solid var(--control-line); border-radius:var(--radius-2xl); background:var(--raised); }
 .plan-tile-title { display:flex; align-items:center; gap:5px; }
 .plan-tile-title strong { flex:1; min-width:0; overflow-wrap:anywhere; }
@@ -799,7 +782,6 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .plan-segment { display:inline-flex; border:1px solid var(--control-line); border-radius:var(--radius-md); overflow:hidden; margin-inline-start:auto; }
 .plan-segment button { min-width:38px; min-height:32px; background:transparent; color:var(--text); border:0; }
 .plan-segment button[aria-pressed=true] { background:#087c64; color:white; font-weight:var(--weight-bold); }
-.plan-run-button { width:100%; justify-content:center; min-height:40px; }
 .plan-run-status { border-inline-start:3px solid #087c64; padding:8px 10px; background:var(--raised); border-radius:var(--radius-md); }
 .plan-calibration form { display:grid; gap:12px; }
 .plan-calibration .map-stage { height:clamp(260px,45vh,450px); flex:none; }
@@ -807,16 +789,6 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .plan-calibration .plan-actions button[aria-pressed=true] { background:#087c64; color:white; }
 
 /* Exclusion plans: two independent, ordered stages and a map-only room picker. */
-.plan-stage-picker { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:10px; }
-.plan-stage-config { display:grid; align-content:start; gap:10px; padding:12px; border:1px solid var(--control-line); border-radius:var(--radius-2xl); background:var(--raised); }
-.plan-stage-config[data-enabled="true"] { border-color:#087c64; }
-.plan-stage-toggle { display:flex!important; align-items:center; gap:8px; cursor:pointer; }
-.plan-stage-toggle strong { flex:1; font-size:var(--text-lg); }
-.plan-stage-toggle input { width:20px; min-height:0; height:20px; accent-color:#087c64; }
-.plan-stage-config .plan-fields { grid-template-columns:repeat(auto-fit,minmax(min(100%,110px),1fr)); }
-.plan-flow-hint { display:flex; align-items:center; flex-wrap:wrap; gap:6px; color:var(--muted); font-size:var(--text-base); }
-.plan-map-hint { display:grid; gap:3px; margin:0; }
-.plan-map-hint span { color:var(--muted); font-size:var(--text-base); }
 .plan-shortcut-tile { gap:10px; }
 .plan-stage-line > svg { color:#087c64; flex:none; }
 .plan-stage-line > span { flex:1; min-width:0; }
@@ -824,23 +796,8 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .plan-restriction-state svg { flex:none; }
 .plan-restriction-state[data-state="active"] { color:#087c64; border-color:#087c64; }
 .plan-restriction-state[data-state="permanent"], .plan-restriction-state[data-state="unknown"] { border-inline-start:3px solid #bd8127; }
-.plan-manual-actions { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,128px),1fr)); gap:6px; }
-.plan-manual-actions button { justify-content:center; min-height:40px; font-size:var(--text-md); white-space:normal; }
 
 /* Shortcut disclosure stays compact while its live status remains visible. */
-.plan-disclosure { display:flex; align-items:center; gap:9px; width:100%; min-height:44px; padding:9px 11px; color:var(--text); background:var(--surface); border:1px solid var(--control-line); border-radius:var(--radius-lg); text-align:start; font-weight:var(--weight-bold); cursor:pointer; }
-.plan-disclosure:hover, .plan-disclosure[aria-expanded=true] { border-color:#087c64; }
-.plan-disclosure > span { flex:1; min-width:0; }
-.plan-disclosure > svg { flex:none; }
-.plan-disclosure > svg:first-child { color:#087c64; }
-.plan-count { display:grid; place-items:center; min-width:24px; min-height:24px; border-radius:var(--radius-pill); background:var(--raised); font-size:var(--text-md); }
-.plan-chevron { transition:transform .16s ease; }
-.plan-disclosure[aria-expanded=true] .plan-chevron { transform:rotate(180deg); }
-.plan-disclosure-content:not([hidden]) { display:grid; gap:8px; }
-.plan-disclosure-content[hidden] { display:none; }
-.plan-held-indicator { color:#087c64; }
-.plan-compact-status { color:var(--muted); font-size:var(--text-md); }
-.plan-resize-hint { font-size:var(--text-base); color:var(--muted); margin:0; }
 .rectangle-body { cursor:move; outline:none; }
 .rectangle-body:focus-visible polygon { stroke:#1d4ed8; stroke-width:2; stroke-dasharray:4 3; }
 .rectangle-controls { --area-color:#367756; --area-hover:#20553c; }
@@ -852,7 +809,6 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .rectangle-delete circle { fill:var(--area-color); stroke:white; stroke-width:1.5; }
 .rectangle-delete:hover circle, .rectangle-delete:focus-visible circle { fill:var(--area-hover); stroke-width:2.5; }
 .rectangle-handle:focus-visible, .rectangle-delete:focus-visible { outline:2px solid #1d4ed8; outline-offset:2px; }
-@media(prefers-reduced-motion:reduce) { .plan-chevron { transition:none; } }
 
 /* Per-run shortcut controls: use the dashboard's icons, without issuing live settings commands. */
 .plan-level-controls, .plan-level-stage { display:grid; gap:5px; min-width:0; }

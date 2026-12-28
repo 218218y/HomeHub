@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { presentationAssets } from '../shared/ui/vite-presentation.mts';
 import { sourcePresentationPlugins, usesServerRenderedPages } from '../scripts/dev/presentation.mts';
 
@@ -224,4 +227,28 @@ test('Text, weight and corners take their size from the shared scale', () => {
     }
   }
   assert.deepEqual(own, [], 'use --text-*, --weight-* or --radius-* from shared/ui/presentation.css');
+});
+
+test('Every class that a style sheet names is used by a page', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+    .split('\0')
+    .filter(file => file && existsSync(join(root, file)) && !/(?:^|\/)tests?\//.test(file));
+  const read = pattern =>
+    files.filter(file => pattern.test(file)).map(file => [file, readFileSync(join(root, file), 'utf8')]);
+  const words = new Set(
+    read(/\.(?:[cm]?[jt]sx?|html|py|rs)$/).flatMap(([, source]) => source.match(/[A-Za-z][\w-]*/g) ?? []),
+  );
+  // These names are put together at run time, from the kind of the thing that they show.
+  const built = /^(?:app-\w+|\w+-(?:scene|body)|day-(?:rail|tick)-\w+|lucide)$/;
+  const unused = read(/\.css$/).flatMap(([file, css]) => {
+    const selectors = css.replace(/\/\*[^]*?\*\//g, '').replace(/\{[^{}]*\}/g, '{}');
+    return [...new Set([...selectors.matchAll(/\.([A-Za-z][\w-]*)/g)].map(([, name]) => name))]
+      .filter(name => !words.has(name) && !built.test(name))
+      .map(name => file + ': .' + name);
+  });
+  assert.deepEqual(unused, []);
 });
