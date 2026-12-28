@@ -10,6 +10,11 @@ const labels: Record<string, [string, string]> = {
   surveillance: ['ניטור ביתי (Home Surveillance)', 'זיהוי אירועים במצלמה'],
   detectionSensitivity: ['רגישות הזיהוי', 'ככל שהרגישות גבוהה יותר, המצלמה מזהה גם תנועה עדינה'],
   alarmInterval: ['מרווח בין התראות', 'הזמן המינימלי בין שתי התראות בניטור הביתי'],
+  detectPeople: ['זיהוי אנשים', 'זיהוי אנשים בתמונה'],
+  detectMotion: ['זיהוי תנועה', 'זיהוי תנועה בתמונה'],
+  detectPets: ['זיהוי חיות מחמד', 'זיהוי חיות מחמד בתמונה'],
+  detectCrying: ['זיהוי בכי', 'זיהוי בכי של תינוק'],
+  detectSound: ['זיהוי קול', 'זיהוי קולות חריגים בסביבת המצלמה'],
   motionTracking: ['מעקב אחר תנועה', 'מעקב אוטומטי אחר תנועה בתמונה'],
   humanTracking: ['מעקב אחר אנשים', 'מעקב אוטומטי אחר אנשים'],
   indicatorLight: ['נורית חיווי', 'נורית המצב הפיזית של המצלמה'],
@@ -21,6 +26,9 @@ const labels: Record<string, [string, string]> = {
   nightShot: ['ראיית לילה', 'מצב תאורה אינפרא־אדומה'],
   imageRollover: ['סיבוב התמונה', 'התאמת כיוון התמונה למיקום ההתקנה'],
   hdrMode: ['HDR', 'שיפור פרטים באזורים בהירים וחשוכים'],
+  dualHDR: ['HDR', 'שיפור פרטים באזורים בהירים וחשוכים'],
+  powerFrequency: ['הפחתת הבהוב', 'תדר התאורה להפחתת פסי הבהוב בתמונה'],
+  speakerMute: ['השתקת רמקול', 'השתקת הרמקול במצלמה'],
   speakerVolume: ['עוצמת רמקול', 'עוצמת הרמקול הפיזי במצלמה'],
 };
 const optionLabels: Partial<Record<string, string>> = {
@@ -52,6 +60,7 @@ type Host<Camera> = {
   allowed: (camera: Camera) => boolean;
   /** The settings that the camera reports now, or its answer to a change. */
   settings: (camera: Camera, signal: AbortSignal, change?: Change) => Promise<DeviceReply | undefined>;
+  hasPower: (camera: Camera) => boolean;
   /** Whether the camera is on. */
   power: (camera: Camera, signal: AbortSignal) => Promise<boolean>;
   switchPower: (camera: Camera, on: boolean, expected: boolean) => Promise<void>;
@@ -116,7 +125,7 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     hold(session, { status: 'קורא הגדרות מהמצלמה…' });
     const [settings, power] = await Promise.allSettled([
       host.settings(camera, lifetime.signal),
-      host.power(camera, lifetime.signal),
+      host.hasPower(camera) ? host.power(camera, lifetime.signal) : undefined,
     ]);
     if (!valid(session)) return;
     const reply = settings.status === 'fulfilled' ? settings.value : undefined;
@@ -131,7 +140,7 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
       fields,
       observations,
       status: fields.length || Object.keys(observations).length ? '' : problem,
-      power: { on: session.power },
+      power: host.hasPower(camera) ? { on: session.power } : undefined,
     });
   }
 
@@ -187,14 +196,21 @@ const detection = new Set([
   'alarmInterval',
   'humanTracking',
   'motionTracking',
+  'detectPeople',
+  'detectMotion',
+  'detectPets',
+  'detectCrying',
+  'detectSound',
   'aiFrame',
 ]);
 const sections = [
   { heading: 'זיהוי ומעקב', icon: 'event', matches: (field: Field) => detection.has(field.key) },
+  { heading: 'שמע', icon: 'volume', matches: (field: Field) => field.key === 'speakerMute' },
   {
     heading: 'תמונה ותצוגה',
     icon: 'camera',
-    matches: (field: Field) => !detection.has(field.key) && field.key !== 'speakerVolume',
+    matches: (field: Field) =>
+      !detection.has(field.key) && field.key !== 'speakerVolume' && field.key !== 'speakerMute',
   },
 ];
 

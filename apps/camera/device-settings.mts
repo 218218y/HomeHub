@@ -4,6 +4,10 @@ import { isPercentage, validCameraObservations } from './device-observations.mts
 import { DeviceError } from './device-protocol.mts';
 import { runTool } from './device-tool.mts';
 
+// AW200 settings were read successfully. Power changes require separate hardware qualification.
+export const hasReadOnlyCameraSettings = (target: CameraTarget | null | undefined) =>
+  !!target && !target.missing && target.model === 'isa.camera.hlc9a' && (target.lens === '0' || !target.lens);
+
 const cameraSettingNames = new Set([
   'surveillance',
   'motionTracking',
@@ -14,6 +18,13 @@ const cameraSettingNames = new Set([
   'lowLightColor',
   'distortionCorrection',
   'aiFrame',
+  'detectPeople',
+  'detectMotion',
+  'detectPets',
+  'detectCrying',
+  'detectSound',
+  'speakerMute',
+  'dualHDR',
 ]);
 const numericCameraSettings = new Map([
   ['detectionSensitivity', [0, 1, 2, 3]],
@@ -21,6 +32,7 @@ const numericCameraSettings = new Map([
   ['nightShot', [0, 1, 2]],
   ['imageRollover', [0, 180]],
   ['hdrMode', [0, 1, 2]],
+  ['powerFrequency', [0, 1]],
 ]);
 const validSettingValue = (key: string, value: unknown) => {
   if (key === 'speakerVolume') return isPercentage(value);
@@ -44,21 +56,27 @@ export function validSettingChange(request: Record<string, unknown> | null | und
   );
 }
 
+function validOptionLabel(key: string, value: unknown, label: unknown): boolean {
+  if (typeof label !== 'string') return false;
+  switch (key) {
+    case 'alarmInterval':
+      return label === 'minutes';
+    case 'detectionSensitivity':
+      return /^(low|medium|high)$/.test(label);
+    case 'powerFrequency':
+      return label === (value === 0 ? '50 Hz' : '60 Hz');
+    default:
+      return /^(on|off|automatic|(?:0|180)°)$/.test(label);
+  }
+}
+
 // The choices of one numeric setting contain its present value, each value once.
 function validOptions(key: string, options: unknown, current: unknown) {
   if (!Array.isArray(options) || !options.length || options.length > (key === 'alarmInterval' ? 30 : 5)) return false;
   const choices = options as ({ value: unknown; label: unknown } | null)[];
   return (
     choices.every(
-      option =>
-        option &&
-        validSettingValue(key, option.value) &&
-        typeof option.label === 'string' &&
-        (key === 'alarmInterval'
-          ? option.label === 'minutes'
-          : key === 'detectionSensitivity'
-            ? /^(low|medium|high)$/.test(option.label)
-            : /^(on|off|automatic|(?:0|180)°)$/.test(option.label)),
+      option => option && validSettingValue(key, option.value) && validOptionLabel(key, option.value, option.label),
     ) &&
     new Set(choices.map(option => option!.value)).size === choices.length &&
     choices.some(option => option!.value === current)
@@ -95,7 +113,11 @@ export function createCameraSettings() {
     }
   }
 
-  async function run(target: CameraTarget, settings: object | undefined, signal: AbortSignal): Promise<unknown> {
+  async function run(
+    target: CameraTarget,
+    settings: object | undefined,
+    signal: AbortSignal,
+  ): Promise<Record<string, unknown>> {
     const reply = await runTool(target, 'cameraSettings', settings ? { settings } : {}, signal);
     const result = JSON.parse(reply.toString());
     if (!validSettingsReply(result)) throw new DeviceError('cameraSettingsUnverified', 502);

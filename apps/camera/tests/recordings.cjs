@@ -1227,6 +1227,7 @@ async function exerciseRecordingControl(browser, mount = '') {
     const id = 'c'.repeat(24);
     const generation = '50f46d38-633f-4a3b-9bf0-360395cccdd6';
     let role = 'control';
+    let settingsOnly = false;
     if (mount) {
       const { withoutManifest } = await import('../../../platform/gateway-proxy.mts');
       await page.route(
@@ -1262,7 +1263,7 @@ async function exerciseRecordingControl(browser, mount = '') {
                 liveQuality: true,
                 originalHighProfile: true,
                 talk: true,
-                power: true,
+                ...(settingsOnly ? { settings: true } : { power: true }),
                 move: true,
                 group: id,
               },
@@ -1322,6 +1323,7 @@ async function exerciseRecordingControl(browser, mount = '') {
     let speakerVolume = 90;
     let sensitivity = 0;
     let nightShot = 2;
+    let detectPeople = true;
     const settingCommands = [];
     await page.route('**/api/devices/' + id + '/settings', route => {
       assert.equal(new URL(route.request().url()).pathname, mount + '/api/devices/' + id + '/settings');
@@ -1337,6 +1339,9 @@ async function exerciseRecordingControl(browser, mount = '') {
         } else if (change.setting === 'nightShot') {
           assert.deepEqual(change, { setting: 'nightShot', expected: nightShot, value: 1 });
           nightShot = change.value;
+        } else if (change.setting === 'detectPeople') {
+          assert.deepEqual(change, { setting: 'detectPeople', expected: detectPeople, on: !detectPeople });
+          detectPeople = change.on;
         } else {
           assert.deepEqual(change, { setting: 'humanTracking', expected: tracking, on: !tracking });
           tracking = change.on;
@@ -1347,6 +1352,7 @@ async function exerciseRecordingControl(browser, mount = '') {
         json: {
           values: {
             humanTracking: tracking,
+            detectPeople,
             motionTracking: false,
             indicatorLight: true,
             nightShot,
@@ -1354,21 +1360,24 @@ async function exerciseRecordingControl(browser, mount = '') {
             alarmInterval: 10,
             speakerVolume,
           },
-          writable: [
-            'humanTracking',
-            'indicatorLight',
-            'nightShot',
-            'detectionSensitivity',
-            'alarmInterval',
-            'speakerVolume',
-          ],
+          writable: settingsOnly
+            ? []
+            : [
+                'humanTracking',
+                'detectPeople',
+                'indicatorLight',
+                'nightShot',
+                'detectionSensitivity',
+                'alarmInterval',
+                'speakerVolume',
+              ],
           observations: {
             recordingMode: 'motion',
+            localStorage: true,
             sdStatus: 'ready',
             sdFreePercent: 0,
             surveillanceStart: '20:00:00',
             surveillanceEnd: '06:30:00',
-            detectPeople: true,
             detectMotion: false,
           },
           options: {
@@ -1544,9 +1553,13 @@ async function exerciseRecordingControl(browser, mount = '') {
       () => document.querySelector('select[name=detectionSensitivity]:enabled')?.value === '2',
     );
     assert.equal(settingCommands.length, 3);
+    const peopleSwitch = deviceSettings.getByRole('switch', { name: 'זיהוי אנשים', exact: true });
+    assert.equal(await peopleSwitch.isChecked(), true);
     const storage = deviceSettings.getByRole('region', { name: 'הקלטה ואחסון' });
     await storage.getByText('לפי תנועה', { exact: true }).waitFor();
     assert.equal(await storage.getByRole('meter').getAttribute('value'), '0');
+    await storage.getByText('אחסון בכרטיס', { exact: true }).waitFor();
+    assert.equal(await storage.getByRole('switch').count(), 0);
     const report = deviceSettings.getByRole('region', { name: 'מצב הניטור' });
     await report.getByText('20:00–06:30', { exact: true }).waitFor();
     assert.equal(await report.getByText('זיהוי קול', { exact: true }).count(), 0);
@@ -1556,6 +1569,10 @@ async function exerciseRecordingControl(browser, mount = '') {
     await deviceSettings.getByRole('button', { name: 'שמירת עוצמה' }).click();
     await page.waitForFunction(() => document.querySelector('input[name=speakerVolume]:enabled')?.value === '75');
     assert.equal(settingCommands.length, 4);
+    await peopleSwitch.click();
+    await page.waitForFunction(() => document.querySelector('input[name=detectPeople]:enabled')?.checked === false);
+    assert.equal(settingCommands.length, 5);
+    assert.equal(await trackingSwitch.isChecked(), true);
     await power.click();
     await page.locator('#camera-power-confirm[open] button[value=cancel]').click();
     await power.waitFor({ state: 'attached' });
@@ -1571,6 +1588,16 @@ async function exerciseRecordingControl(browser, mount = '') {
     }
     assert.deepEqual(powerCommands, [false, true]);
     await deviceSettings.getByRole('button', { name: 'סגירה' }).click();
+    if (!mount) {
+      settingsOnly = true;
+      await page.reload();
+      await tile.waitFor();
+      await openActions();
+      await tile.locator('[data-action=settings]').click();
+      await deviceSettings.getByRole('region', { name: 'הקלטה ואחסון' }).waitFor();
+      assert.equal(await peopleSwitch.isDisabled(), true);
+      assert.equal(await power.count(), 0);
+    }
     if (mount) {
       role = 'view';
       await page.reload();

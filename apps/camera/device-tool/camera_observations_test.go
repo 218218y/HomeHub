@@ -33,22 +33,21 @@ func (cameraReportFixture) MiotSetContext(context.Context, string, []cloud.MiotP
 func TestCameraObservationsAreScopedAndIndependent(t *testing.T) {
 	f := cameraReportFixture{values: map[[2]int]json.RawMessage{
 		{2, 11}: json.RawMessage("2"),
+		{2, 12}: json.RawMessage("true"),
 		{3, 1}:  json.RawMessage("0"),
 		{3, 2}:  json.RawMessage("128000"),
 		{3, 3}:  json.RawMessage("32000"),
 		{5, 4}:  json.RawMessage(`"21:00:00"`),
 		{5, 5}:  json.RawMessage(`"07:30:00"`),
-		{8, 6}:  json.RawMessage("true"),
-		{8, 7}:  json.RawMessage("false"),
 	}}
 	read := func() map[string]any { return cameraObservations(t.Context(), f, "camera", "mxiang.camera.c301") }
 	values := read()
-	for key, expected := range map[string]any{"recordingMode": "continuous", "sdStatus": "ready", "sdFreePercent": int64(25), "surveillanceStart": "21:00:00", "surveillanceEnd": "07:30:00", "detectPeople": true, "detectMotion": false} {
+	for key, expected := range map[string]any{"recordingMode": "continuous", "sdStatus": "ready", "sdFreePercent": int64(25), "surveillanceStart": "21:00:00", "surveillanceEnd": "07:30:00", "localStorage": true} {
 		if values[key] != expected {
 			t.Fatalf("wrong %s: %v", key, values[key])
 		}
 	}
-	for _, key := range []string{"recordingMode", "sdStatus", "surveillanceStart", "detectPeople"} {
+	for _, key := range []string{"recordingMode", "sdStatus", "surveillanceStart", "localStorage"} {
 		if writableCameraSetting("mxiang.camera.c301", key) {
 			t.Fatalf("writable observation: %s", key)
 		}
@@ -59,9 +58,10 @@ func TestCameraObservationsAreScopedAndIndependent(t *testing.T) {
 	if values["sdFreePercent"] != nil || values["surveillanceStart"] != nil || values["surveillanceEnd"] != nil {
 		t.Fatal("invalid values surfaced")
 	}
+	f.values[[2]int{5, 5}] = json.RawMessage(`"07:30:00"`)
 	f.rejectSD = true
 	values = read()
-	if values["recordingMode"] != nil || values["detectPeople"] != true {
+	if values["recordingMode"] != nil || values["localStorage"] != nil || values["surveillanceStart"] != "21:00:00" {
 		t.Fatal("storage failure affected unrelated report")
 	}
 	if recordingMode("isa.camera.hlc9a", json.RawMessage("2")) != "off" || memoryCardStatus("mxiang.camera.c500os", json.RawMessage("0")) != "" {

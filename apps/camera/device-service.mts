@@ -25,7 +25,7 @@ import { DeviceError } from './device-protocol.mts';
 import { createRecordingRoutes } from './device-recording-routes.mts';
 import { channelAllowlist, groupKey, supportsDirect, targetFor, type Send } from './device-request.mts';
 import { createDeviceRoutes } from './device-routes.mts';
-import { createCameraSettings } from './device-settings.mts';
+import { hasReadOnlyCameraSettings, createCameraSettings } from './device-settings.mts';
 import { activeWorkers, runTool, stopWorkers, verifyBuild } from './device-tool.mts';
 import { idleCatalog } from './idle-catalog.mts';
 import { liveRecordings } from './live-recording.mts';
@@ -213,6 +213,7 @@ export function createDeviceService({
             locate: singleSource === true,
             addressStatus,
             ...power.capability(target),
+            ...(hasReadOnlyCameraSettings(target) && { settings: true }),
             ...(recordings && !target.missing && { eventMetadata: true }),
             ...(hasLiveQuality(target) && { liveQuality: true }),
             ...(target.model === 'isa.camera.hlc7' && { originalHighProfile: true }),

@@ -3,7 +3,7 @@ import { checked } from './camera-http.js';
 
 /** @typedef {'go2rtc'|'xiaomi'} Source */
 /** @typedef {'fresh'|'empty'|'stale'|'unavailable'} SourceState */
-/** @typedef {'recordings'|'move'|'direct'|'locate'|'power'|'powerPending'|'poweredOff'|'eventMetadata'|'liveQuality'|'originalHighProfile'|'catalogWarmup'|'catalogLiveTrial'|'liveRecording'|'go2rtcRecording'|'archiveRecording'|'sharedLive'|'talk'|'talkWideband'|'talkPCMA'|'missingFromAccount'|'archiveLocalPilot'} Capability */
+/** @typedef {'recordings'|'move'|'direct'|'locate'|'settings'|'power'|'powerPending'|'poweredOff'|'eventMetadata'|'liveQuality'|'originalHighProfile'|'catalogWarmup'|'catalogLiveTrial'|'liveRecording'|'go2rtcRecording'|'archiveRecording'|'sharedLive'|'talk'|'talkWideband'|'talkPCMA'|'missingFromAccount'|'archiveLocalPilot'} Capability */
 /** @typedef {Partial<Record<Capability, boolean>> & {id?:string, group?:string, displayName?:string, addressStatus?:'unknown'|'recovering'|'ready'}} Features */
 /** @typedef {{id:string, name:string, layoutId:string, alias?:string, room?:string, membership?:Source[], features?:Features, go2rtcAvailable?:boolean, go2rtcConfigured?:boolean}} CameraRow */
 /** @typedef {{cameras:CameraRow[], inventoryAvailable:boolean, go2rtcAvailable:boolean, sources?:Record<Source, SourceState>, revision?:string, presentationIssue?:'presentationInvalid'|'presentationUnreadable'|'presentationConflict'|null}} Inventory */
@@ -35,6 +35,7 @@ const capabilities = [
   'move',
   'direct',
   'locate',
+  'settings',
   'power',
   'powerPending',
   'poweredOff',

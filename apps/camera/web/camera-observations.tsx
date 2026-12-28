@@ -1,7 +1,7 @@
 import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import type { CameraObservations } from '../device-observations.mts';
 
-const recordingLabels = { continuous: 'רציפה', motion: 'לפי תנועה', off: 'כבויה' };
+const recordingLabels = { continuous: 'רציפה', motion: 'לפי תנועה', off: 'כבויה לפי דיווח הדגם' };
 const statusLabels = {
   ready: 'זמין',
   absent: 'לא הוכנס',
@@ -21,8 +21,8 @@ function clockLabel(value: string) {
 }
 
 export function ObservationCards({ report }: { report: CameraObservations }) {
-  const { recordingMode, sdStatus, sdFreePercent, surveillanceStart, surveillanceEnd } = report;
-  const storage = recordingMode !== undefined || sdStatus !== undefined || sdFreePercent !== undefined;
+  const { recordingMode, localStorage, sdStatus, sdFreePercent, surveillanceStart, surveillanceEnd } = report;
+  const storage = [recordingMode, localStorage, sdStatus, sdFreePercent].some(value => value !== undefined);
   const time = surveillanceStart && surveillanceEnd;
   const types = [
     ['זיהוי אנשים', report.detectPeople],
@@ -42,8 +42,14 @@ export function ObservationCards({ report }: { report: CameraObservations }) {
           <dl>
             {recordingMode && (
               <div>
-                <dt>מדיניות הקלטה</dt>
+                <dt>מצב הקלטה מדווח</dt>
                 <dd>{recordingLabels[recordingMode]}</dd>
+              </div>
+            )}
+            {localStorage !== undefined && (
+              <div>
+                <dt>אחסון בכרטיס</dt>
+                <dd data-active={localStorage}>{localStorage ? 'מופעל' : 'מכובה'}</dd>
               </div>
             )}
             {sdStatus && (

@@ -29,14 +29,8 @@ func cameraObservationProperties(model string) (map[string]cloud.MiotProp, map[s
 		"surveillanceEnd":   {Siid: 5, Piid: 5},
 	}
 	switch model {
-	case "mxiang.camera.c301", "mxiang.camera.c500os":
-		detection["detectPeople"] = cloud.MiotProp{Siid: 8, Piid: 6}
-		detection["detectMotion"] = cloud.MiotProp{Siid: 8, Piid: 7}
-	case "mxiang.camera.moc006":
-		detection["detectPeople"] = cloud.MiotProp{Siid: 8, Piid: 22}
-		detection["detectMotion"] = cloud.MiotProp{Siid: 8, Piid: 23}
-	case "chuangmi.camera.061a03":
-		detection["detectSound"] = cloud.MiotProp{Siid: 8, Piid: 11}
+	case "mxiang.camera.c301", "mxiang.camera.c500os", "mxiang.camera.moc006":
+		storage["localStorage"] = cloud.MiotProp{Siid: 2, Piid: 12}
 	}
 	return storage, detection
 }
@@ -115,6 +109,10 @@ func cameraObservations(ctx context.Context, account powerProperties, did, model
 		if mode := recordingMode(model, found["recordingMode"]); mode != "" {
 			result["recordingMode"] = mode
 		}
+		var enabled *bool
+		if json.Unmarshal(found["localStorage"], &enabled) == nil && enabled != nil {
+			result["localStorage"] = *enabled
+		}
 		state := memoryCardStatus(model, found["sdStatus"])
 		if state != "" {
 			result["sdStatus"] = state
@@ -132,12 +130,6 @@ func cameraObservations(ctx context.Context, account powerProperties, did, model
 		if startKnown && endKnown {
 			result["surveillanceStart"] = start
 			result["surveillanceEnd"] = end
-		}
-		for _, key := range []string{"detectPeople", "detectMotion", "detectSound"} {
-			var state *bool
-			if json.Unmarshal(found[key], &state) == nil && state != nil {
-				result[key] = *state
-			}
 		}
 	}
 	return result

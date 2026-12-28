@@ -246,7 +246,7 @@ function tileView(camera) {
     wanted,
     interrupted: Boolean(camera.autoplayBlocked || camera.stalled || camera.archivePaused),
     recordings: Boolean(usable && features?.recordings),
-    settings: Boolean(page.canControl && usable && features?.power),
+    settings: Boolean(page.canControl && usable && (features?.settings || features?.power)),
     large: preferences.large.has(camera.layoutId),
     sizeHidden: sizeHidden(camera),
     fullscreen,

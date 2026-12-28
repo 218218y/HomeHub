@@ -1,8 +1,10 @@
 # Camera settings
 
 Open a camera tile's action menu and choose Settings. The dialog reads the
-camera's current values through Xiaomi and uses the same power confirmation
-and verified readback as the earlier tile control. Both channels on a C500
+camera's current values through Xiaomi. Models with a qualified power control
+use the same confirmation and readback as before. AW200 exposes its settings
+and storage report without a power switch, with editing disabled pending
+qualification of that route. Both channels on a C500
 Dual refer to one physical camera. Home Surveillance and available tracking
 switches are read on demand. A write compares the value originally read,
 sends one MIoT request and reads the result back. Settings are sourced from
@@ -10,7 +12,8 @@ the camera rather than copied to Supabase.
 
 | Model | Home Surveillance read/write | Tracking read/write |
 | --- | --- | --- |
-| isa.camera.hlc7, isa.camera.hlc9a | service 5, property 1 | unavailable |
+| isa.camera.hlc7 | service 5, property 1 | unavailable |
+| isa.camera.hlc9a (AW200) | 5.1 read-only | unavailable |
 | chuangmi.camera.046c04 | 5.1 | motion 2.8 |
 | chuangmi.camera.061a03 | 5.1 | human 2.11 |
 | mxiang.camera.c301 | 5.1 | motion 2.8 |
@@ -24,7 +27,8 @@ read back and restored on the owner's installed models:
 
 | Model | Additional verified read/write settings |
 | --- | --- |
-| isa.camera.hlc7, isa.camera.hlc9a | Indicator light, time watermark |
+| isa.camera.hlc7 | Indicator light, time watermark |
+| isa.camera.hlc9a | Indicator light, time watermark (read-only in HomeHub) |
 | chuangmi.camera.046c04 | Indicator light, wide dynamic range, low-light color |
 | chuangmi.camera.061a03 | Indicator light, time watermark, low-light color, distortion correction |
 | mxiang.camera.c301 | Indicator light, time watermark, low-light color |
@@ -64,6 +68,22 @@ one write only after Save. On four cameras a five-point decrease was
 verified and reversed with readback. This is the camera speaker setting,
 independent of the HomeHub playback volume.
 
+### Additional device controls
+
+The following properties were changed once and restored on the installed
+cameras. Each write and restore was confirmed by a separate Xiaomi read:
+
+| Camera | Verified controls |
+| --- | --- |
+| C500 Pro | Loud sound, baby cry and pet detection (8.11, 8.10, 8.12); speaker mute (6.2) |
+| C301 | People and motion detection (8.6, 8.7); speaker mute (6.2) |
+| C500 Dual | People, motion, pet and baby cry detection (8.6, 8.7, 8.3, 8.8); speaker mute (6.2); HDR switch (2.13) |
+| CW300 | People and motion detection (8.22, 8.23); 50/60 Hz anti-flicker (2.18) |
+
+The Dual's HDR switch is separate from its unqualified WDR property (2.6).
+C500 Pro retains its three HDR choices. These detection settings control the
+camera's detectors. Tracking and physical movement are separate.
+
 ### Recording and monitoring report
 
 The camera reports local recording policy at 2.7 (HLC7, HLC9A, SE+, C500 Pro)
@@ -75,11 +95,26 @@ mxiang profiles. Card status text requires documented codes, and free
 percentage requires consistent total and free readings in the same
 response. No capacity unit is assumed.
 
-The monitoring report shows the observed 5.4/5.5 time window, motion
-and people switches where reported on C301, CW300 and C500 Dual, and sound
-detection on C500 Pro. Detection and tracking are separate vendor settings.
-Recording, storage and monitoring observations are read-only. An
-unavailable supplementary service does not block the existing controls.
+The storage section also shows the local-storage switch reported at 2.12 on
+C301, C500 Dual and CW300. The monitoring report shows the observed 5.4/5.5
+time window. Older service replies can still show detector status in the
+monitoring report.
+
+Both the C500 Pro and C301 accepted temporary transitions from mode 0 to
+motion (1) and continuous (2), and returned to 0 after each test. Fresh card
+catalogues still gained recordings when the mode was back at 0. The C301
+reported its separate local-storage switch enabled. A mode readback alone
+cannot confirm starting or stopping card recording. Recording and storage
+are shown read-only.
+
+The MIoT memory-card service describes Format and, on some models, Pop Up
+(eject). Formatting deletes recordings and ejecting interrupts card access.
+These actions were inspected in the specifications; no live card was
+formatted or ejected. Xiaomi documents the storage tools in Xiaomi Home.
+[Format a C500 Dual card](https://www.mi.com/global/support/faq/details/KA-509023/) ·
+[Format a C301 card](https://www.mi.com/uk/support/faq/details/KA-217000/)
+
+An unavailable supplementary service does not block the existing controls.
 
 References: [HLC7](https://home.miot-spec.com/spec/isa.camera.hlc7),
 [AW200](https://home.miot-spec.com/en/spec/isa.camera.hlc9a),

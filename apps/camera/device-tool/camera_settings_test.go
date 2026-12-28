@@ -116,13 +116,43 @@ func TestCameraSettingsUseModelSpecificImageAndIndicatorProperties(t *testing.T)
 		{"mxiang.camera.c301", "indicatorLight", 4, 1},
 		{"mxiang.camera.c500os", "timeWatermark", 2, 5},
 		{"mxiang.camera.moc006", "aiFrame", 2, 10},
+		{"mxiang.camera.moc006", "powerFrequency", 2, 18},
+		{"mxiang.camera.moc006", "detectPeople", 8, 22},
+		{"mxiang.camera.moc006", "detectMotion", 8, 23},
+		{"mxiang.camera.c301", "detectPeople", 8, 6},
+		{"mxiang.camera.c301", "detectMotion", 8, 7},
+		{"mxiang.camera.c500os", "detectPeople", 8, 6},
+		{"mxiang.camera.c500os", "detectMotion", 8, 7},
+		{"mxiang.camera.c500os", "detectPets", 8, 3},
+		{"mxiang.camera.c500os", "detectCrying", 8, 8},
+		{"mxiang.camera.c500os", "dualHDR", 2, 13},
+		{"chuangmi.camera.061a03", "detectCrying", 8, 10},
+		{"chuangmi.camera.061a03", "detectSound", 8, 11},
+		{"chuangmi.camera.061a03", "detectPets", 8, 12},
+		{"chuangmi.camera.061a03", "speakerMute", 6, 2},
+		{"mxiang.camera.c301", "speakerMute", 6, 2},
+		{"mxiang.camera.c500os", "speakerMute", 6, 2},
 	} {
 		property, ok := cameraSettings(item.model)[item.setting]
 		if !ok || property.Siid != item.siid || property.Piid != item.piid || !writableCameraSetting(item.model, item.setting) {
 			t.Fatalf("Incorrect qualified setting for %s/%s: %+v", item.model, item.setting, property)
 		}
 	}
-	if writableCameraSetting("mxiang.camera.c500os", "wideDynamicRange") || writableCameraSetting("unknown.camera", "indicatorLight") {
-		t.Fatal("Unqualified controls must remain read-only or absent")
+	for _, item := range []struct{ model, setting string }{
+		{"mxiang.camera.c500os", "wideDynamicRange"},
+		{"mxiang.camera.c500os", "hdrMode"},
+		{"chuangmi.camera.061a03", "dualHDR"},
+		{"isa.camera.hlc9a", "speakerMute"},
+		{"mxiang.camera.c301", "detectPets"},
+		{"mxiang.camera.c500os", "powerFrequency"},
+		{"unknown.camera", "indicatorLight"},
+	} {
+		if writableCameraSetting(item.model, item.setting) {
+			t.Fatalf("unqualified control %s/%s is writable", item.model, item.setting)
+		}
+	}
+	frequencies := cameraSettingOptions("mxiang.camera.moc006", "powerFrequency")
+	if len(frequencies) != 2 || frequencies[0] != (cameraOption{0, "50 Hz"}) || frequencies[1] != (cameraOption{1, "60 Hz"}) {
+		t.Fatalf("unexpected power-frequency choices: %+v", frequencies)
 	}
 }

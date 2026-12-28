@@ -45,12 +45,13 @@ export const deviceSettings = mountDeviceSettings(byId('camera-device-controls')
       page.active &&
       devices.get(camera.id) === camera &&
       canUseNativeActions(camera) &&
-      camera.features?.power,
+      (camera.features?.settings || camera.features?.power),
     ),
   settings: async (camera, signal, change) =>
     /** @type {import('./camera-shell.js').DeviceReply | undefined} */ (
       await ask(camera, 'settings', AbortSignal.any([signal, AbortSignal.timeout(28000)]), change)
     ),
+  hasPower: camera => camera.features?.power === true,
   power: (camera, signal) => askPower(camera, AbortSignal.any([signal, AbortSignal.timeout(28000)])),
   switchPower,
 });

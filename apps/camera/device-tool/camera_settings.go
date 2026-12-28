@@ -81,6 +81,10 @@ func cameraSettingOptions(model, name string) []cameraOption {
 		if model == "chuangmi.camera.061a03" {
 			return []cameraOption{{0, "off"}, {1, "on"}, {2, "automatic"}}
 		}
+	case "powerFrequency":
+		if model == "mxiang.camera.moc006" {
+			return []cameraOption{{0, "50 Hz"}, {1, "60 Hz"}}
+		}
 	}
 	return nil
 }
@@ -155,23 +159,36 @@ func cameraSettings(model string) map[string]cloud.MiotProp {
 		result["wideDynamicRange"] = cloud.MiotProp{Siid: 2, Piid: 5}
 		result["lowLightColor"] = cloud.MiotProp{Siid: 2, Piid: 6}
 	case "mxiang.camera.c301":
+		result["detectPeople"] = cloud.MiotProp{Siid: 8, Piid: 6}
+		result["detectMotion"] = cloud.MiotProp{Siid: 8, Piid: 7}
 		result["motionTracking"] = cloud.MiotProp{Siid: 2, Piid: 8}
 		result["indicatorLight"] = cloud.MiotProp{Siid: 4, Piid: 1}
 		result["timeWatermark"] = cloud.MiotProp{Siid: 2, Piid: 5}
 		result["lowLightColor"] = cloud.MiotProp{Siid: 2, Piid: 7}
 	case "chuangmi.camera.061a03":
+		result["detectCrying"] = cloud.MiotProp{Siid: 8, Piid: 10}
+		result["detectSound"] = cloud.MiotProp{Siid: 8, Piid: 11}
+		result["detectPets"] = cloud.MiotProp{Siid: 8, Piid: 12}
 		result["humanTracking"] = cloud.MiotProp{Siid: 2, Piid: 11}
 		result["indicatorLight"] = cloud.MiotProp{Siid: 3, Piid: 1}
 		result["timeWatermark"] = cloud.MiotProp{Siid: 2, Piid: 4}
 		result["lowLightColor"] = cloud.MiotProp{Siid: 2, Piid: 6}
 		result["distortionCorrection"] = cloud.MiotProp{Siid: 2, Piid: 14}
 	case "mxiang.camera.moc006":
+		result["detectPeople"] = cloud.MiotProp{Siid: 8, Piid: 22}
+		result["detectMotion"] = cloud.MiotProp{Siid: 8, Piid: 23}
+		result["powerFrequency"] = cloud.MiotProp{Siid: 2, Piid: 18}
 		result["humanTracking"] = cloud.MiotProp{Siid: 2, Piid: 9}
 		result["indicatorLight"] = cloud.MiotProp{Siid: 4, Piid: 1}
 		result["timeWatermark"] = cloud.MiotProp{Siid: 2, Piid: 5}
 		result["aiFrame"] = cloud.MiotProp{Siid: 2, Piid: 10}
 		result["distortionCorrection"] = cloud.MiotProp{Siid: 2, Piid: 14}
 	case "mxiang.camera.c500os":
+		result["detectPets"] = cloud.MiotProp{Siid: 8, Piid: 3}
+		result["detectPeople"] = cloud.MiotProp{Siid: 8, Piid: 6}
+		result["detectMotion"] = cloud.MiotProp{Siid: 8, Piid: 7}
+		result["detectCrying"] = cloud.MiotProp{Siid: 8, Piid: 8}
+		result["dualHDR"] = cloud.MiotProp{Siid: 2, Piid: 13}
 		result["motionTracking"] = cloud.MiotProp{Siid: 2, Piid: 8}
 		result["humanTracking"] = cloud.MiotProp{Siid: 2, Piid: 9}
 		result["indicatorLight"] = cloud.MiotProp{Siid: 4, Piid: 1}
@@ -186,6 +203,7 @@ func cameraSettings(model string) map[string]cloud.MiotProp {
 	switch model {
 	case "chuangmi.camera.061a03", "mxiang.camera.c301", "mxiang.camera.c500os":
 		result["speakerVolume"] = cloud.MiotProp{Siid: 6, Piid: 1}
+		result["speakerMute"] = cloud.MiotProp{Siid: 6, Piid: 2}
 	}
 	result["alarmInterval"] = cloud.MiotProp{Siid: 5, Piid: 2}
 	result["detectionSensitivity"] = cloud.MiotProp{Siid: 5, Piid: 3}

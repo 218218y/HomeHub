@@ -17,6 +17,7 @@ const clock = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
 export type CameraObservations = {
   recordingMode?: (typeof recordingModes)[number];
   sdStatus?: (typeof cardStatuses)[number];
+  localStorage?: boolean;
   sdFreePercent?: number;
   surveillanceStart?: string;
   surveillanceEnd?: string;
@@ -44,6 +45,7 @@ export function validCameraObservations(value: unknown): value is CameraObservat
       case 'surveillanceStart':
       case 'surveillanceEnd':
         return typeof item === 'string' && clock.test(item);
+      case 'localStorage':
       case 'detectMotion':
       case 'detectPeople':
       case 'detectSound':
