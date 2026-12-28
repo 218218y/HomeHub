@@ -377,6 +377,8 @@ test('Climate cards show live operating states and step the reported setpoint', 
     });
   });
   await home.goto('http://climate.test:38732/');
+  // The browser holds back the input of a page behind another one, by about two seconds a click.
+  await page.bringToFront();
   const broadcastTheme = async theme => {
     await home.evaluate(theme => window.homeHubPresentation.set(theme), theme);
     await expectTheme(theme);
