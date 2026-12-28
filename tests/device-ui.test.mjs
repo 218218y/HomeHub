@@ -447,6 +447,14 @@ async function exerciseLighting(page, actions) {
   await page.mouse.down();
   await page.mouse.move(track.x + track.width * 0.8, track.y + track.height / 2, { steps: 6 });
   const chosen = Number(await level.inputValue());
+  // The page is the built one: the build may drop a colour that the source has.
+  const bar = await level.evaluate(element => {
+    const { backgroundImage, backgroundColor, backgroundSize } = getComputedStyle(element);
+    return { backgroundImage, backgroundColor, backgroundSize };
+  });
+  assert.match(bar.backgroundImage, /^linear-gradient/, 'the chosen level is drawn');
+  assert.notEqual(bar.backgroundColor, 'rgba(0, 0, 0, 0)', 'the rest of the level is drawn');
+  assert.notEqual(bar.backgroundSize, 'auto', 'the drawn part follows the level');
   assert.ok(chosen > 70 && chosen < 90, 'the pull reached ' + chosen);
   await page.locator('.stage').getByText(`ראשית ${chosen}%`, { exact: false }).waitFor();
   assert.equal(actions.length, before, 'nothing is sent while the slider is held');

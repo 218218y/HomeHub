@@ -1,3 +1,7 @@
+/* The same as in presentation.css, which is not part of the build of an application. The build turns light-dark()
+   into values that hang on these two lines, and without them every such colour is lost (vite-presentation.mts). */
+html { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
 /* Shared device-app chrome, following the Climate header's proportions.
    The host application supplies its content width. */
 .app-header {

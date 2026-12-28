@@ -4,10 +4,6 @@
   --shadow: 0 9px 28px #143d2110;
 }
 :root[data-theme="dark"] { --button: #a0e6c2; --button-text: #10372b; --shadow: 0 12px 28px #0002; }
-/* The same as in presentation.css. The build turns light-dark() into values that hang on these two
-   lines, and without them here every such colour is lost. */
-html { color-scheme: light; }
-html[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 300px; background: var(--page); color: var(--text); }
 button, input, select { font: inherit; }

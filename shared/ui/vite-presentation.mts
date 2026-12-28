@@ -62,5 +62,15 @@ export function presentationAssets({ brandIcon = false, versioned = false, relat
         }
       },
     },
+    // The build turns light-dark() into two values that a color-scheme rule of the same build sets. The palette is
+    // not part of that build, so without the rule in app-header.css every such colour is dropped, and nobody is told.
+    writeBundle(_, bundle) {
+      const css = Object.values(bundle)
+        .filter(({ fileName, type }) => type === 'asset' && fileName.endsWith('.css'))
+        .map(file => ('source' in file ? String(file.source) : ''))
+        .join('\n');
+      if (css.includes('var(--lightningcss-light') && !/--lightningcss-light:\s*initial/.test(css))
+        throw new Error('light-dark() is used without a color-scheme rule in the same build');
+    },
   };
 }
