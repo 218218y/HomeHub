@@ -135,6 +135,9 @@ func TestEveryCameraWithACardOffersFormat(t *testing.T) {
 		if command.service != properties["sdStatus"].Siid || format(124834592) != nil || !slices.Equal(f.actions, []cameraAction{command}) {
 			t.Fatalf("%s did not format its card: %v", model, f.actions)
 		}
+		if _, restarts := storageCommand(model, "restart"); restarts != slices.Contains(actions, "restart") {
+			t.Fatalf("%s offers %v", model, actions)
+		}
 		// A damaged card reports no capacity, and formatting is what repairs it.
 		put("sdStatus", "3")
 		if actions = offered(); !slices.Contains(actions, "format") || slices.Contains(actions, "recordingMode") || recordingModes(model, actions) != nil {
@@ -149,6 +152,19 @@ func TestEveryCameraWithACardOffersFormat(t *testing.T) {
 				t.Fatalf("%s formats a card in state %s", model, code)
 			}
 		}
+	}
+	// The restart is a remedy for a camera whose card service does not answer.
+	silent := testCard()
+	silent.rejectSD = true
+	report := cameraObservations(t.Context(), silent, "camera", "mxiang.camera.c301")
+	if actions := storageActions("mxiang.camera.c301", report); !slices.Equal(actions, []string{"restart"}) {
+		t.Fatal("a silent card service leaves", actions)
+	}
+	if _, err := executeStorage(t.Context(), silent, "camera", "mxiang.camera.c301", storageChange{Action: "restart"}); err != nil || len(silent.actions) != 1 {
+		t.Fatal("the restart waited for the card service", err)
+	}
+	if _, err := executeStorage(t.Context(), silent, "camera", "mxiang.camera.c301", storageChange{Action: "format"}); err == nil || len(silent.actions) != 1 {
+		t.Fatal("a card was formatted unseen")
 	}
 	if len(cameraObservations(t.Context(), testCard(), "camera", "unknown")) != 0 {
 		t.Fatal("unknown profile was read")

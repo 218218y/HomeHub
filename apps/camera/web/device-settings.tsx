@@ -11,6 +11,7 @@ import {
 } from '../device-observations.mts';
 import { StorageControls, type StorageChange } from './storage-controls.tsx';
 import { ObservationCards } from './camera-observations.tsx';
+import { CameraRestart } from './camera-restart.tsx';
 import { mountView } from './mounted-view.tsx';
 
 const labels: Record<string, [string, string]> = {
@@ -273,6 +274,8 @@ function DeviceSettings({
   actions,
 }: View & { dialog: RefObject<HTMLDialogElement | null>; actions: Actions }) {
   const speaker = fields.find(field => field.key === 'speakerVolume');
+  const { storageTicket: ticket, storageActions = [], recordingModes = [] } = storage;
+  const cardActions = storageActions.filter(action => action !== 'restart');
   return (
     <dialog
       ref={dialog}
@@ -289,23 +292,28 @@ function DeviceSettings({
         {status}
       </p>
       <div className="camera-settings-scroll">
+        {ticket && storageActions.includes('restart') && (
+          <CameraRestart
+            key={ticket}
+            name={name}
+            disabled={busy}
+            restart={() => actions.storage({ action: 'restart', confirmation: 'restart', ticket })}
+          />
+        )}
         {power && <PowerSwitch on={power.on} busy={busy} change={actions.switchPower} />}
-        <ObservationCards
-          report={observations}
-          modeControl={storage.storageActions?.includes('recordingMode') === true}
-        >
-          {storage.storageTicket && storage.storageActions?.length ? (
+        <ObservationCards report={observations} modeControl={cardActions.includes('recordingMode')}>
+          {ticket && cardActions.length > 0 && (
             <StorageControls
-              key={storage.storageTicket}
+              key={ticket}
               name={name}
               disabled={busy}
               report={observations}
-              actions={storage.storageActions}
-              modes={storage.recordingModes ?? []}
-              ticket={storage.storageTicket}
+              actions={cardActions}
+              modes={recordingModes}
+              ticket={ticket}
               send={actions.storage}
             />
-          ) : null}
+          )}
         </ObservationCards>
         {speaker && (
           <SpeakerVolume

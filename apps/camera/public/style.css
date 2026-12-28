@@ -185,6 +185,9 @@
 .camera-card-confirm { background:var(--surface); border:1px solid var(--edge); border-radius:var(--radius-2xl); padding:.7rem; font-size:var(--text-sm); }
 .camera-card-confirm p { margin:0; line-height:1.5; }
 .camera-card-confirm input { width:100%; margin-block-start:.4rem; }
+.camera-restart { display:grid; gap:.55rem; margin-block-end:.65rem; }
+.camera-restart > .button { inline-size:100%; min-height:44px; display:inline-flex; align-items:center; justify-content:center; gap:.5rem; }
+.camera-restart > .button svg { inline-size:20px; block-size:20px; fill:none; stroke:currentColor; stroke-width:1.8; }
 .camera-storage-controls .camera-card-danger { color:var(--warn);border-color:currentColor; }
 .camera-storage-controls .camera-card-danger:disabled { opacity:.5; }
 .camera-observation meter { grid-column: 1 / -1; width: 100%; height: 8px; }

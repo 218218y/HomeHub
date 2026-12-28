@@ -48,14 +48,19 @@ func usableCard(state any) bool {
 	return state == "ready" || state == "full" || state == "lowSpace"
 }
 
+// storageActions names what may be done now. A camera can be restarted whatever its
+// card reports, and also when it reports nothing, except while it works on the card.
 func storageActions(model string, report map[string]any) []string {
 	state, known := report["sdStatus"].(string)
-	if !known || state == "formatting" || state == "repairing" || state == "ejecting" {
+	if state == "formatting" || state == "repairing" || state == "ejecting" {
 		return nil
 	}
 	actions := []string{}
 	if _, ok := storageCommand(model, "restart"); ok {
 		actions = append(actions, "restart")
+	}
+	if !known {
+		return actions
 	}
 	total, _ := report["sdTotalKiB"].(int64)
 	usable := usableCard(state) && total > 0
@@ -130,7 +135,7 @@ func executeStorage(ctx context.Context, account storageAccount, did, model stri
 	}
 	properties, _ := cameraObservationProperties(model)
 	found, err := readCameraProperties(ctx, account, did, properties)
-	if err != nil {
+	if err != nil && change.Action != "restart" {
 		return "", err
 	}
 	report := storageReport(model, found)
