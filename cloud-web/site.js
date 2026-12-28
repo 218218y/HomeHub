@@ -1,4 +1,5 @@
 import { cloudOrigin, gateways, preferredOrder, localHome } from './site-config.js';
+import { connectionLink, deviceKind } from './remote-desktop.js';
 /** @typedef {import('./site-config.js').Path} Path */
 /** @typedef {'auto' | 'remote-first' | 'local-first' | Path} Via */
 /** @typedef {'network' | 'timeout' | 'refused' | 'unexpected' | 'denied' | 'notReady'} Failure */
@@ -357,11 +358,11 @@ function showDirect() {
   direct.hidden = false;
 }
 
+// The computer that the remote path leads to is the one whose screen the home page offers.
+const homeComputer = gateways.remote ? new URL(gateways.remote).hostname : null;
+
 // HomeHub runs on Windows computers only; a phone or tablet is never offered the local address.
-const { userAgentData } = /** @type {Navigator & { userAgentData?: { platform?: string } }} */ (navigator);
-const platform = userAgentData?.platform || navigator.userAgent || '';
-const windows = /Windows/i.test(platform);
-const android = /Android/i.test(platform);
+const device = deviceKind(navigator);
 // Opens the Tailscale application, or its page in the store when it does not accept links or is missing.
 const tailscaleApp = 'intent://navigate/#Intent;scheme=tailscale;package=com.tailscale.ipn;end';
 
@@ -389,9 +390,9 @@ function renderDiagnostics(results, tried) {
   });
   diagnosticList.replaceChildren(...items);
   diagnostics.hidden = items.length === 0;
-  localHelp.hidden = !windows || typeof localHome !== 'string';
+  localHelp.hidden = device !== 'windows' || typeof localHome !== 'string';
   if (!localHelp.hidden) localLink.href = localHome;
-  tailscaleHelp.hidden = !android || !unreachable(results.remote);
+  tailscaleHelp.hidden = device !== 'android' || !unreachable(results.remote);
   if (!tailscaleHelp.hidden) tailscaleLink.href = tailscaleApp;
 }
 
@@ -745,7 +746,6 @@ if (location.origin !== cloudOrigin || !paths.length) {
     const current = attempt;
     if (
       !current ||
-      current.ready ||
       !current.path ||
       event.origin !== gateways[current.path] ||
       !current.frame?.contentWindow ||
@@ -753,6 +753,12 @@ if (location.origin !== cloudOrigin || !paths.length) {
     )
       return;
     const data = event.data;
+    // The page may only ask. The computer and the link are the site's own.
+    if (data?.type === 'homehub:remote-desktop' && data.version === 1) {
+      if (current.ready && homeComputer && navigator.userActivation?.isActive !== false)
+        location.href = connectionLink(homeComputer, device);
+      return;
+    }
     // A gateway older than the path field is accepted; a different path is not.
     if (
       data?.type !== 'homehub:gateway-ready' ||
@@ -760,6 +766,13 @@ if (location.origin !== cloudOrigin || !paths.length) {
       (data.path !== undefined && data.path !== current.path)
     )
       return;
+    // Sent for every load of the home page, also after a return from an application.
+    if (homeComputer)
+      current.frame.contentWindow.postMessage(
+        { type: 'homehub:home-computer', version: 1, name: homeComputer },
+        event.origin,
+      );
+    if (current.ready) return;
     clearTimeout(current.timer);
     current.ready = true;
     const focusGateway =

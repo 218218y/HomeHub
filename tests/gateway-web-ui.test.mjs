@@ -124,6 +124,7 @@ test(
       apiVersion: 1,
       role: 'view',
       manage: false,
+      remoteDesktop: false,
       apps: [],
     });
     assert.deepEqual(

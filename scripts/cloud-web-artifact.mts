@@ -23,7 +23,9 @@ export const cloudAssets = Object.freeze([
   'heebo-latin.woff2',
 ]);
 export const cloudSources = Object.freeze(['index.html', 'site.css', 'site.js']);
-export const publicFiles = Object.freeze([...cloudSources, ...cloudAssets, 'site-config.js', '_headers']);
+/** Written once for the site and the gateway page: how to open the screen of the home computer. */
+export const sharedModule = 'remote-desktop.js';
+export const publicFiles = Object.freeze([...cloudSources, ...cloudAssets, sharedModule, 'site-config.js', '_headers']);
 /** The gateway paths a site may have; this is also their order when the configuration gives none. */
 export const gatewayPaths: readonly GatewayPath[] = Object.freeze<GatewayPath[]>(['local', 'remote']);
 const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
