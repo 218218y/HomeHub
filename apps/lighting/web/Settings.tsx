@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { HomeShortcutSettings } from '../../../shared/ui/react/HomeShortcuts.tsx';
 import { downloadJson, jsonObject } from '../../../shared/ui/react/device-client.ts';
 import type { useOperation } from '../../../shared/ui/react/device-ui.tsx';
@@ -7,15 +8,7 @@ import type { Overview } from './contracts.ts';
 import { NativeTimer } from './NativeTimer.tsx';
 import { describe } from './usePreview.ts';
 
-export function Settings({
-  data,
-  viewOnly,
-  liveUnavailable,
-  readonly,
-  editDisabled,
-  operation,
-  mutate,
-}: {
+type Props = {
   data: Overview | undefined;
   viewOnly: boolean;
   liveUnavailable: boolean;
@@ -23,26 +16,76 @@ export function Settings({
   editDisabled: boolean;
   operation: ReturnType<typeof useOperation>;
   mutate: (path: string, method: string, body: unknown, feedback: string) => Promise<unknown>;
-}) {
+};
+
+const Section = ({ title, children }: { title: string; children: ReactNode }) => (
+  <section className="panel setting" aria-label={title}>
+    <h3>{title}</h3>
+    {children}
+  </section>
+);
+
+export function Settings(props: Props) {
+  const { data, viewOnly, liveUnavailable, operation } = props;
   const { ask, confirmation } = useConfirmation();
   return (
-    <section className="panel">
-      <h2>הגדרות</h2>
+    <section className="screen">
+      <header className="screen-head">
+        <h2 data-page-entry>הגדרות</h2>
+      </header>
       <HomeShortcutSettings devices={data?.device ? [{ id: data.device.id, name: data.name }] : []} />
-      <p>
-        {data?.device
-          ? [data.device.model, 'קושחה ' + data.device.firmware, data.device.ip].join(' · ')
-          : 'ממתין לזיהוי המנורה'}
-      </p>
+      <div className="settings-grid">
+        <LampSettings {...props} />
+        <Section title="טיימר בהתקן וברירת מחדל">
+          {data?.device && (
+            <NativeTimer
+              key={data.device.id}
+              id={data.device.id}
+              writable={!viewOnly}
+              enabled={!liveUnavailable && data.device.commands.includes('cron_get')}
+              operation={operation}
+            />
+          )}
+          <PowerOnDefault {...props} ask={ask} />
+        </Section>
+        <Backup {...props} ask={ask} />
+        <Section title="האפליקציה המקורית">
+          <p>אפשר להפעיל פרופיל באפליקציה המקורית ולשמור את המצב כאן. תזמונים מקוריים מנוהלים באפליקציה שבה נוצרו.</p>
+        </Section>
+      </div>
+      {confirmation}
+    </section>
+  );
+}
+
+function LampSettings({ data, editDisabled, operation, mutate }: Props) {
+  return (
+    <Section title="המנורה">
+      {data?.device ? (
+        <dl>
+          {[
+            ['דגם', data.device.model],
+            ['קושחה', data.device.firmware],
+            ['כתובת', data.device.ip],
+          ].map(([name, value]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd dir="ltr">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p>ממתין לזיהוי המנורה</p>
+      )}
       <form
-        className="inline"
-        onSubmit={e => {
-          e.preventDefault();
+        className="with-button"
+        onSubmit={event => {
+          event.preventDefault();
           if (data?.device)
             void mutate(
               '/devices/' + data.device.id + '/name',
               'PATCH',
-              { name: new FormData(e.currentTarget).get('name') },
+              { name: new FormData(event.currentTarget).get('name') },
               'השם נשמר',
             );
         }}
@@ -54,10 +97,10 @@ export function Settings({
         <button disabled={editDisabled || !data?.device}>שינוי שם</button>
       </form>
       <form
-        className="inline"
-        onSubmit={e => {
-          e.preventDefault();
-          const address = String(new FormData(e.currentTarget).get('address') ?? '').trim();
+        className="with-button"
+        onSubmit={event => {
+          event.preventDefault();
+          const address = String(new FormData(event.currentTarget).get('address') ?? '').trim();
           void operation.perform(
             () => api('/discovery', jsonObject, 'POST', address ? { address } : {}),
             reply =>
@@ -71,7 +114,64 @@ export function Settings({
         </label>
         <button disabled={editDisabled}>גילוי מנורה</button>
       </form>
-      <div className="split-buttons">
+    </Section>
+  );
+}
+
+type Ask = ReturnType<typeof useConfirmation>['ask'];
+
+function PowerOnDefault({ data, viewOnly, liveUnavailable, readonly, operation, ask }: Props & { ask: Ask }) {
+  return (
+    <button
+      disabled={
+        viewOnly ||
+        liveUnavailable ||
+        readonly ||
+        !data?.device?.commands.some(item => item === 'set_default' || item === 'bg_set_default')
+      }
+      onClick={async () => {
+        if (data?.device && (await ask('לשמור בהתקן את מצב הערוצים הדולקים לאחר חזרת החשמל?')))
+          void operation.perform(
+            () => api('/devices/' + data.device!.id + '/power-on-default', result, 'POST'),
+            describe,
+          );
+      }}
+    >
+      שמור מצב כברירת מחדל בהתקן
+    </button>
+  );
+}
+
+function Backup({ data, readonly, editDisabled, operation, ask }: Props & { ask: Ask }) {
+  return (
+    <Section title="גיבוי ואבחון">
+      <p>הגיבוי כולל את הפרופילים ואת התזמונים המקומיים.</p>
+      <div className="actions">
+        <button
+          disabled={readonly}
+          onClick={() =>
+            void operation.perform(async () => downloadJson('lighting-backup.json', await api('/backup', jsonObject)))
+          }
+        >
+          ייצוא גיבוי
+        </button>
+        <label className="button file" data-disabled={editDisabled}>
+          ייבוא גיבוי
+          <input
+            type="file"
+            accept=".json,application/json"
+            disabled={editDisabled}
+            onChange={async event => {
+              const file = event.target.files?.[0];
+              event.target.value = '';
+              if (!file || !(await ask('להחליף פרופילים ותזמונים מקומיים בנתוני הגיבוי?'))) return;
+              void operation.perform(async () => {
+                if (file.size > 256 * 1024) throw new Error('קובץ הגיבוי גדול מדי');
+                await api('/backup', jsonObject, 'POST', JSON.parse(await file.text()));
+              }, 'הגיבוי שוחזר');
+            }}
+          />
+        </label>
         <button
           onClick={() =>
             downloadJson('lighting-diagnostics.json', {
@@ -84,66 +184,7 @@ export function Settings({
         >
           דוח אבחון
         </button>
-        <button
-          disabled={readonly}
-          onClick={() =>
-            void operation.perform(async () => downloadJson('lighting-backup.json', await api('/backup', jsonObject)))
-          }
-        >
-          ייצוא גיבוי
-        </button>
-        <label>
-          ייבוא גיבוי{' '}
-          <input
-            type="file"
-            accept=".json,application/json"
-            disabled={editDisabled}
-            onChange={async e => {
-              const file = e.target.files?.[0];
-              e.target.value = '';
-              if (!file || !(await ask('להחליף פרופילים ותזמונים מקומיים בנתוני הגיבוי?'))) return;
-              void operation.perform(async () => {
-                if (file.size > 256 * 1024) throw new Error('קובץ הגיבוי גדול מדי');
-                await api('/backup', jsonObject, 'POST', JSON.parse(await file.text()));
-              }, 'הגיבוי שוחזר');
-            }}
-          />
-        </label>
       </div>
-      <details>
-        <summary>טיימר בהתקן וברירת מחדל</summary>
-        {data?.device && (
-          <NativeTimer
-            key={data.device.id}
-            id={data.device.id}
-            writable={!viewOnly}
-            enabled={!liveUnavailable && data.device.commands.includes('cron_get')}
-            operation={operation}
-          />
-        )}
-        <button
-          disabled={
-            viewOnly ||
-            liveUnavailable ||
-            readonly ||
-            !data?.device?.commands.some(item => item === 'set_default' || item === 'bg_set_default')
-          }
-          onClick={async () => {
-            if (data?.device && (await ask('לשמור בהתקן את מצב הערוצים הדולקים לאחר חזרת החשמל?')))
-              void operation.perform(
-                () => api('/devices/' + data.device!.id + '/power-on-default', result, 'POST'),
-                describe,
-              );
-          }}
-        >
-          שמור מצב כברירת מחדל בהתקן
-        </button>
-      </details>
-      <details>
-        <summary>פרופילים ותזמונים מהאפליקציה המקורית</summary>
-        <p>אפשר להפעיל פרופיל באפליקציה המקורית ולשמור את המצב כאן. תזמונים מקוריים מנוהלים באפליקציה שבה נוצרו.</p>
-      </details>
-      {confirmation}
-    </section>
+    </Section>
   );
 }

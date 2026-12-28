@@ -113,10 +113,10 @@ test('one palette names the colours of every application, and every used name is
   const sizes = [...read('shared/ui/presentation.css').matchAll(/(--(?:font|(?:text|weight|radius)-[\w-]+)):/g)].map(
     ([, name]) => name,
   );
-  // The shared default and four applications of their own (Lighting has the palette of Climate), light and dark.
-  assert.equal(blocks.length, 10);
+  // The shared default and five applications of their own, light and dark.
+  assert.equal(blocks.length, 12);
   for (const { selector, names } of blocks) assert.deepEqual(names, palette, selector);
-  assert.equal(blocks.filter(({ selector }) => selector.includes('[data-theme="dark"]')).length, 5);
+  assert.equal(blocks.filter(({ selector }) => selector.includes('[data-theme="dark"]')).length, 6);
 
   const shared = [
     'react/app-header.css',
@@ -145,7 +145,7 @@ test('one palette names the colours of every application, and every used name is
     const css = files.map(read).join('\n');
     const common = read('shared/ui/presentation.css');
     const defined = new Set([...(common + css).matchAll(/(--[\w-]+)\s*:/g)].map(match => match[1]));
-    for (const [, name] of common.matchAll(/@property (--[\w-]+)/g)) defined.add(name);
+    for (const [, name] of (common + css).matchAll(/@property (--[\w-]+)/g)) defined.add(name);
     // A few sizes come from the script that measures them.
     const scripts = { camera: 'apps/camera/public/camera-layout.js', aircare: 'apps/aircare/web/controls.tsx' };
     if (scripts[id]) for (const [, name] of read(scripts[id]).matchAll(/'(--[\w-]+)'/g)) defined.add(name);

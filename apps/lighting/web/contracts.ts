@@ -197,16 +197,6 @@ export function connect(message: (data: string) => void, failure: () => void) {
   };
 }
 
-export const on: Action = { main_power: true, ambient_power: true };
-export const off: Action = { main_power: false, ambient_power: false };
-export const actions: Record<string, Action> = {
-  on,
-  off,
-  main: { ...off, main_power: true },
-  ambient: { ...off, ambient_power: true },
-  'main-off': { main_power: false },
-  'ambient-off': { ambient_power: false },
-};
 export const status: Record<string, string> = {
   verified: 'מצב התאורה אומת',
   partial: 'רק חלק מהמצב המבוקש אומת',

@@ -8,6 +8,16 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
+import {
+  changedLight,
+  colorTone,
+  haloKind,
+  kelvinColor,
+  lightSummary,
+  profileAction,
+  toneColor,
+} from '../apps/lighting/web/light.ts';
+import { nearTime, scheduleLight } from '../apps/lighting/web/schedule-action.ts';
 import { withoutManifest } from '../platform/gateway-proxy.mts';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
@@ -184,6 +194,59 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
   }
 });
 
+test('A lamp is drawn in the colours that it reports, and a profile keeps one kind of halo colour', () => {
+  assert.equal(toneColor(0, 100), 0xff0000);
+  assert.equal(toneColor(120, 100), 0x00ff00);
+  assert.equal(toneColor(240, 0), 0xffffff);
+  for (const color of [0xff9a3c, 0x3f6bff, 0x40ff83, 0xff5fa2]) {
+    const { hue, saturation } = colorTone(color);
+    const back = toneColor(hue, saturation);
+    for (const shift of [16, 8, 0]) assert.ok(Math.abs(((color >> shift) & 255) - ((back >> shift) & 255)) < 6);
+  }
+  assert.deepEqual(colorTone(0x808080), { hue: 0, saturation: 0 });
+  // The warmest and the coolest white are the ends of the scale, and no value leaves it.
+  const blue = kelvin => kelvinColor(kelvin) & 255;
+  for (let kelvin = 2700; kelvin < 6500; kelvin += 100) assert.ok(blue(kelvin) <= blue(kelvin + 100), String(kelvin));
+  assert.equal(kelvinColor(2000), kelvinColor(2700));
+  assert.equal(kelvinColor(9000), kelvinColor(6500));
+
+  const reported = { ambient_power: true, ambient_rgb: 0xff0000, ambient_kelvin: 4000, ambient_hue: 220 };
+  assert.deepEqual(
+    [1, 2, 3].map(ambient_mode => haloKind({ ...reported, ambient_mode })),
+    ['rgb', 'white', 'tone'],
+  );
+  const white = changedLight({ ...reported, ambient_mode: 1 }, { ambient_kelvin: 5000 });
+  assert.equal(haloKind(white), 'white');
+  assert.deepEqual(profileAction({ ...white, main_power: false }, 500), {
+    main_power: false,
+    ambient_power: true,
+    transition_ms: 500,
+    ambient_brightness: 35,
+    ambient_kelvin: 5000,
+  });
+  const night = profileAction({ main_power: true, main_night: true, main_kelvin: 3000 }, 0);
+  assert.equal(night.main_night, true);
+  assert.ok(!('main_kelvin' in night), 'the lamp refuses a white beside its night light');
+  assert.equal(lightSummary({}), 'מצב לא ידוע');
+  assert.equal(lightSummary({ main_power: false, ambient_power: false }), 'כבויה');
+  assert.equal(lightSummary({ main_power: true, main_brightness: 30, ambient_power: true }), 'ראשית 30% · הילה');
+});
+
+test('A schedule says when it runs in the words of the home, by the clock of Israel', () => {
+  const now = Date.parse('2027-02-04T22:30:00Z'); // Already Friday in Israel.
+  assert.equal(nearTime(Date.parse('2027-02-05T18:30:00+02:00'), now), 'היום ב־18:30');
+  assert.equal(nearTime(Date.parse('2027-02-06T08:05:00+02:00'), now), 'מחר ב־08:05');
+  assert.equal(nearTime(Date.parse('2027-02-07T18:30:00+02:00'), now), 'יום ראשון ב־18:30');
+  assert.equal(nearTime(Date.parse('2027-02-12T18:30:00+02:00'), now), '12.2 ב־18:30');
+  const rule = action => scheduleLight({ profile: null, action }, []);
+  assert.equal(rule({ main_power: false, ambient_power: false, transition_ms: 0 }).title, 'כיבוי מלא');
+  assert.deepEqual(rule({ ambient_brightness: 20 }), {
+    title: 'עוצמת ההילה · 20%',
+    light: { ambient_power: true, ambient_brightness: 20 },
+  });
+  assert.equal(scheduleLight({ profile: 'gone', action: null }, []).title, 'פרופיל שנמחק');
+});
+
 const deviceId = 'a'.repeat(24);
 const profile = {
   id: '52a37cb9-138e-4694-8a8c-665871f7e4ff',
@@ -296,16 +359,19 @@ async function listen(server) {
 // interaction that previously replaced a primary button's background.
 async function assertPrimaryContrast(page, button) {
   async function check(state) {
+    // The colours are read where a transition ends.
+    await button.evaluate(element => Promise.allSettled(element.getAnimations().map(({ finished }) => finished)));
     const style = await button.evaluate(element => {
       const css = getComputedStyle(element);
+      const paint = new OffscreenCanvas(1, 1).getContext('2d');
       const luminance = color => {
-        const channels = color
-          .match(/\d+(?:\.\d+)?/g)
-          .slice(0, 3)
-          .map(value => {
-            const c = Number(value) / 255;
-            return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-          });
+        // A mixed colour is not reported as rgb(), so it is painted and read back.
+        paint.fillStyle = color;
+        paint.fillRect(0, 0, 1, 1);
+        const channels = [...paint.getImageData(0, 0, 1, 1).data].slice(0, 3).map(value => {
+          const c = value / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
         return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
       };
       const fg = luminance(css.color),
@@ -354,7 +420,7 @@ async function answerQuestion(page, question, answer) {
 async function deleteLightingSchedule(page, actions) {
   const [item] = lightingRules;
   const question = 'למחוק את התזמון ״' + item.name + '״?';
-  const remove = page.locator('.row').filter({ hasText: item.name }).getByRole('button', { name: 'מחק', exact: true });
+  const remove = page.getByRole('article', { name: item.name }).getByRole('button', { name: 'מחק', exact: true });
   const before = actions.length;
   await remove.click();
   await answerQuestion(page, question, 'ביטול');
@@ -373,6 +439,23 @@ async function exerciseLighting(page, actions) {
   await page.getByLabel('צבע ההילה', { exact: true }).fill('#a126ce');
   await page.locator('#notice').getByText('מצב התאורה אומת').waitFor();
   assert.deepEqual(actions.at(-1).body, { ambient_rgb: 0xa126ce, transition_ms: 0 });
+  // A pulled slider shows every value on the lamp, and the lamp hears of the last one only.
+  const before = actions.length;
+  const level = page.getByRole('slider', { name: 'עוצמה ראשית' });
+  const track = await level.boundingBox();
+  await page.mouse.move(track.x + track.width * 0.3, track.y + track.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width * 0.8, track.y + track.height / 2, { steps: 6 });
+  const chosen = Number(await level.inputValue());
+  assert.ok(chosen > 70 && chosen < 90, 'the pull reached ' + chosen);
+  await page.locator('.stage').getByText(`ראשית ${chosen}%`, { exact: false }).waitFor();
+  assert.equal(actions.length, before, 'nothing is sent while the slider is held');
+  await page.mouse.up();
+  await page.locator('#notice').getByText('מצב התאורה אומת').waitFor();
+  assert.deepEqual(
+    actions.slice(before).map(({ body }) => body),
+    [{ main_brightness: chosen, transition_ms: 0 }],
+  );
   await button('תאורת לילה').click();
   await page.locator('#notice').getByText('מצב התאורה אומת').waitFor();
   assert.equal(actions.at(-1).body.main_night, true);
@@ -388,7 +471,7 @@ async function exerciseLighting(page, actions) {
     deletes.push(new URL(route.request().url()).pathname.split('/').at(-1));
     return route.fulfill({ json: { status: 'verified' } });
   });
-  const profileRow = page.locator('.row').filter({ hasText: profile.name });
+  const profileRow = page.getByRole('article', { name: profile.name });
   for (const [index, close] of ['סגירה', 'שליטה'].entries()) {
     posted = Promise.withResolvers();
     release = Promise.withResolvers();
@@ -430,7 +513,7 @@ async function exerciseLighting(page, actions) {
   await page.getByText('היסטוריית ביצועים').click();
   await page.getByText('הדלקת ערב', { exact: false }).waitFor();
   for (const item of lightingRules) {
-    await page.locator('.row').filter({ hasText: item.name }).getByRole('button', { name: 'ערוך' }).click();
+    await page.getByRole('article', { name: item.name }).getByRole('button', { name: 'ערוך' }).click();
     await button('שמירת התזמון').click();
     await page.locator('#notice').getByText('התזמון נשמר').waitFor();
     const { id, next: _next, skipping: _skipping, ...record } = item;
