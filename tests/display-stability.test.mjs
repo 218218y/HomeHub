@@ -459,7 +459,10 @@ test(
               const card = app => document.querySelector(`.home-shortcut[data-app="${app}"]`);
               return (
                 document.querySelectorAll('.home-shortcut-grid > article').length === count &&
-                native.every(app => card(app)?.querySelector('.native-shortcut [data-online="true"]')) &&
+                native.every(
+                  app =>
+                    card(app)?.querySelector('.native-shortcut') && card(app).querySelector('[data-online="true"]'),
+                ) &&
                 Object.entries(heights).every(
                   ([app, height]) => card(app)?.querySelector('iframe')?.style.height === `${height}px`,
                 )
@@ -473,7 +476,7 @@ test(
               cards.map(card => ({
                 app: card.dataset.app,
                 id: card.dataset.id,
-                online: card.querySelector('.native-shortcut [data-online]')?.dataset.online,
+                online: card.querySelector('[data-online]')?.dataset.online,
                 status: card.querySelector('[role="status"]')?.textContent,
                 frameHeight: card.querySelector('iframe')?.style.height,
               })),
@@ -508,6 +511,21 @@ test(
         assert.ok(await card.locator('.shortcut-reading-value').isVisible(), `${app} has a primary device reading`);
         if (readings[app]) assert.ok(await card.getByText(readings[app], { exact: true }).isVisible());
       }
+      // One digit after the point, as in the application, and one height for every device.
+      assert.ok(await tile('aircare').getByText('24.0°C', { exact: true }).isVisible());
+      const deviceHeights = await tiles.evaluateAll(cards =>
+        cards
+          .filter(card => card.querySelector('.native-shortcut'))
+          .map(card => Math.round(card.getBoundingClientRect().height)),
+      );
+      assert.equal(deviceHeights.length, native.length);
+      assert.ok(Math.max(...deviceHeights) - Math.min(...deviceHeights) <= 4, 'device heights ' + deviceHeights);
+      const lights = tile('lighting').locator('.shortcut-light-channel');
+      const [main, ambient] = await lights.evaluateAll(rows => rows.map(row => row.getBoundingClientRect().toJSON()));
+      assert.ok(
+        ambient.right <= main.left && Math.abs(ambient.top - main.top) < 1,
+        'the two lights stand side by side',
+      );
       const colors = await tiles.evaluateAll(cards =>
         cards.map(card => getComputedStyle(card).getPropertyValue('--shortcut-color').trim()),
       );
@@ -558,7 +576,7 @@ test(
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       assert.equal(await page.getByRole('button', { name: 'סידור קיצורים' }).count(), 0);
       assert.equal(await page.locator('.home-shortcut-grip').count(), 0);
-      const handle = tile('dreame').locator('header > span');
+      const handle = tile('dreame').locator('.shortcut-title');
       const embeddedControl = tile('camera').frameLocator('iframe').getByRole('button', { name: 'Fixture' });
       await embeddedControl.click();
       assert.equal(await embeddedControl.getAttribute('data-clicked'), '1');
@@ -722,6 +740,30 @@ test(
         ]);
         await thermostat.locator('.shortcut-reading-value').getByText(String(temperature), { exact: true }).waitFor();
       }
+      // A brightness is sent once, when the pointer is released, and never by a gesture that became a scroll.
+      const slider = tile('lighting').getByRole('slider', { name: 'תאורה ראשית · עוצמה' });
+      await slider.scrollIntoViewIfNeeded();
+      const track = await slider.boundingBox();
+      const beforeSlide = writes.length;
+      await page.mouse.move(track.x + track.width * 0.7, track.y + track.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(track.x + track.width * 0.3, track.y + track.height / 2, { steps: 6 });
+      const chosen = Number(await slider.inputValue());
+      assert.equal(writes.length, beforeSlide, 'moving the slider sends nothing');
+      await slider.dispatchEvent('pointercancel');
+      await page.mouse.up();
+      assert.equal(writes.length, beforeSlide, 'a cancelled gesture sends nothing');
+      await page.mouse.down();
+      await page.mouse.up();
+      await tile('lighting').getByText('הפעולה אומתה מול המכשיר.', { exact: true }).waitFor();
+      assert.deepEqual(writes.slice(beforeSlide), [
+        {
+          path: '/api/v1/shortcuts/lighting/demo-lamp',
+          method: 'POST',
+          body: { field: 'main_brightness', value: chosen },
+        },
+      ]);
+      await tile('lighting').locator('.shortcut-reading-value').getByText(String(chosen), { exact: true }).waitFor();
       assert.deepEqual(
         await page.evaluate(() => window.shortcutResizeErrors),
         [],
@@ -1657,11 +1699,14 @@ test(
         viewport: { width: 390, height: 844 },
       });
       t.after(() => context.close());
-      // The shell itself navigates to the application; only a device that has it would open it.
+      // The shell itself navigates to the application. The address is recorded and goes no further,
+      // so the test opens nothing on a computer that has the application.
       await context.addInitScript(() => {
         window.opened = [];
         navigation.addEventListener('navigate', event => {
-          if (!event.destination.url.startsWith('https:')) window.opened.push(event.destination.url);
+          if (/^(?:https|blob):/.test(event.destination.url)) return;
+          window.opened.push(event.destination.url);
+          event.preventDefault();
         });
       });
       const { page } = await openCloudShell(t, context, {

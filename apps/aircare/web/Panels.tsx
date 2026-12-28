@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { airQuality, airQualityLabels } from '../../../shared/ui/react/air-quality.mts';
 import { bool, num } from '../../../shared/ui/react/device-client.ts';
 import { freshnessLabel } from '../../../shared/ui/react/device-ui.tsx';
 import type { usePageRole } from '../../../shared/ui/react/usePageRole.ts';
@@ -20,17 +21,13 @@ export type Panel = {
 const qualityLabels = {
   unknown: 'ממתין למדידה',
   stale: 'מדידה אחרונה',
-  good: 'איכות אוויר טובה',
-  moderate: 'איכות אוויר בינונית',
-  poor: 'איכות אוויר ירודה',
+  ...airQualityLabels,
 };
 
-// Xiaomi Smart Air Purifier 4 separates yellow and orange within the
-// middle range. Use one amber phase for both on HomeHub's three-step display.
-function airQuality({ pm25 }: Values, online: boolean): keyof typeof qualityLabels {
+function panelQuality({ pm25 }: Values, online: boolean): keyof typeof qualityLabels {
   if (!num(pm25) || pm25 < 0) return 'unknown';
   if (!online) return 'stale';
-  return pm25 <= 20 ? 'good' : pm25 <= 55 ? 'moderate' : 'poor';
+  return airQuality(pm25);
 }
 
 /** Why the purifier cannot be controlled now, or nothing. */
@@ -153,7 +150,7 @@ function ModeButtons({ panel: { device, disabled, command } }: { panel: Panel })
 export function AirShortcut({ panel, children }: { panel: Panel; children: ReactNode }) {
   const { device, stream, online } = panel;
   const { values } = device;
-  const quality = airQuality(values, online);
+  const quality = panelQuality(values, online);
   return (
     <section className="panel air aircare-shortcut" data-air-quality={quality} aria-label={device.name}>
       <div className="section-head">
@@ -205,7 +202,7 @@ export function AirPanel({
 }) {
   const { device, stream, online } = panel;
   const { values } = device;
-  const quality = airQuality(values, online);
+  const quality = panelQuality(values, online);
   const hint = connectionHint(device, stream);
   return (
     <section className="panel air" data-air-quality={quality}>

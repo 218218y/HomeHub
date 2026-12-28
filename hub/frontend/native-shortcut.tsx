@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { usePolling } from '../../shared/ui/react/usePolling.ts';
 import {
   commandVerified,
@@ -6,84 +6,144 @@ import {
   lightingChannels,
   validTarget,
   type Action,
+  type Card,
   type Control,
-  type Range,
   type Target,
 } from './native-shortcut-contract.mts';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { request } from './shortcut-request.mts';
 import { pageRole, refusedRequest, subscribePageRole } from '../../shared/ui/react/device-client.ts';
-import { ShortcutHeading, ShortcutReading } from './shortcut-presentation.tsx';
-
-function Brightness({ range, disabled, apply }: { range: Range; disabled: boolean; apply: (action: Action) => void }) {
-  const [draft, setDraft] = useState<number>();
-  const value = draft ?? range.value;
-  return (
-    <div className="native-shortcut-range">
-      <label>
-        <b dir="ltr">{value}%</b>
-        <input
-          aria-label={range.label}
-          type="range"
-          min={range.min}
-          max={range.max}
-          step={1}
-          value={value}
-          disabled={disabled}
-          onChange={event => setDraft(Number(event.target.value))}
-        />
-      </label>
-      <button
-        type="button"
-        disabled={disabled || draft === undefined || value === range.value}
-        onClick={() => {
-          setDraft(undefined);
-          apply({ field: range.field, value });
-        }}
-      >
-        החל
-      </button>
-    </div>
-  );
-}
+import { airQuality, airQualityLabels } from '../../shared/ui/react/air-quality.mts';
+import { LightChannel } from './shortcut-light-channel.tsx';
+import {
+  ShortcutHeading,
+  ShortcutReading,
+  ShortcutUnavailable,
+  useShortcutNotice,
+  type ShortcutFrame,
+} from './shortcut-presentation.tsx';
 
 function DeviceAction({
   item,
   allowed,
-  currentValue,
-  shortLabel,
+  compact = false,
+  children,
   apply,
 }: {
   item: Control;
   allowed: boolean;
-  currentValue: string | number;
-  shortLabel?: string;
+  /** Only the icon is drawn, for a place that is too narrow for the words. */
+  compact?: boolean;
+  children?: ReactNode;
   apply: (action: Action) => void;
 }) {
   const power = item.field.endsWith('power');
-  const temperature = item.field === 'temperature';
   return (
     <button
       type="button"
       disabled={!allowed}
       aria-pressed={item.selected}
       aria-label={item.label}
-      title={temperature ? item.label : undefined}
-      data-action={item.field}
-      data-tone={power ? (item.selected ? 'selected' : 'primary') : undefined}
+      title={compact || children ? item.label : undefined}
+      data-action={power ? 'power' : item.field}
+      data-compact={compact || undefined}
       onClick={() => apply({ field: item.field, value: item.value })}
     >
       {power && <Icon name="power" />}
-      {temperature ? (
-        <span aria-hidden="true">{Number(item.value) > Number(currentValue) ? '+' : '−'}</span>
-      ) : (
-        (shortLabel ?? item.label)
-      )}
+      {!compact && (children ?? item.label)}
     </button>
   );
 }
 
-export function NativeShortcut({ target, gateway, control }: { target: Target; gateway: boolean; control: boolean }) {
+const steps = [
+  ['−', 'הורדת טמפרטורה', -1],
+  ['+', 'העלאת טמפרטורה', 1],
+] as const;
+
+/** Both steps keep their place at the ends of the range, so a repeated tap never lands on the other one. */
+function TemperatureSteps({ card, allowed, apply }: { card: Card; allowed: boolean; apply: (action: Action) => void }) {
+  const options = card.controls.filter(item => item.field === 'temperature');
+  if (!options.length) return null;
+  return (
+    <div className="shortcut-segments" role="group" aria-label="טמפרטורת יעד">
+      {steps.map(([sign, label, step]) => {
+        const item = options.find(option => Math.sign(Number(option.value) - Number(card.reading.value)) === step);
+        return (
+          <DeviceAction
+            key={sign}
+            item={item ?? { field: 'temperature', value: 0, label }}
+            allowed={allowed && item !== undefined}
+            apply={apply}
+          >
+            <span aria-hidden="true">{sign}</span>
+          </DeviceAction>
+        );
+      })}
+    </div>
+  );
+}
+
+function DeviceControls({
+  card,
+  allowed,
+  sending,
+  apply,
+}: {
+  card: Card;
+  allowed: boolean;
+  sending?: Action;
+  apply: (action: Action) => void;
+}) {
+  const power = card.controls.find(item => item.field === 'power');
+  const modes = card.controls.filter(item => item.field === 'mode');
+  const lights = lightingChannels.flatMap(([channel, label]) => {
+    const item = card.controls.find(control => control.field === channel + '_power');
+    return item ? [{ item, label, field: channel + '_brightness' }] : [];
+  });
+  if (lights.length)
+    return (
+      <div className="native-shortcut-actions shortcut-lights">
+        {lights.map(({ item, label, field }) => (
+          <LightChannel
+            key={field}
+            label={label}
+            on={item.selected === true}
+            power={<DeviceAction item={item} allowed={allowed} compact apply={apply} />}
+            range={card.ranges?.find(range => range.field === field)}
+            sending={sending?.field === field ? Number(sending.value) : undefined}
+            disabled={!allowed}
+            commit={value => apply({ field, value })}
+          />
+        ))}
+      </div>
+    );
+  if (!card.controls.length) return null;
+  return (
+    <div className="native-shortcut-actions">
+      {power && <DeviceAction item={power} allowed={allowed} compact={modes.length > 0} apply={apply} />}
+      <TemperatureSteps card={card} allowed={allowed} apply={apply} />
+      {modes.length > 0 && (
+        <div className="shortcut-segments" role="group" aria-label="מצב הפעלה">
+          {modes.map(item => (
+            <DeviceAction key={String(item.value)} item={item} allowed={allowed} apply={apply} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function NativeShortcut({
+  frame,
+  target,
+  gateway,
+  control,
+}: {
+  frame: ShortcutFrame;
+  target: Target;
+  gateway: boolean;
+  control: boolean;
+}) {
   const { app, id } = target;
   const [revision, refresh] = useState(0);
   const [visible, setVisible] = useState(() => !document.hidden);
@@ -93,7 +153,8 @@ export function NativeShortcut({ target, gateway, control }: { target: Target; g
     return () => document.removeEventListener('visibilitychange', update);
   }, []);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
+  const [sent, setSent] = useState<Action>();
+  const [notice, setNotice] = useShortcutNotice();
   const gate = useRef(false);
   const read = useCallback(
     async (signal: AbortSignal) => {
@@ -131,10 +192,11 @@ export function NativeShortcut({ target, gateway, control }: { target: Target; g
       return;
     gate.current = true;
     setBusy(true);
-    setNotice('');
+    setSent(action);
+    setNotice();
     try {
       const verified = commandVerified(await request({ app, id }, gateway, AbortSignal.timeout(45000), action));
-      setNotice(verified ? 'הפעולה אומתה מול המכשיר.' : 'הפעולה טרם אומתה. ממתין למצב עדכני.');
+      setNotice(verified ? 'הפעולה אומתה מול המכשיר.' : 'הפעולה טרם אומתה. ממתין למצב עדכני.', verified);
     } catch (error) {
       setNotice(
         refusedRequest(error) && error instanceof Error
@@ -149,34 +211,20 @@ export function NativeShortcut({ target, gateway, control }: { target: Target; g
       gate.current = false;
     }
   }
-  if (!validTarget(app, id))
-    return (
-      <p className="home-shortcut-unavailable" role="status">
-        מזהה הקיצור אינו תקין.
-      </p>
-    );
+  if (!validTarget(app, id)) return <ShortcutUnavailable frame={frame}>מזהה הקיצור אינו תקין.</ShortcutUnavailable>;
   if (!card)
     return (
-      <p className="home-shortcut-unavailable" role="status">
+      <ShortcutUnavailable frame={frame}>
         {state.freshness === 'loading' ? 'טוען…' : 'המכשיר אינו זמין'}
-      </p>
+      </ShortcutUnavailable>
     );
   const online = state.freshness === 'current' && card.online;
-  const command = (item: Control, shortLabel?: string) => (
-    <DeviceAction
-      key={item.field + ':' + item.value}
-      item={item}
-      allowed={allowed}
-      currentValue={card.reading.value}
-      shortLabel={shortLabel}
-      apply={run}
-    />
-  );
-  const mainActions = card.controls.filter(item => item.field !== 'mode');
-  const modes = card.controls.filter(item => item.field === 'mode');
+  const particles = card.reading.value;
+  const quality = app === 'aircare' && online && typeof particles === 'number' ? airQuality(particles) : undefined;
   return (
-    <section className="native-shortcut" data-lit={card.lit} aria-label={card.name}>
+    <>
       <ShortcutHeading
+        frame={frame}
         name={card.name}
         online={online}
         status={
@@ -189,46 +237,30 @@ export function NativeShortcut({ target, gateway, control }: { target: Target; g
                 : 'לא זמין / מידע ישן'
         }
       />
-      <ShortcutReading art={app} {...card.reading} />
-      {card.details.length > 0 && (app !== 'lighting' || !control) && (
-        <div className="native-shortcut-details">
-          {card.details.map((detail, i) => (
-            <span key={i} dir="auto">
-              {detail}
+      <section className="native-shortcut" data-active={card.active} aria-label={card.name}>
+        <ShortcutReading
+          art={app}
+          {...card.reading}
+          facts={app === 'lighting' && control ? [] : card.details}
+          notice={notice}
+        >
+          {quality && (
+            <span className="shortcut-quality" data-quality={quality}>
+              {airQualityLabels[quality]}
             </span>
-          ))}
-        </div>
-      )}
-      {control &&
-        app === 'lighting' &&
-        lightingChannels.map(([channel, label]) => {
-          const power = card.controls.find(item => item.field === channel + '_power');
-          if (!power) return null;
-          const range = card.ranges?.find(item => item.field === channel + '_brightness');
-          return (
-            <div className="shortcut-light-channel" key={channel}>
-              <div className="native-shortcut-actions" role="group" aria-label={label}>
-                <strong>{label}</strong>
-                {command(power, power.selected ? 'כיבוי' : 'הפעלה')}
-              </div>
-              {range && <Brightness key={revision} range={range} disabled={!allowed} apply={run} />}
-            </div>
-          );
-        })}
-      {control && app !== 'lighting' && mainActions.length > 0 && (
-        <div className="native-shortcut-actions">{mainActions.map(item => command(item))}</div>
-      )}
-      {control && modes.length > 0 && (
-        <div className="native-shortcut-actions shortcut-modes" role="group" aria-label="מצב הפעלה">
-          {modes.map(item => command(item))}
-        </div>
-      )}
-      {!control && <p className="native-shortcut-notice">הרשאת צפייה בלבד</p>}
-      {notice && (
-        <p className="native-shortcut-notice" role="status">
-          {notice}
-        </p>
-      )}
-    </section>
+          )}
+        </ShortcutReading>
+        {control ? (
+          <DeviceControls
+            card={card}
+            allowed={allowed}
+            sending={busy || state.freshness === 'refreshing' ? sent : undefined}
+            apply={run}
+          />
+        ) : (
+          <p className="native-shortcut-notice">הרשאת צפייה בלבד</p>
+        )}
+      </section>
+    </>
   );
 }

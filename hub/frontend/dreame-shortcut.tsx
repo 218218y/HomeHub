@@ -3,7 +3,13 @@ import { usePolling } from '../../shared/ui/react/usePolling.ts';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { boundedJson } from '../../shared/ui/react/device-client.ts';
 import { shortcutFetch } from './shortcut-request.mts';
-import { ShortcutHeading, ShortcutReading } from './shortcut-presentation.tsx';
+import {
+  ShortcutHeading,
+  ShortcutReading,
+  ShortcutUnavailable,
+  useShortcutNotice,
+  type ShortcutFrame,
+} from './shortcut-presentation.tsx';
 import {
   decodeDreameShortcut,
   decodeDreameShortcutReceipt,
@@ -70,7 +76,17 @@ function receiptNotice(status: ReturnType<typeof decodeDreameShortcutReceipt>['s
   return 'התקבלה קבלה. ממתינים לאימות מצב השואב.';
 }
 
-export function DreameShortcut({ id, gateway, control }: { id: string; gateway: boolean; control: boolean }) {
+export function DreameShortcut({
+  frame,
+  id,
+  gateway,
+  control,
+}: {
+  frame: ShortcutFrame;
+  id: string;
+  gateway: boolean;
+  control: boolean;
+}) {
   const local = '/api/v1/shortcuts/dreame/' + id;
   const commands = '/apps/dreame/api/v1/commands';
   const [visible, setVisible] = useState(() => !document.hidden);
@@ -81,7 +97,7 @@ export function DreameShortcut({ id, gateway, control }: { id: string; gateway: 
   }, []);
   const [revision, refresh] = useState(0);
   const [pending, setPending] = useState({ command: false, stop: false });
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useShortcutNotice();
   const dispatch = useRef({ command: false, stop: false, sequence: 0 });
 
   const read = useCallback(
@@ -120,18 +136,20 @@ export function DreameShortcut({ id, gateway, control }: { id: string; gateway: 
       ...(snapshot.sharedRun && !snapshot.sharedRun.mapHold && { run: snapshot.sharedRun.id }),
     };
     const sequence = ++dispatch.current.sequence;
-    const show = (value: string) => {
-      if (sequence === dispatch.current.sequence) setNotice(value);
+    const show = (value: string, done = false) => {
+      if (sequence === dispatch.current.sequence) setNotice(value, done);
     };
+    const showReceipt = ({ status }: ReturnType<typeof decodeDreameShortcutReceipt>) =>
+      show(receiptNotice(status, attempt), status === 'verified');
     dispatch.current[channel] = true;
     setPending(current => ({ ...current, [channel]: true }));
-    setNotice('');
+    setNotice();
     try {
       const reader = await exchange(gateway ? commands : local, AbortSignal.timeout(55000), {
         body: gateway ? dreameCommandBody(id, attempt) : attempt,
         csrf: observation.value?.csrf,
       });
-      show(receiptNotice(decodeDreameShortcutReceipt(attempt.id, reader).status, attempt));
+      showReceipt(decodeDreameShortcutReceipt(attempt.id, reader));
     } catch (error) {
       if (error instanceof RejectedRequest) show('הפקודה נדחתה.');
       else {
@@ -139,7 +157,8 @@ export function DreameShortcut({ id, gateway, control }: { id: string; gateway: 
         const receipt = await exchange(path, AbortSignal.timeout(5000))
           .then(payload => decodeDreameShortcutReceipt(attempt.id, payload))
           .catch(() => undefined);
-        show(receipt ? receiptNotice(receipt.status, attempt) : stop ? 'השואב טרם אישר עצירה. בדקו את מצבו.' : unknown);
+        if (receipt) showReceipt(receipt);
+        else show(stop ? 'השואב טרם אישר עצירה. בדקו את מצבו.' : unknown);
       }
     } finally {
       refresh(value => value + 1);
@@ -155,16 +174,13 @@ export function DreameShortcut({ id, gateway, control }: { id: string; gateway: 
         : ['loading', 'refreshing'].includes(observation.freshness)
           ? 'טוען…'
           : 'מצב השואב אינו זמין';
-    return (
-      <p className="home-shortcut-unavailable" role="status">
-        {message}
-      </p>
-    );
+    return <ShortcutUnavailable frame={frame}>{message}</ShortcutUnavailable>;
   }
   const online = current && snapshot.connection === 'online';
   return (
-    <section className="native-shortcut" aria-label={snapshot.device.name}>
+    <>
       <ShortcutHeading
+        frame={frame}
         name={snapshot.device.name}
         online={online}
         status={
@@ -177,47 +193,43 @@ export function DreameShortcut({ id, gateway, control }: { id: string; gateway: 
                 : 'מצב אחרון'
         }
       />
-      <ShortcutReading
-        art="vacuum"
-        label={phaseLabel[snapshot.phase]}
-        value={snapshot.battery ?? '—'}
-        unit={snapshot.battery === undefined ? undefined : '%'}
-      >
-        {snapshot.battery !== undefined && (
-          <meter className="shortcut-battery" min={0} max={100} value={snapshot.battery} aria-label="סוללה" />
+      <section className="native-shortcut" aria-label={snapshot.device.name}>
+        <ShortcutReading
+          art="vacuum"
+          label={phaseLabel[snapshot.phase]}
+          value={snapshot.battery ?? '—'}
+          unit={snapshot.battery === undefined ? undefined : '%'}
+          facts={snapshot.cleaningScope ? [scopeLabel[snapshot.cleaningScope]] : []}
+          notice={notice}
+        >
+          {snapshot.battery !== undefined && (
+            <meter className="shortcut-battery" min={0} max={100} value={snapshot.battery} aria-label="סוללה" />
+          )}
+        </ShortcutReading>
+        {control && snapshot.coordinationArmed && !snapshot.sharedRun && !snapshot.workActive && (
+          <p className="native-shortcut-notice">התחלת ניקוי מתואם זמינה במסך השואב.</p>
         )}
-      </ShortcutReading>
-      {snapshot.cleaningScope && (
-        <div className="native-shortcut-details">
-          <span>{scopeLabel[snapshot.cleaningScope]}</span>
-        </div>
-      )}
-      {control && snapshot.coordinationArmed && !snapshot.sharedRun && !snapshot.workActive && (
-        <p className="native-shortcut-notice">התחלת ניקוי מתואם זמינה במסך השואב.</p>
-      )}
-      {control ? (
-        <div className="native-shortcut-actions">
-          {actions.map(kind => (
-            <button
-              key={kind}
-              type="button"
-              data-tone={kind === 'stop' ? 'danger' : kind === 'dock' ? undefined : 'primary'}
-              disabled={!visible || !current || pending.stop || (kind !== 'stop' && pending.command)}
-              onClick={() => void run(kind)}
-            >
-              <Icon name={icons[kind]} />
-              {label[kind]}
-            </button>
-          ))}
-        </div>
-      ) : (
-        <p className="native-shortcut-notice">הרשאת צפייה בלבד</p>
-      )}
-      {notice && (
-        <p className="native-shortcut-notice" role="status">
-          {notice}
-        </p>
-      )}
-    </section>
+        {!control ? (
+          <p className="native-shortcut-notice">הרשאת צפייה בלבד</p>
+        ) : (
+          actions.length > 0 && (
+            <div className="native-shortcut-actions">
+              {actions.map(kind => (
+                <button
+                  key={kind}
+                  type="button"
+                  data-tone={kind === 'stop' ? 'danger' : kind === 'dock' ? undefined : 'primary'}
+                  disabled={!visible || !current || pending.stop || (kind !== 'stop' && pending.command)}
+                  onClick={() => void run(kind)}
+                >
+                  <Icon name={icons[kind]} />
+                  {label[kind]}
+                </button>
+              ))}
+            </div>
+          )
+        )}
+      </section>
+    </>
   );
 }
