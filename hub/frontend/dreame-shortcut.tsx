@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { usePolling } from '../../shared/ui/react/usePolling.ts';
+import { useCallback, useRef, useState } from 'react';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { boundedJson } from '../../shared/ui/react/device-client.ts';
 import { shortcutFetch } from './shortcut-request.mts';
+import { useHeldPress, usePageVisible, useSeenReading } from './shortcut-reading.ts';
 import {
   ShortcutHeading,
   ShortcutReading,
@@ -89,12 +89,7 @@ export function DreameShortcut({
 }) {
   const local = '/api/v1/shortcuts/dreame/' + id;
   const commands = '/apps/dreame/api/v1/commands';
-  const [visible, setVisible] = useState(() => !document.hidden);
-  useEffect(() => {
-    const update = () => setVisible(!document.hidden);
-    document.addEventListener('visibilitychange', update);
-    return () => document.removeEventListener('visibilitychange', update);
-  }, []);
+  const visible = usePageVisible();
   const [revision, refresh] = useState(0);
   const [pending, setPending] = useState({ command: false, stop: false });
   const [notice, setNotice] = useShortcutNotice();
@@ -102,33 +97,36 @@ export function DreameShortcut({
 
   const read = useCallback(
     async (signal: AbortSignal) => {
-      if (!visible || !dreameIdentity(id)) throw new Error('Dreame shortcut inactive');
+      if (!dreameIdentity(id)) throw new Error('Dreame shortcut inactive');
       const payload = await exchange(gateway ? '/apps/dreame' + dreameSessionPath(id) : local, signal);
       const snapshot = decodeDreameShortcut(id, payload);
       return { snapshot, csrf: gateway && control && snapshot ? dreameCsrf(payload) : undefined };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- A new revision is a new reader, which starts a new read.
-    [id, local, gateway, control, revision, visible],
+    [id, local, gateway, control, revision],
   );
-  const observation = usePolling(read, 4000, 9000, id);
+  const observation = useSeenReading(read, 4000, 9000, id, visible);
   const snapshot = observation.value?.snapshot;
   const actions = snapshot ? dreameShortcutActions(snapshot) : [];
   const current = observation.freshness === 'current';
+  const [held, press] = useHeldPress(observation.kept, (kind: DreameKind) => void run(kind));
 
   async function run(kind: DreameKind) {
     const stop = kind === 'stop';
     const channel = stop ? 'stop' : 'command';
     if (
       !control ||
-      !current ||
       document.hidden ||
       !snapshot ||
-      !actions.includes(kind) ||
       dispatch.current.stop ||
-      (!stop && dispatch.current.command)
+      (!stop && dispatch.current.command) ||
+      (gateway && !observation.value?.csrf)
     )
       return;
-    if (gateway && !observation.value?.csrf) return;
+    if (!current || !actions.includes(kind)) {
+      setNotice('הפקודה לא נשלחה. בדקו את המצב העדכני ונסו שוב.');
+      return;
+    }
     const attempt: DreameIntent = {
       id: crypto.randomUUID(),
       issuedAt: Date.now(),
@@ -169,14 +167,14 @@ export function DreameShortcut({
 
   if (!snapshot) {
     const message =
-      observation.freshness === 'current'
+      observation.shown === 'current'
         ? 'השואב אינו מחובר כשואב הפעיל'
-        : ['loading', 'refreshing'].includes(observation.freshness)
+        : ['loading', 'refreshing'].includes(observation.shown)
           ? 'טוען…'
           : 'מצב השואב אינו זמין';
     return <ShortcutUnavailable frame={frame}>{message}</ShortcutUnavailable>;
   }
-  const online = current && snapshot.connection === 'online';
+  const online = observation.shown === 'current' && snapshot.connection === 'online';
   return (
     <>
       <ShortcutHeading
@@ -184,9 +182,9 @@ export function DreameShortcut({
         name={snapshot.device.name}
         online={online}
         status={
-          pending.command || pending.stop
+          pending.command || pending.stop || held
             ? 'מבצע…'
-            : observation.freshness === 'refreshing'
+            : observation.shown === 'refreshing'
               ? 'מרענן…'
               : online
                 ? 'מחובר'
@@ -219,8 +217,13 @@ export function DreameShortcut({
                   key={kind}
                   type="button"
                   data-tone={kind === 'stop' ? 'danger' : kind === 'dock' ? undefined : 'primary'}
-                  disabled={!visible || !current || pending.stop || (kind !== 'stop' && pending.command)}
-                  onClick={() => void run(kind)}
+                  disabled={
+                    observation.shown !== 'current' ||
+                    held !== undefined ||
+                    pending.stop ||
+                    (kind !== 'stop' && pending.command)
+                  }
+                  onClick={() => press(kind)}
                 >
                   <Icon name={icons[kind]} />
                   {label[kind]}

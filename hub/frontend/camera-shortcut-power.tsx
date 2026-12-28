@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { boundedJson } from '../../shared/ui/react/bounded-json.mts';
 import { shortcutFetch } from './shortcut-request.mts';
+import { useHeldPress } from './shortcut-reading.ts';
 import { cameraPowerPath, decodeCameraPower } from './camera-shortcut-contract.mts';
 
 export function createCameraGroups() {
@@ -49,6 +50,8 @@ type Props = {
   local: string;
   gateway: boolean;
   allowed: boolean;
+  /** The camera is read again, and a press waits for the answer. */
+  kept: boolean;
   blocked: boolean;
   groups: ReturnType<typeof createCameraGroups>;
 };
@@ -75,7 +78,7 @@ async function readPower(
 }
 
 export function CameraShortcutPower(props: Props) {
-  const { allowed, blocked, groups, camera } = props;
+  const { allowed, kept, blocked, groups, camera } = props;
   const current = useRef(props);
   current.current = props;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -167,6 +170,8 @@ export function CameraShortcutPower(props: Props) {
     }
   }
 
+  const [, press] = useHeldPress<void>(kept, () => void run());
+
   return (
     <>
       <button
@@ -175,8 +180,8 @@ export function CameraShortcutPower(props: Props) {
         data-off={camera.off || undefined}
         aria-label="מתח"
         title="שינוי מצב המתח"
-        disabled={!allowed || blocked || busy}
-        onClick={() => void run()}
+        disabled={!(allowed || kept) || blocked || busy}
+        onClick={() => press()}
       >
         <Icon name="power" />
       </button>

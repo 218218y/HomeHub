@@ -299,14 +299,15 @@ test('shortcut source scopes permissions and ports before rendering and ignores 
   assert.equal(sameShortcutPorts(ports, gatewayShortcutPorts([{ id: 'lighting' }, { id: 'camera' }], 38739)), true);
   assert.equal(sameShortcutPorts(ports, { camera: 38739 }), false);
 });
-test('shortcut availability requires a current observation for the exact app and port', () => {
+test('shortcut availability requires a ready service for the exact app and port', () => {
   const item = { app: 'camera', port: 38737, id: 'cam' },
     status = { id: 'camera', port: 38737, status: 'ready', available: true };
-  assert.equal(shortcutAvailable(item, status, true, true), true);
-  assert.equal(shortcutAvailable(item, status, true, false), false);
-  assert.equal(shortcutAvailable(item, { ...status, available: false }, true, true), false);
-  assert.equal(shortcutAvailable(item, { ...status, port: 48737 }, false, true), false);
-  assert.equal(shortcutAvailable(item, { ...status, id: 'lighting' }, false, true), false);
+  assert.equal(shortcutAvailable(item, status, true), true);
+  assert.equal(shortcutAvailable(item, undefined, true), false);
+  assert.equal(shortcutAvailable(item, { ...status, status: 'stopped' }, true), false);
+  assert.equal(shortcutAvailable(item, { ...status, available: false }, true), false);
+  assert.equal(shortcutAvailable(item, { ...status, port: 48737 }, false), false);
+  assert.equal(shortcutAvailable(item, { ...status, id: 'lighting' }, false), false);
 });
 test('shortcut subscriptions react to same-document and gateway storage changes and dispose', () => {
   browser();

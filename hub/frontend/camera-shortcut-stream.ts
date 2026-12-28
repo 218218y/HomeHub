@@ -13,8 +13,8 @@ import {
 } from '../../apps/camera/public/layout-preference.js';
 import { createLiveQualityPreference, liveQualityKey } from '../../apps/camera/public/live-quality-preference.js';
 import { boundedJson } from '../../shared/ui/react/bounded-json.mts';
-import { usePolling } from '../../shared/ui/react/usePolling.ts';
 import { shortcutFetch } from './shortcut-request.mts';
+import { useSeenReading } from './shortcut-reading.ts';
 import type { CameraShortcutMediaControls } from './camera-shortcut-media.tsx';
 import {
   cameraInventoryPath,
@@ -166,22 +166,15 @@ export function useCameraReading({
   visible: boolean;
   refresh: number;
 }) {
-  const loadCamera = useCallback(
+  const read = useCallback(
     async (signal: AbortSignal) => {
       const payload = await request(gateway ? mount + cameraInventoryPath(id) : local, signal);
       return gateway ? projectCameraShortcut(id, payload) : decodeCameraShortcut(id, payload);
     },
-    [id, local, mount, gateway],
-  );
-  const read = useCallback(
-    (signal: AbortSignal) => {
-      if (!visible) throw new Error('Camera shortcut hidden');
-      return loadCamera(signal);
-    },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- A new revision is a new reader, which starts a new read.
-    [loadCamera, visible, refresh],
+    [id, local, mount, gateway, refresh],
   );
-  return usePolling(read, 6000, 9000, id);
+  return useSeenReading(read, 6000, 9000, id, visible);
 }
 
 /**

@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { usePolling } from '../../shared/ui/react/usePolling.ts';
+import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   commandVerified,
   decodeCard,
@@ -15,6 +14,7 @@ import { request } from './shortcut-request.mts';
 import { pageRole, refusedRequest, subscribePageRole } from '../../shared/ui/react/device-client.ts';
 import { airQuality, airQualityLabels } from '../../shared/ui/react/air-quality.mts';
 import { LightChannel } from './shortcut-light-channel.tsx';
+import { useHeldPress, usePageVisible, useSeenReading } from './shortcut-reading.ts';
 import {
   ShortcutHeading,
   ShortcutReading,
@@ -146,50 +146,40 @@ export function NativeShortcut({
 }) {
   const { app, id } = target;
   const [revision, refresh] = useState(0);
-  const [visible, setVisible] = useState(() => !document.hidden);
-  useEffect(() => {
-    const update = () => setVisible(!document.hidden);
-    document.addEventListener('visibilitychange', update);
-    return () => document.removeEventListener('visibilitychange', update);
-  }, []);
+  const visible = usePageVisible();
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<Action>();
   const [notice, setNotice] = useShortcutNotice();
   const gate = useRef(false);
   const read = useCallback(
-    async (signal: AbortSignal) => {
-      if (!visible) throw new Error('Page hidden');
-      return decodeCard({ app, id }, await request({ app, id }, gateway, signal));
-    },
+    async (signal: AbortSignal) => decodeCard({ app, id }, await request({ app, id }, gateway, signal)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- A new revision is a new reader, which starts a new read.
-    [app, id, gateway, revision, visible],
+    [app, id, gateway, revision],
   );
-  const state = usePolling(read, 4000, 9000, app + '/' + id);
+  const state = useSeenReading(read, 4000, 9000, app + '/' + id, visible);
   const card = state.value;
   const role = useSyncExternalStore(subscribePageRole, pageRole);
-  const allowed =
-    (!gateway || role === 'control') &&
-    visible &&
-    control &&
-    !busy &&
-    state.freshness === 'current' &&
-    card?.online === true &&
-    !card.busy;
+  const offered = (!gateway || role === 'control') && control && !busy && card?.online === true && !card.busy;
+  const allowed = offered && visible && state.freshness === 'current';
+  const [held, press] = useHeldPress(offered && state.kept, (action: Action) => void run(action));
   async function run(action: Action) {
-    if (!card || !allowed || (gateway && pageRole() !== 'control') || gate.current || document.hidden) return;
+    if (!card || (gateway && pageRole() !== 'control') || gate.current || document.hidden) return;
     // A displayed command must still belong to the exact current observation.
     if (
-      !card.controls.some(item => item.field === action.field && item.value === action.value) &&
-      !card.ranges?.some(
-        item =>
-          item.field === action.field &&
-          typeof action.value === 'number' &&
-          Number.isInteger(action.value) &&
-          action.value >= item.min &&
-          action.value <= item.max,
-      )
-    )
+      !allowed ||
+      (!card.controls.some(item => item.field === action.field && item.value === action.value) &&
+        !card.ranges?.some(
+          item =>
+            item.field === action.field &&
+            typeof action.value === 'number' &&
+            Number.isInteger(action.value) &&
+            action.value >= item.min &&
+            action.value <= item.max,
+        ))
+    ) {
+      setNotice('הפעולה לא נשלחה. בדקו את המצב העדכני ונסו שוב.');
       return;
+    }
     gate.current = true;
     setBusy(true);
     setSent(action);
@@ -215,10 +205,10 @@ export function NativeShortcut({
   if (!card)
     return (
       <ShortcutUnavailable frame={frame}>
-        {state.freshness === 'loading' ? 'טוען…' : 'המכשיר אינו זמין'}
+        {state.shown === 'loading' ? 'טוען…' : 'המכשיר אינו זמין'}
       </ShortcutUnavailable>
     );
-  const online = state.freshness === 'current' && card.online;
+  const online = state.shown === 'current' && card.online;
   const particles = card.reading.value;
   const quality = app === 'aircare' && online && typeof particles === 'number' ? airQuality(particles) : undefined;
   return (
@@ -228,9 +218,9 @@ export function NativeShortcut({
         name={card.name}
         online={online}
         status={
-          busy || card.busy
+          busy || held || card.busy
             ? 'מבצע…'
-            : state.freshness === 'refreshing'
+            : state.shown === 'refreshing'
               ? 'מרענן…'
               : online
                 ? 'מחובר'
@@ -253,9 +243,9 @@ export function NativeShortcut({
         {control ? (
           <DeviceControls
             card={card}
-            allowed={allowed}
-            sending={busy || state.freshness === 'refreshing' ? sent : undefined}
-            apply={run}
+            allowed={allowed || (offered && state.kept && !held)}
+            sending={held ?? (busy || state.shown === 'refreshing' ? sent : undefined)}
+            apply={press}
           />
         ) : (
           <p className="native-shortcut-notice">הרשאת צפייה בלבד</p>

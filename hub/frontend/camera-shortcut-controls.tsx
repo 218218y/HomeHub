@@ -6,7 +6,7 @@ import { fault } from './camera-shortcut-stream.ts';
 import type { CameraTile } from './camera-shortcut-tile.ts';
 
 export function CornerButtons({ tile }: { tile: CameraTile }) {
-  const { fullscreen, viewer, expanded, camera, group, inArchive, current, powerBlocked, openArchive } = tile;
+  const { fullscreen, viewer, expanded, camera, group, inArchive, shownCurrent, powerBlocked, press } = tile;
   return (
     <div className="tile-corners tile-controls" data-no-reorder="">
       <button
@@ -28,8 +28,8 @@ export function CornerButtons({ tile }: { tile: CameraTile }) {
           type="button"
           aria-label="ארכיון"
           title="ארכיון"
-          disabled={camera.power !== 'allowed' || !current || powerBlocked}
-          onClick={() => void openArchive()}
+          disabled={camera.power !== 'allowed' || !shownCurrent || powerBlocked}
+          onClick={() => press({ kind: 'archive' })}
         >
           <Icon name="sd-card" />
         </button>
@@ -39,7 +39,7 @@ export function CornerButtons({ tile }: { tile: CameraTile }) {
 }
 
 export function PlayButton({ tile }: { tile: CameraTile }) {
-  const { inArchive, pause, attempt, ready, current, visible, powerBlocked, play } = tile;
+  const { inArchive, pause, attempt, ready, shownCurrent, visible, powerBlocked, press } = tile;
   return (
     <div className="playback" hidden={inArchive} data-no-reorder="">
       <button
@@ -47,9 +47,9 @@ export function PlayButton({ tile }: { tile: CameraTile }) {
         type="button"
         aria-label={pause ? 'השהה' : 'נגן'}
         title={pause ? 'השהה' : 'נגן'}
-        disabled={!attempt && (!ready || !current || !visible || powerBlocked)}
+        disabled={!attempt && (!ready || !shownCurrent || !visible || powerBlocked)}
         onClick={event => {
-          if (event.detail <= 1) play();
+          if (event.detail <= 1) press({ kind: 'play' });
         }}
       >
         <Icon name={pause ? 'pause' : 'play'} />
@@ -72,6 +72,8 @@ export function DeviceButtons({ tile }: { tile: CameraTile }) {
     groups,
     visible,
     current,
+    kept,
+    press,
     powerBlocked,
     mount,
     tab,
@@ -107,6 +109,7 @@ export function DeviceButtons({ tile }: { tile: CameraTile }) {
           local={local}
           groups={groups}
           allowed={visible && current}
+          kept={kept}
           blocked={powerBlocked}
         />
       )}
@@ -120,6 +123,8 @@ export function DeviceButtons({ tile }: { tile: CameraTile }) {
           tab={tab}
           controls={media}
           allowed={current && visible}
+          kept={kept}
+          press={kind => press({ kind })}
           blocked={powerBlocked}
           source={source}
           talk={camera.talk && selected === 'xiaomi'}

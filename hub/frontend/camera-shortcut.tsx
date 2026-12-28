@@ -30,16 +30,15 @@ export function CameraShortcutView({
     showQuality,
     resolution,
     quality,
-    changeQuality,
     requestedQuality,
     qualityFailed,
     qualityWaits,
     control,
     attempt,
-    current,
+    shownCurrent,
     busy,
     actionStatus,
-    send,
+    press,
     status,
     explanation,
   } = tile;
@@ -92,7 +91,7 @@ export function CameraShortcutView({
         <div className="tile-quality" data-no-reorder="" hidden={inArchive || (!showQuality && !resolution)}>
           <LiveQualityControls
             value={quality}
-            choose={changeQuality}
+            choose={value => press({ kind: 'quality', value })}
             quality={{
               dimensions: resolution,
               available: showQuality,
@@ -105,10 +104,10 @@ export function CameraShortcutView({
         <PlayButton tile={tile} />
         {control && camera?.move && attempt?.stream.mode === 'xiaomi' && !inArchive && (
           <MovementPad
-            disabled={!current || !playing || busy}
+            disabled={!shownCurrent || !playing || busy}
             busy={busy}
             status={actionStatus}
-            move={direction => void send({ kind: 'step', direction })}
+            move={direction => press({ kind: 'move', direction })}
           />
         )}
         <DeviceButtons tile={tile} />

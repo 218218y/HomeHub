@@ -3279,7 +3279,7 @@ test('portal hides controls on failed status and recovers without repeating an a
     mutations = 0;
   const session = createPortalSession({
     read: async () => {
-      if (++reads === 2) throw Error('offline');
+      if ([2, 4, 5].includes(++reads)) throw Error('offline');
       return validPortalStatus();
     },
     mutate: async () => {
@@ -3291,7 +3291,12 @@ test('portal hides controls on failed status and recovers without repeating an a
   await session.resume();
   await session.tick();
   await session.tick();
-  assert.deepEqual(views, ['loading', 'authenticated', 'unavailable', 'authenticated']);
+  assert.deepEqual(views, ['loading', 'authenticated', 'authenticated']);
+  await session.tick();
+  assert.equal(views.length, 3);
+  await session.tick();
+  await session.tick();
+  assert.deepEqual(views.slice(3), ['unavailable', 'authenticated']);
   assert.equal(mutations, 0);
 });
 test('portal page restoration waits for an in-flight login without sending another mutation', async () => {
@@ -3337,6 +3342,7 @@ test('portal permits explicit logout while a previously authenticated status is 
     },
   });
   await session.resume();
+  await session.tick();
   await session.tick();
   assert.equal(view.kind, 'unavailable');
   assert.equal(view.canLogout, true);

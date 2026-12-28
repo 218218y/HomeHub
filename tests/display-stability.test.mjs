@@ -930,6 +930,121 @@ test(
       assert.equal(await shown.first().getAttribute('data-id'), cameraId);
     });
 
+    await t.test('Shortcut cards stay as they were when the page is seen again', async t => {
+      const page = await browser.newPage({ viewport: { width: 1100, height: 1080 } });
+      t.after(() => page.close());
+      const selected = {
+        aircare: '386af412',
+        camera: '1'.padStart(24, '0'),
+        climate: 'demo-climate',
+        dreame: dreameShortcutFixtureId,
+        switcher: '000000000000000000000001',
+        lighting: 'demo-lamp',
+      };
+      await page.addInitScript(
+        ({ origin, cookies }) => {
+          if (location.origin !== origin) return;
+          for (const [port, id] of cookies)
+            document.cookie = `homehub_shortcuts_v1_${port}=${encodeURIComponent(JSON.stringify([id]))}; Path=/; SameSite=Strict`;
+        },
+        {
+          origin: components.hub.origin,
+          cookies: Object.entries(selected).map(([app, id]) => [components[app].port, id]),
+        },
+      );
+      await installMockLiveTransport(page, '', undefined, true);
+      // Every answer after the return waits here, and the state of the services is lost once.
+      let answers = Promise.resolve();
+      let loseStatus = false;
+      const writes = [];
+      await page.route(components.hub.origin + '/api/v1/**', async route => {
+        const request = route.request();
+        if (request.method() === 'POST') writes.push(request.postDataJSON());
+        else await answers;
+        if (loseStatus && request.url().endsWith('/api/v1/system/status')) return route.abort();
+        await route.continue().catch(() => {});
+      });
+      await page.goto(components.hub.origin);
+      const card = app => page.locator(`.home-shortcut[data-app="${app}"]`);
+      for (const app of ['aircare', 'climate', 'dreame', 'switcher', 'lighting'])
+        await card(app).locator('[data-online="true"]').waitFor();
+      await card('camera').getByRole('button', { name: 'נגן', exact: true }).click();
+      await card('camera').getByText('בשידור חי', { exact: true }).waitFor();
+      await page.evaluate(() => {
+        // What the eye sees of the cards: their words, and which buttons are there and how bright.
+        window.look = () =>
+          [...document.querySelectorAll('.home-shortcut')].map(card =>
+            [
+              card.dataset.app,
+              card.innerText,
+              ...[...card.querySelectorAll('button, input')].map(
+                item => item.getAttribute('aria-label') + getComputedStyle(item).opacity + item.checkVisibility(),
+              ),
+            ].join('|'),
+          );
+        window.setHidden = hidden => {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+          document.dispatchEvent(new Event('visibilitychange'));
+        };
+      });
+      const leave = async () => {
+        const gate = Promise.withResolvers();
+        answers = gate.promise;
+        await page.evaluate(() => window.setHidden(true));
+        await page.waitForTimeout(100);
+        return gate.resolve;
+      };
+      const before = await page.evaluate(() => window.look());
+      loseStatus = true;
+      let answer = await leave();
+      const watch = page.evaluate(async before => {
+        const changes = new Set();
+        window.setHidden(false);
+        for (const end = performance.now() + 1500; performance.now() < end;) {
+          await new Promise(requestAnimationFrame);
+          window.look().forEach((now, index) => now !== before[index] && changes.add(before[index] + ' => ' + now));
+        }
+        return [...changes];
+      }, before);
+      await page.waitForTimeout(700);
+      answer();
+      assert.deepEqual(await watch, [], 'nothing in a card changes, before the first answer or after it');
+      loseStatus = false;
+
+      // A press before the first answer waits for it and is sent once.
+      answer = await leave();
+      await page.evaluate(() => window.setHidden(false));
+      const warmer = card('climate').getByRole('button', { name: 'העלאת טמפרטורה' });
+      await warmer.click();
+      await card('climate').getByText('מבצע…', { exact: true }).waitFor();
+      assert.equal(writes.length, 0, 'an old reading permits nothing');
+      answer();
+      await card('climate').getByText('הפעולה אומתה מול המכשיר.', { exact: true }).waitFor();
+      assert.equal(writes.length, 1);
+      assert.equal(writes[0].field, 'temperature');
+      await card('climate').getByRole('button', { name: 'הורדת טמפרטורה' }).click(); // Restore the shared fixture.
+      await page.waitForFunction(
+        value => document.querySelector('[data-app=climate] .shortcut-reading-value')?.textContent.includes(value),
+        String(writes[0].value - 1),
+      );
+
+      // A slow answer is told on the card, and a press that waited for it is dropped and said so.
+      answer = await leave();
+      await page.evaluate(() => window.setHidden(false));
+      await warmer.click();
+      await card('climate')
+        .getByText(/^הפעולה לא נשלחה/)
+        .waitFor();
+      await card('climate').getByText('מרענן…', { exact: true }).waitFor();
+      await card('camera').getByText('ממתין לאימות המצלמה', { exact: true }).waitFor();
+      assert.equal(await warmer.isDisabled(), true);
+      assert.equal(writes.length, 2);
+      answer();
+      await card('climate').locator('[data-online="true"]').waitFor();
+      await card('camera').getByText('ממתין לאימות המצלמה', { exact: true }).waitFor({ state: 'detached' });
+      assert.equal(writes.length, 2, 'a dropped press is not sent later');
+    });
+
     await t.test('Ordinary application links and browser history work with reduced motion', async t => {
       const page = await browser.newPage({ reducedMotion: 'reduce' });
       t.after(() => page.close());

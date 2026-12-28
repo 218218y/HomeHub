@@ -27,7 +27,22 @@ import {
   type Viewer,
   type Zoom,
 } from './camera-shortcut-stream.ts';
-import { cameraMovePath, cameraQualityPath, cameraStreamPath } from './camera-shortcut-contract.mts';
+import { useHeldPress } from './shortcut-reading.ts';
+import {
+  cameraMovePath,
+  cameraQualityPath,
+  cameraStreamPath,
+  type CameraDirection,
+} from './camera-shortcut-contract.mts';
+
+/** What a button of the tile asks for. */
+type Press =
+  | { kind: 'play' }
+  | { kind: 'archive' }
+  | { kind: 'talk' }
+  | { kind: 'record' }
+  | { kind: 'move'; direction: CameraDirection }
+  | { kind: 'quality'; value: Quality };
 
 export function useCameraTile({
   id,
@@ -125,6 +140,9 @@ export function useCameraTile({
   );
   const selected = attempt?.stream.mode ?? engineFor(camera, layout);
   const current = observation.freshness === 'current' && camera?.freshness === 'current';
+  // While the page is seen again the tile looks as it did, and a press waits for the first answer.
+  const shownCurrent = observation.shown === 'current' && camera?.freshness === 'current';
+  const kept = observation.kept && shownCurrent;
   const ready = canPlay(camera, selected);
   const active = !!attempt && stillAllowed(camera, attempt) && placed && lastRole.current === control;
 
@@ -335,9 +353,23 @@ export function useCameraTile({
     if (attempt) void send({ kind: 'quality', quality: preferredProfile(value) });
   }
 
+  const [, hold] = useHeldPress(kept, (action: Press) => {
+    if (action.kind === 'play') play();
+    else if (action.kind === 'archive') void openArchive();
+    else if (action.kind === 'talk') media.current?.talk();
+    else if (action.kind === 'record') void media.current?.record();
+    else if (action.kind === 'quality') changeQuality(action.value);
+    else void send({ kind: 'step', direction: action.direction });
+  });
+  function press(action: Press) {
+    // Nothing has to be known to stop the picture.
+    if (action.kind === 'play' && attempt) play();
+    else hold(action);
+  }
+
   const explanation = explain(camera, {
-    loading: observation.freshness === 'loading',
-    current,
+    loading: observation.shown === 'loading',
+    current: shownCurrent,
     ready,
     playing,
     status,
@@ -349,7 +381,7 @@ export function useCameraTile({
       : undefined;
   // The button keeps its place while a command is sent or the picture waits, and only its choices wait with them.
   const showQuality = control && !!camera?.qualities && selected === 'xiaomi';
-  const qualityWaits = !current || busy || (!!attempt && !playing);
+  const qualityWaits = !shownCurrent || busy || (!!attempt && !playing);
   const inArchive = archiveOpen && !!camera;
 
   return {
@@ -357,7 +389,6 @@ export function useCameraTile({
     attempt,
     busy,
     camera,
-    changeQuality,
     closeArchive,
     control,
     current,
@@ -368,15 +399,15 @@ export function useCameraTile({
     group,
     groups,
     inArchive,
+    kept,
     layer,
     local,
     media,
     mount,
-    openArchive,
     pause,
-    play,
     playing,
     powerBlocked,
+    press,
     quality,
     qualityFailed,
     qualityWaits,
@@ -384,11 +415,11 @@ export function useCameraTile({
     requestedQuality,
     resolution,
     selected,
-    send,
     session,
     setAttempt,
     setSound,
     setStatus,
+    shownCurrent,
     showQuality,
     sound,
     source,

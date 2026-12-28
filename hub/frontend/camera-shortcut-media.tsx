@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { bindLiveTalk, createTalkCoordinator, noTalk, supportsLiveTalk } from '../../apps/camera/public/live-talk.js';
-import { bindMediaRecording, noRecording } from '../../apps/camera/public/live-recording.js';
+import { bindMediaRecording, noRecording, type RecordingView } from '../../apps/camera/public/live-recording.js';
 import { RecordButton, RecordingStatus } from '../../apps/camera/web/recording-controls.tsx';
 import { TalkButton, TalkStatus } from '../../apps/camera/web/talk-controls.tsx';
 import { shortcutFetch } from './shortcut-request.mts';
@@ -27,6 +27,9 @@ type Props = {
   talkPCMA?: true;
   recording: boolean;
   allowed: boolean;
+  /** The camera is read again: the buttons stay as they were, and a press waits for the answer. */
+  kept: boolean;
+  press: (kind: 'talk' | 'record') => void;
   blocked: boolean;
   source?: Source;
   reconnect: () => void;
@@ -55,7 +58,7 @@ export function CameraShortcutMedia(props: Props) {
   const lastPlayer = useRef<Player | undefined>(undefined);
   if (props.source) lastPlayer.current = props.source.player;
   const [talkView, showTalk] = useState(noTalk);
-  const [recordingView, showRecording] = useState(noRecording);
+  const [recordingView, showRecording] = useState<RecordingView>(noRecording);
 
   useEffect(() => {
     let returnAudio: { player: Player; muted: boolean } | undefined;
@@ -95,7 +98,9 @@ export function CameraShortcutMedia(props: Props) {
       gateway ? mount : '',
       { request: gateway ? fetch : relay(local + '/talk', (_address, payload) => ({ ...payload, id: camera })) },
     );
-    const recorder = bindMediaRecording(showRecording, tab, {
+    const showRecorder = (next: RecordingView) =>
+      showRecording(shown => (latest.current.kept && next.unavailable && !shown.active ? shown : next));
+    const recorder = bindMediaRecording(showRecorder, tab, {
       mount: gateway ? mount : '',
       retryStart: false,
       source() {
@@ -143,23 +148,23 @@ export function CameraShortcutMedia(props: Props) {
     };
   }, [camera, controls, gateway, local, mount, tab]);
 
-  const { allowed, source, talk, recording, blocked } = props;
+  const { allowed, kept, press, source, talk, recording, blocked } = props;
   useEffect(() => {
     if (!allowed || !source || !talk) void controls.current?.stopTalk();
     if (!allowed || !source || !recording) void controls.current?.stopRecording();
     controls.current?.refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Only a new player matters, not a new description of the same one.
-  }, [allowed, controls, source?.player, recording, talk, blocked]);
+  }, [allowed, kept, controls, source?.player, recording, talk, blocked]);
 
   return (
     <>
       <TalkButton
         view={talkView}
         hidden={!talk || !supportsLiveTalk({ talkPCMA: props.talkPCMA })}
-        disabled={!allowed || !source?.direct}
-        press={() => controls.current?.talk()}
+        disabled={!(allowed || kept) || !source?.direct}
+        press={() => press('talk')}
       />
-      <RecordButton view={recordingView} press={() => void controls.current?.record()} />
+      <RecordButton view={recordingView} press={() => press('record')} />
       <TalkStatus view={talkView} />
       <RecordingStatus view={recordingView} download={() => controls.current?.download()} />
     </>

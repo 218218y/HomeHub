@@ -93,6 +93,8 @@ export function createPortalSession(io) {
   let suspended = false;
   let busy = false;
   let mayBeAuthenticated = false;
+  /** A reading failed while the page was signed in, and the page still shows what it had. */
+  let missed = false;
   /** @type {AbortController|undefined} */
   let reading;
   /** @param {PortalView} next */
@@ -112,10 +114,15 @@ export function createPortalSession(io) {
     try {
       const status = await io.read(owner.signal);
       if (reading !== owner) return;
+      missed = false;
       mayBeAuthenticated = status !== null;
       publish(status ? { kind: 'authenticated', status } : { kind: 'guest', message: '' });
     } catch {
-      if (reading === owner)
+      if (reading !== owner) return;
+      // A network that wakes up with the page loses one reading. The gateway still judges every request of
+      // the page, so what it shows stays until a second reading fails too.
+      if (view.kind === 'authenticated' && !missed) missed = true;
+      else
         publish({
           kind: 'unavailable',
           canLogout: mayBeAuthenticated,

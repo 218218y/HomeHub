@@ -190,12 +190,10 @@ function floatingPreview(card: HTMLElement) {
 export function HomeDevices({
   statuses,
   ports: providedPorts,
-  current = true,
   control = true,
 }: {
   statuses?: readonly ShortcutStatus[];
   ports?: ShortcutPorts;
-  current?: boolean;
   control?: boolean;
 }) {
   const gateway = providedPorts !== undefined;
@@ -330,7 +328,7 @@ export function HomeDevices({
           url.searchParams.set('homeShortcut', item.id);
           url.searchParams.set('shortcutParent', location.origin);
           const status = statuses?.find(row => row.id === item.app);
-          const available = shortcutAvailable(item, status, gateway, current);
+          const available = shortcutAvailable(item, status, gateway);
           const opens = !gateway || status?.available;
           const frame: ShortcutFrame = {
             app: app.label,
@@ -368,11 +366,7 @@ export function HomeDevices({
                 )
               ) : (
                 <ShortcutUnavailable frame={frame}>
-                  {!current
-                    ? 'ממתין למצב שירות עדכני…'
-                    : status
-                      ? (labels[status.status] ?? 'מצב לא ידוע')
-                      : 'בודק זמינות השירות…'}
+                  {status ? (labels[status.status] ?? 'מצב לא ידוע') : 'בודק זמינות השירות…'}
                 </ShortcutUnavailable>
               )}
             </ShortcutTile>

@@ -19,14 +19,12 @@ export function gatewayShortcutPorts(rows: readonly { id: string }[], port: numb
     ? Object.fromEntries(rows.filter(row => shortcutApps.includes(row.id)).map(row => [row.id, port]))
     : {};
 }
-export function shortcutAvailable(
-  item: ShortcutEntry,
-  status: ShortcutStatus | undefined,
-  gateway: boolean,
-  current: boolean,
-): boolean {
+/**
+ * Whether the card may show its device, by the last known state of its service. A state that could not be read again
+ * leaves the card in place: the card reads its device by itself, and only that reading permits a command.
+ */
+export function shortcutAvailable(item: ShortcutEntry, status: ShortcutStatus | undefined, gateway: boolean): boolean {
   return (
-    current &&
     !!status &&
     status.id === item.app &&
     status.port === item.port &&
