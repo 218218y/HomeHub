@@ -250,6 +250,19 @@
   --shortcut-panel:#ffffff8c; --shortcut-key:#ffffffb8; --shortcut-line:#1b2a2c1a; --shortcut-soft:#414b4f;
   box-shadow:0 8px 22px color-mix(in srgb,var(--shortcut-tint) 22%,#00000012);
 }
+/* A device that is off: most of the colour leaves its card, which is darker than the cards of the devices that work. */
+.home-shortcut:has(> .native-shortcut[data-active="false"]) {
+  --shortcut-tint:color-mix(in srgb,var(--app-tint,#b98a60) 18%,#6d7880);
+  --shortcut-top:color-mix(in srgb,var(--shortcut-tint) 16%,#0c1013);
+  --shortcut-bottom:color-mix(in srgb,var(--shortcut-tint) 5%,#0c1013);
+  box-shadow:none;
+}
+:root[data-theme="light"] .home-shortcut:has(> .native-shortcut[data-active="false"]) {
+  --shortcut-top:color-mix(in srgb,var(--shortcut-tint) 46%,#eceeed);
+  --shortcut-bottom:color-mix(in srgb,var(--shortcut-tint) 21%,#eceeed);
+  --shortcut-soft:#353f43;
+  box-shadow:none;
+}
 /* The light and the rings around the device. They fade while it is off. */
 .home-shortcut:not([data-app="camera"])::before {
   content:''; position:absolute; inset:0; z-index:-1; pointer-events:none;
@@ -259,7 +272,7 @@
   mask-image:radial-gradient(circle at 21% 96px,#000 30%,transparent 74%);
   transition:opacity .3s ease;
 }
-.home-shortcut:has(.native-shortcut[data-active="false"])::before { opacity:.32; }
+.home-shortcut:has(> .native-shortcut[data-active="false"])::before { opacity:.22; }
 .home-shortcut:not([data-app="camera"]) { min-height:270px; }
 .home-shortcut > header { display:flex; justify-content:space-between; align-items:center; gap:6px; padding:10px 12px 4px; }
 .shortcut-title { display:flex; align-items:center; gap:9px; min-width:0; }
@@ -336,7 +349,7 @@
   clip-path:polygon(9% 0,91% 0,100% 100%,0 100%); mask-image:linear-gradient(#000,transparent 92%); filter:blur(1.5px);
 }
 .native-shortcut[data-active="true"]:not([data-climate="offline"]) .climate-body::after { opacity:.75; }
-.native-shortcut[data-active="false"] .app-art > div { filter:saturate(.45) brightness(.86); }
+.native-shortcut[data-active="false"] .app-art > div { filter:saturate(.25) brightness(.76); }
 .native-shortcut[data-active="false"] .lighting-body { box-shadow:0 6px #a98a7c,0 12px 22px #2b1c1c40; }
 .shortcut-facts { position:relative; margin-block-start:5px; min-height:20px; margin-inline-end:-13%; align-self:stretch; }
 /* The air conditioner hangs high, so its facts may pass under it. */
