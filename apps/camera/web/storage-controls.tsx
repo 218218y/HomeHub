@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import type { CameraObservations, RecordingMode } from '../device-observations.mts';
+import { ActionConfirm } from './action-confirm.tsx';
 
 type Choice =
   | { action: 'recordingMode'; expected: RecordingMode; value: RecordingMode }
   | { action: 'localStorage'; expected: boolean; value: boolean }
-  | { action: 'restart' | 'format'; confirmation: string };
-export type StorageChange = Choice & { ticket: string };
+  | { action: 'format'; confirmation: string };
+export type StorageChange = (Choice | { action: 'restart'; confirmation: 'restart' }) & { ticket: string };
 type Props = {
   name: string;
   report: CameraObservations;
@@ -22,9 +23,10 @@ export const recordingLabels: Record<RecordingMode, string> = {
   motion: 'לפי תנועה',
   off: 'כבויה',
 };
+/** Typed by the person before a card is erased, and checked by the server. */
+const formatWord = 'פרמוט';
 const titles = {
   format: 'פרמוט כרטיס הזיכרון',
-  restart: 'הפעלה מחדש של המצלמה',
   recordingMode: 'שינוי מצב הקלטה',
   localStorage: 'שינוי האחסון בכרטיס',
 };
@@ -33,8 +35,6 @@ function warning(choice: Choice) {
   switch (choice.action) {
     case 'format':
       return 'כל הקבצים וההקלטות בכרטיס יימחקו לצמיתות, מכל עדשות המצלמה. שמרו מראש עותק של כל מה שדרוש לכם. השידור בדף הזה ייעצר לזמן הפעולה.';
-    case 'restart':
-      return 'הצפייה וההקלטה ייקטעו זמנית עד שהמצלמה תחזור לרשת.';
     case 'localStorage':
       return choice.value
         ? 'לאפשר שוב שמירת הקלטות בכרטיס?'
@@ -52,14 +52,9 @@ function warning(choice: Choice) {
 
 export function StorageControls({ name, report, actions, modes, ticket, disabled, send }: Props) {
   const [choice, choose] = useState<Choice | null>(null);
-  const [typed, type] = useState('');
   const mode = report.recordingMode;
   const active = report.localStorage;
-  const format = choice?.action === 'format';
-  function cancel() {
-    choose(null);
-    type('');
-  }
+  const erasing = choice?.action === 'format';
   return (
     <div className="camera-storage-controls">
       {actions.includes('recordingMode') && mode && (
@@ -100,66 +95,33 @@ export function StorageControls({ name, report, actions, modes, ticket, disabled
       {actions.includes('localStorage') && active === false && (
         <small>השמירה בכרטיס כבויה גם אם נבחרה הקלטה תמיד.</small>
       )}
-      {report.sdStatus === 'absent' && <small>אין כרטיס במצלמה, ולכן אין מה לפרמט.</small>}
       <div className="camera-card-maintenance">
-        {actions.includes('restart') && (
-          <button
-            className="button"
-            type="button"
-            disabled={disabled || !!choice}
-            onClick={() => choose({ action: 'restart', confirmation: 'restart' })}
-          >
-            {titles.restart}
-          </button>
-        )}
         {actions.includes('format') && (
           <button
             type="button"
             className="button camera-card-danger"
             disabled={disabled || !!choice}
-            onClick={() => choose({ action: 'format', confirmation: '' })}
+            onClick={() => choose({ action: 'format', confirmation: formatWord })}
           >
             {titles.format}
           </button>
         )}
       </div>
       {choice && (
-        <section
-          className="camera-card-confirm"
-          role="group"
-          aria-label={titles[choice.action]}
-          ref={box => {
-            if (box && !box.contains(document.activeElement)) box.scrollIntoView({ block: 'nearest' });
+        <ActionConfirm
+          key={choice.action}
+          title={titles[choice.action]}
+          name={name}
+          warning={warning(choice)}
+          agree={erasing ? 'מחיקה ופרמוט' : 'אישור שינוי'}
+          {...(erasing && { word: formatWord })}
+          disabled={disabled}
+          cancel={() => choose(null)}
+          confirm={() => {
+            choose(null);
+            send({ ...choice, ticket });
           }}
-        >
-          <strong>
-            {titles[choice.action]} · <bdi>{name}</bdi>
-          </strong>
-          <p>{warning(choice)}</p>
-          {format && (
-            <label>
-              לאישור המחיקה הקלידו פרמוט
-              <input autoComplete="off" disabled={disabled} value={typed} onChange={e => type(e.currentTarget.value)} />
-            </label>
-          )}
-          <div>
-            <button type="button" className="button" disabled={disabled} onClick={cancel}>
-              ביטול
-            </button>
-            <button
-              type="button"
-              className={format ? 'button camera-card-danger' : 'button primary'}
-              disabled={disabled || (format && typed !== 'פרמוט')}
-              onClick={() => {
-                const request = choice.action === 'format' ? { ...choice, confirmation: typed } : choice;
-                cancel();
-                send({ ...request, ticket });
-              }}
-            >
-              {format ? 'מחיקה ופרמוט' : choice.action === 'restart' ? 'אישור הפעלה מחדש' : 'אישור שינוי'}
-            </button>
-          </div>
-        </section>
+        />
       )}
     </div>
   );

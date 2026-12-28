@@ -123,7 +123,8 @@ Only named operations are accepted. A current settings response offers a
 short-lived, single-use confirmation bound to the target. Before a change,
 the worker checks the model, service, state and capacity again. A mode or
 switch write names the previous and the wanted value and requires verified readback.
-Restart is distinct from PTZ calibration (2.1). Format erases the entire card. It is
+Restart is distinct from PTZ calibration (2.1). It stands at the head of the settings and does not
+depend on the card: it is also offered when the card service does not answer. Format erases the entire card. It is
 offered on every model, for a usable card and for one that is faulty, uninitialized
 or incompatible, which reports no capacity; never while the card is absent, ejected or
 at work. It requires a typed confirmation, an unchanged capacity and a camera that

@@ -101,6 +101,7 @@ export function ObservationCards({ report, modeControl, children }: Props) {
           {sdFreePercent === undefined && sdStatus !== 'absent' && sdStatus !== 'ejected' && (
             <p className="camera-card-detail">נתוני הנפח לא התקבלו מהמצלמה.</p>
           )}
+          {sdStatus === 'absent' && <p className="camera-card-detail">אין כרטיס במצלמה, ולכן אין מה לפרמט.</p>}
           {children}
         </section>
       )}

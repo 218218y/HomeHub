@@ -141,14 +141,14 @@ export function createCameraSettings() {
 
   async function read(target: CameraTarget, signal: AbortSignal) {
     const report = await run(target, undefined, signal);
-    const { storageActions: actions, recordingModes: modes = [] } = report;
+    const { storageActions: actions, recordingModes: modes = [], observations = {} } = report;
     if (
       !Array.isArray(actions) ||
       !actions.length ||
       !actions.every(a => storageActions.includes(a)) ||
       !Array.isArray(modes) ||
       !modes.every(isRecordingMode) ||
-      !validCameraObservations(report.observations)
+      !validCameraObservations(observations)
     )
       return report;
 
@@ -163,7 +163,7 @@ export function createCameraSettings() {
       ends: now + 120000,
       group: target.group,
       source: recordingIndexKey(target, undefined),
-      total: report.observations.sdTotalKiB,
+      total: observations.sdTotalKiB,
     });
     return { ...report, storageTicket: ticket, storageActions: actions };
   }

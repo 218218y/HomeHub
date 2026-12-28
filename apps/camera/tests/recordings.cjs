@@ -1546,7 +1546,7 @@ async function exerciseRecordingControl(browser, mount = '') {
     const settingCommands = [];
     const storagePosts = [];
     let cardOn = true;
-    let playedDuringFormat;
+    let playedDuringWork;
     const livePictures = () => page.locator('.camera-card .tile-screen video').count();
     await page.route('**/api/devices/' + id + '/settings', async route => {
       assert.equal(new URL(route.request().url()).pathname, mount + '/api/devices/' + id + '/settings');
@@ -1556,7 +1556,7 @@ async function exerciseRecordingControl(browser, mount = '') {
         if (change.action) {
           storagePosts.push(change);
           if (change.action === 'localStorage') cardOn = change.value;
-          if (change.action === 'format') playedDuringFormat = await livePictures();
+          if (['format', 'restart'].includes(change.action)) playedDuringWork = await livePictures();
           return route.fulfill({
             json: {
               storageResult: change.action === 'restart' || change.action === 'format' ? 'accepted' : 'verified',
@@ -1804,8 +1804,10 @@ async function exerciseRecordingControl(browser, mount = '') {
     await storage.getByRole('textbox').fill('פרמוט');
     assert.equal(await erase.isEnabled(), true);
     await storage.getByRole('button', { name: 'ביטול', exact: true }).click();
-    await storage.getByRole('button', { name: 'הפעלה מחדש של המצלמה' }).click();
-    await storage.getByRole('button', { name: 'ביטול', exact: true }).click();
+    const restart = deviceSettings.getByRole('region', { name: 'הפעלה מחדש' });
+    await restart.getByRole('button', { name: 'הפעלה מחדש של המצלמה' }).click();
+    await restart.getByRole('button', { name: 'ביטול', exact: true }).click();
+    assert.equal(await restart.getByRole('group').count(), 0);
     assert.deepEqual(storagePosts, []);
     assert.deepEqual(await storage.getByRole('combobox', { name: 'מצב הקלטה' }).locator('option').allTextContents(), [
       'תמיד',
@@ -1830,7 +1832,15 @@ async function exerciseRecordingControl(browser, mount = '') {
     await storage.getByRole('button', { name: 'מחיקה ופרמוט' }).click();
     await deviceSettings.getByText(/בקשת הפרמוט התקבלה/).waitFor();
     assert.deepEqual(storagePosts.at(-1), { action: 'format', ticket: 'fixture-ticket', confirmation: 'פרמוט' });
-    assert.equal(playedDuringFormat, 0);
+    assert.equal(playedDuringWork, 0);
+    await page.locator('.camera-card .tile-screen video').waitFor({ state: 'attached' });
+    await deviceSettings.getByRole('button', { name: 'רענון' }).click();
+    await storage.waitFor();
+    await restart.getByRole('button', { name: 'הפעלה מחדש של המצלמה' }).click();
+    await restart.getByRole('button', { name: 'אישור הפעלה מחדש' }).click();
+    await deviceSettings.getByText(/בקשת ההפעלה מחדש התקבלה/).waitFor();
+    assert.deepEqual(storagePosts.at(-1), { action: 'restart', ticket: 'fixture-ticket', confirmation: 'restart' });
+    assert.equal(playedDuringWork, 0);
     await page.locator('.camera-card .tile-screen video').waitFor({ state: 'attached' });
     await deviceSettings.getByRole('button', { name: 'רענון' }).click();
     await storage.waitFor();
