@@ -148,7 +148,7 @@ export async function forwardHttp(
 ) {
   const forwardedHeaders = upstreamHeaders(req, target);
   const read = req.method === 'GET' || req.method === 'HEAD';
-  const renew = read && (target.id === 'climate' || target.id === 'lighting') && target.upstream.startsWith('/api/');
+  const renew = read && ['climate', 'lighting', 'aircare'].includes(target.id) && target.upstream.startsWith('/api/');
   const controller = new AbortController();
   res.once('close', () => controller.abort());
   let cookie: string | undefined;

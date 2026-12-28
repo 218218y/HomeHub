@@ -171,7 +171,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   const ca = await testCertificate(directory);
   access = await gatewayAccess(directory);
   const viewer = await access.update('set', 'viewer', 'view', 'camera,switcher,climate');
-  const operator = await access.update('set', 'operator', 'control', 'switcher,dreame,camera,lighting');
+  const operator = await access.update('set', 'operator', 'control', 'switcher,dreame,camera,lighting,aircare');
   const calls = [];
   const activity = [];
   const archiveSessionReleased = Promise.withResolvers();
@@ -194,14 +194,18 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
         'Set-Cookie': [
           'tadiran_climate_session=abc_123; Path=/',
           'yeelight_diagnostics=lighting_2; Path=/',
+          'homehub_aircare=air_3; Path=/',
           'alien=token',
         ],
       });
       return res.end('<html><head></head><body><a href="./assets/app.js">Go</a></body></html>');
     }
-    if (req.url === '/api/overview' || req.url === '/api/lighting/overview') {
-      const expected =
-        req.url === '/api/overview' ? 'tadiran_climate_session=abc_123' : 'yeelight_diagnostics=lighting_2';
+    const expected = {
+      '/api/overview': 'tadiran_climate_session=abc_123',
+      '/api/lighting/overview': 'yeelight_diagnostics=lighting_2',
+      '/api/devices?viewing=first': 'homehub_aircare=air_3',
+    }[req.url];
+    if (expected) {
       if (req.headers.cookie !== expected) return res.writeHead(401).end();
     }
     if (req.url === '/api/lighting/devices/fixture/state') return res.writeHead(401).end();
@@ -794,6 +798,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   for (const [mount, path, name, value, authorized] of [
     ['climate', '/api/overview', 'tadiran_climate_session', 'abc_123', session],
     ['lighting', '/api/lighting/overview', 'yeelight_diagnostics', 'lighting_2', control],
+    ['aircare', '/api/devices?viewing=first', 'homehub_aircare', 'air_3', control],
   ]) {
     const endpoint = '/apps/' + mount + path;
     calls.length = 0;
