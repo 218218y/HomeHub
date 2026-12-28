@@ -946,20 +946,26 @@ fn shortcut_released(
                     .as_u64()
                     .is_some_and(|at| timestamp().abs_diff(at) < 15_000)
                 && live.shortcut_hold == Some((run, guard))
-                // Cleanup authority exists only after cancellation closed
-                // admission. An unadmitted start cannot have been sent by
-                // HomeHub; the fresh idle and exact map checks of the caller
-                // still apply before the restriction is removed.
-                && (guard.admitted.is_none() || guard.stopped.is_some()
-                    || (Activity::under_hold(&live.snapshot) == Activity::Quiet
-                        && app.run.release_watch.lock().intact().allows(
-                            run,
-                            guard,
-                            Instant::now(),
-                        )))
+                && shortcut_ended(app, &live.snapshot, run, guard)
         }
         None => !after_cleaning && !live.shortcut_hold.is_some_and(|(id, _)| id == run),
     }
+}
+
+/// Whether it is proven that the shortcut of this hold will not move the robot any more.
+/// Cleanup authority exists only after cancellation closed admission. An unadmitted start
+/// cannot have been sent by HomeHub; the fresh idle and exact map checks of the cleanup
+/// still apply before the restriction is removed.
+pub(super) fn shortcut_ended(app: &App, snapshot: &Value, run: Uuid, guard: ShortcutHold) -> bool {
+    guard.admitted.is_none()
+        || guard.stopped.is_some()
+        || (Activity::under_hold(snapshot) == Activity::Quiet
+            && app
+                .run
+                .release_watch
+                .lock()
+                .intact()
+                .allows(run, guard, Instant::now()))
 }
 
 /// The map is as it was before the run: keep that, and let go of the device.

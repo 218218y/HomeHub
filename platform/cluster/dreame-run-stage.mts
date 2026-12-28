@@ -389,7 +389,9 @@ export class RunStage {
     if ((snapshot.snapshot.mapOnly === true) !== run.mapHold) throw new Error('Dreame cleanup snapshot changed');
     const guarded = selected.plan.format === 4 && selected.plan.release;
     const guard = shortcutGuard(run, selected);
-    if (guarded && !guard) {
+    // A permit in force refuses the Stop that would prove the end, so none is asked for before the proof.
+    const ended = this.#state.health?.endedShortcut;
+    if (guarded && (!guard || (ended !== undefined && ended !== run.runId))) {
       this.#state.label = 'reviewShortcutEvidence';
       return;
     }

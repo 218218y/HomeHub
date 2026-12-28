@@ -63,8 +63,14 @@ pub(crate) async fn readiness(
         && live.robot.is_some()
         && live.snapshot["connection"] == "online"
         && live.snapshot["freshness"]["robot"] == "fresh";
+    // The hold whose map may be restored now. The coordinator asks for a cleanup permit only
+    // then: a permit in force refuses the Stop with which a person proves the end.
+    let ended_shortcut = live
+        .shortcut_hold
+        .filter(|(run, guard)| shortcut_ended(&app, &live.snapshot, *run, *guard))
+        .map(|(run, _)| run);
     Ok(Json(
-        json!({"ready": ready, "reason": reason, "backupStop": backup_stop, "regularRooms": true, "regularPlans": true,
+        json!({"endedShortcut": ended_shortcut, "ready": ready, "reason": reason, "backupStop": backup_stop, "regularRooms": true, "regularPlans": true,
         "stopDispatch": if stop_dispatch { Some(2) } else { None },
         "stageIntentProtocol": 1, "mapHoldProtocol": 1, "shortcutProtocol": 2, "regularAreaProtocol": 1,
             "localAuthorityProtocol": local_owner().map(|_| 1),

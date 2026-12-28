@@ -65,6 +65,7 @@ export class RunPresence {
       until: performance.now() + (idle ? 8500 : 6500),
       stageIntent: status.stageIntentProtocol === 1,
       mapHold,
+      endedShortcut: status.endedShortcut,
     };
     const run = this.#state.run;
     const active = this.#state.active;

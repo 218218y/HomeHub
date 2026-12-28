@@ -831,74 +831,87 @@ test('a backup verifies an applied map after the executor fails and honors remov
   assert.deepEqual(run.backupWrites, []);
 });
 
-test('a delayed native start cannot lose its zone at the cleanup boundary', async t => {
-  const run = await scenario(t, { mapHold: true, canRestore: true });
-  const controller = await run.makeNode('controller');
-  const executor = await run.makeNode('executor');
-  run.setExtendedExecutor(executor.node);
-  const id = randomUUID();
-  const native = selection();
-  const events = [];
-  const server = createServer((req, res) => {
-    if (req.method === 'POST') {
-      events.push([id, 'start']);
-      res.destroy();
-    } else res.end('idle');
-  });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
-  const url = 'http://127.0.0.1:' + server.address().port;
-  assert.equal(
-    await controller.fromDashboard({ format: 4, shortcut: plan, release: true, native }, id, true),
-    'submitted',
-  );
-  await ticks(executor, 5);
-  assert.equal(executor.worker.status().run.mapHeld, true);
-  run.admit();
-  let verified = false;
-  const cleanup = executor.context.bridge.cleanup;
-  executor.context.bridge.cleanup = async (snapshot, permit, until, guard) => {
-    assert.equal(guard.request, native.request);
-    assert.ok(guard.admitted && guard.held);
-    if (!verified) return { state: 'shortcutPending' };
-    return cleanup(snapshot, permit, until);
-  };
-  await assert.rejects(fetch(url, { method: 'POST' }));
-  assert.equal(await (await fetch(url)).text(), 'idle');
-  const request = randomUUID();
-  controller.context.bridge.pendingManual = async () => ({ request, action: 'removeMapHold', run: id });
-  controller.context.api.dreameControlIntent = async (deviceId, target, op, token, action) => {
-    assert.deepEqual([deviceId, target, op, token, action], [device, id, 'enqueue', request, 'remove_hold']);
-    events.push([target, 'remove requested']);
-    // The legacy database maps remove_hold to cancellation. Simulate the already committed intent.
-    await controller.context.api.dreameHistoryRun(device, {
-      operation: 'cancel',
-      runId: target,
-      epoch: 2,
-      version: 4,
+for (const engineTells of [true, false])
+  test(`a delayed native start cannot lose its zone at the cleanup boundary, ${engineTells ? 'and no permit is asked for before its end is proven' : 'also with an engine that does not tell of the end'}`, async t => {
+    const run = await scenario(t, { mapHold: true, canRestore: true });
+    const controller = await run.makeNode('controller');
+    const executor = await run.makeNode('executor');
+    run.setExtendedExecutor(executor.node);
+    const id = randomUUID();
+    const native = selection();
+    const events = [];
+    const server = createServer((req, res) => {
+      if (req.method === 'POST') {
+        events.push([id, 'start']);
+        res.destroy();
+      } else res.end('idle');
     });
-    events.push([target, 'remove accepted']);
-    return 'accepted';
-  };
-  controller.context.bridge.decideManual = async () => {};
-  await ticks(controller, 1);
-  // The short motion guard has elapsed, the fake robot still reports idle.
-  await ticks(executor, 5);
-  for (const write of run.mapWrites) if (write.action === 'remove') events.push([id, 'map written']);
-  assert.deepEqual(events, [
-    [id, 'start'],
-    [id, 'remove requested'],
-    [id, 'remove accepted'],
-  ]);
-  assert.equal(executor.worker.status().state, 'reviewShortcutEvidence');
-  assert.deepEqual(run.stops, []);
-  verified = true;
-  await ticks(executor, 3);
-  assert.deepEqual(
-    run.mapWrites.map(write => write.action),
-    ['apply', 'remove'],
-  );
-});
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const url = 'http://127.0.0.1:' + server.address().port;
+    assert.equal(
+      await controller.fromDashboard({ format: 4, shortcut: plan, release: true, native }, id, true),
+      'submitted',
+    );
+    await ticks(executor, 5);
+    assert.equal(executor.worker.status().run.mapHeld, true);
+    run.admit();
+    let verified = false;
+    // While a permit to restore the map is in force the cloud refuses the Stop that proves the end.
+    const permits = [];
+    const transition = executor.context.api.dreameHistoryRun;
+    executor.context.api.dreameHistoryRun = (target, change) => {
+      if (change.operation === 'cleanup') permits.push(change.runId);
+      return transition(target, change);
+    };
+    if (engineTells) {
+      const { readiness } = executor.context.bridge;
+      executor.context.bridge.readiness = async () => ({ ...(await readiness()), endedShortcut: verified ? id : null });
+    }
+    const cleanup = executor.context.bridge.cleanup;
+    executor.context.bridge.cleanup = async (snapshot, permit, until, guard) => {
+      assert.equal(guard.request, native.request);
+      assert.ok(guard.admitted && guard.held);
+      if (!verified) return { state: 'shortcutPending' };
+      return cleanup(snapshot, permit, until);
+    };
+    await assert.rejects(fetch(url, { method: 'POST' }));
+    assert.equal(await (await fetch(url)).text(), 'idle');
+    const request = randomUUID();
+    controller.context.bridge.pendingManual = async () => ({ request, action: 'removeMapHold', run: id });
+    controller.context.api.dreameControlIntent = async (deviceId, target, op, token, action) => {
+      assert.deepEqual([deviceId, target, op, token, action], [device, id, 'enqueue', request, 'remove_hold']);
+      events.push([target, 'remove requested']);
+      // The legacy database maps remove_hold to cancellation. Simulate the already committed intent.
+      await controller.context.api.dreameHistoryRun(device, {
+        operation: 'cancel',
+        runId: target,
+        epoch: 2,
+        version: 4,
+      });
+      events.push([target, 'remove accepted']);
+      return 'accepted';
+    };
+    controller.context.bridge.decideManual = async () => {};
+    await ticks(controller, 1);
+    // The short motion guard has elapsed, the fake robot still reports idle.
+    await ticks(executor, 5);
+    for (const write of run.mapWrites) if (write.action === 'remove') events.push([id, 'map written']);
+    assert.deepEqual(events, [
+      [id, 'start'],
+      [id, 'remove requested'],
+      [id, 'remove accepted'],
+    ]);
+    assert.equal(executor.worker.status().state, 'reviewShortcutEvidence');
+    assert.deepEqual(run.stops, []);
+    assert.equal(permits.length > 0, !engineTells);
+    verified = true;
+    await ticks(executor, 3);
+    assert.deepEqual(
+      run.mapWrites.map(write => write.action),
+      ['apply', 'remove'],
+    );
+  });
 
 test('a hold made for a native shortcut carries its release marker and nothing else may be added', async t => {
   assert.equal(mapHoldPlan({ format: 4, shortcut: plan }).release, undefined);

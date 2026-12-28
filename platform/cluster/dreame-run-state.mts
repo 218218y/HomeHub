@@ -9,7 +9,14 @@ export class RunState {
   run: Run | null = null;
   active: ActiveStage | null = null;
   /** The last proof that the local engine is ready, and until when it is believed. */
-  health: { engine: string; until: number; stageIntent: boolean; mapHold: boolean } | null = null;
+  health: {
+    engine: string;
+    until: number;
+    stageIntent: boolean;
+    mapHold: boolean;
+    /** The run whose shortcut is proven to have ended. Undefined for an engine that does not say. */
+    endedShortcut: unknown;
+  } | null = null;
   // The local engine's reason for not starting a stage this computer owned. A
   // permanent reason ends the run once the stage is safely back in the queue.
   refusal: { run: string; stage: number; reason: string; permanent: boolean } | null = null;
