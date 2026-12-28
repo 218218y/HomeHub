@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import { connectionFile, connectionLink, createRemoteDesktop, deviceKind, openConnection } from '../platform/remote-desktop.mjs';
+import { connectionFile, connectionLink, createRemoteDesktop, deviceKind } from '../platform/remote-desktop.mjs';
 
 const agents = {
   windows: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36',
@@ -16,12 +16,18 @@ const computer = 'home-remote.example.test';
 test('Each device gets what its Remote Desktop application opens', () => {
   for (const [kind, userAgent] of Object.entries(agents)) assert.equal(deviceKind({ userAgent }), kind);
   assert.equal(deviceKind({ userAgent: agents.windows, userAgentData: { platform: 'Android' } }), 'android');
-  assert.throws(() => connectionLink(computer, 'android'), /connection file/);
+  const intent = connectionLink(computer, 'android');
+  // The browser keeps the link as it is written, and Android gives the app what stands before "#Intent;".
+  assert.equal(new URL(intent).href, intent);
+  assert.deepEqual(intent.replace(/^intent:/, '').split('#Intent;'), [
+    'rdp://full%20address=s:home-remote.example.test:3389',
+    'package=com.microsoft.rdc.androidx;end',
+  ]);
   const link = connectionLink(computer, 'other');
   assert.equal(connectionLink(computer, 'windows'), 'homehub-remote-desktop:connect');
   assert.equal(link, 'rdp://full%20address=s%3Ahome-remote.example.test%3A3389');
   assert.equal(decodeURIComponent(link), 'rdp://full address=s:home-remote.example.test:3389');
-  for (const device of ['windows', 'other'])
+  for (const device of ['windows', 'android', 'other'])
     assert.ok(URL.canParse(connectionLink(computer, device)), device);
   const file = connectionFile(computer);
   assert.match(file, /^full address:s:home-remote\.example\.test:3389\r\n/);
@@ -136,16 +142,13 @@ test('The button appears only for an allowed account, on a page that names the h
   }
 });
 
-test('A click opens the application or downloads the Android connection file, and delegates when framed', async t => {
+test('A click opens the application, or asks the site when the page is inside it, and downloads nothing', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const device of ['windows', 'android', 'other']) {
     const direct = openPage({ device });
     direct.remote.allow(true);
     direct.button.listeners.click();
-    if (device === 'android') {
-      assert.deepEqual(direct.downloads, ['HomeHub.rdp']);
-      assert.equal(direct.window.location.href, 'https://' + computer + ':38739/');
-    } else assert.equal(direct.window.location.href, connectionLink(computer, device));
+    assert.equal(direct.window.location.href, connectionLink(computer, device));
     const framed = openPage({ device, framed: true });
     framed.remote.allow(true);
     const before = framed.window.location.href;
@@ -154,25 +157,13 @@ test('A click opens the application or downloads the Android connection file, an
     assert.deepEqual(framed.sent, [[{ type: 'homehub:remote-desktop', version: 1 }, cloudOrigin]]);
     // The file remains for a computer without HomeHub, and for the application on a phone.
     for (const page of [direct, framed]) {
-      const before = page.downloads.length;
+      assert.deepEqual(page.downloads, []);
       page.file.listeners.click();
-      assert.deepEqual(page.downloads, Array(before + 1).fill('HomeHub.rdp'));
+      assert.deepEqual(page.downloads, ['HomeHub.rdp']);
     }
   }
   const phone = openPage({ device: 'android' });
   phone.remote.allow(true);
   phone.button.listeners.click();
   assert.ok(phone.text.textContent.includes(computer), 'the address can be typed by hand');
-  let file;
-  t.mock.method(URL, 'createObjectURL', blob => {
-    file = blob;
-    return 'blob:connection';
-  });
-  const downloads = [];
-  const document = { createElement: () => ({ click() { downloads.push([this.href, this.download]); } }) };
-  const window = { location: { href: '' } };
-  openConnection(window, document, computer, 'android');
-  assert.deepEqual(downloads, [['blob:connection', 'HomeHub.rdp']]);
-  assert.equal(window.location.href, '');
-  assert.equal(await file.text(), connectionFile(computer));
 });
