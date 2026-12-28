@@ -477,6 +477,7 @@ func main() {
 		if req.Settings == nil {
 			view.Observations = cameraObservations(opening, account, req.DID, req.Model)
 			view.StorageActions = storageActions(req.Model, view.Observations)
+			view.RecordingModes = recordingModes(req.Model, view.StorageActions)
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(view)
 		return

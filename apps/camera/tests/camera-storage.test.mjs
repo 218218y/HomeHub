@@ -9,7 +9,8 @@ test('card confirmation binds the action to the account, camera, lens and sample
     source: recordingIndexKey(target, undefined),
     group: 'physical',
     ticket: 'issued',
-    actions: ['format', 'localStorage'],
+    actions: ['format', 'localStorage', 'recordingMode'],
+    modes: ['continuous', 'motion'],
     ends: 30,
     total: 128000,
   };
@@ -29,4 +30,14 @@ test('card confirmation binds the action to the account, camera, lens and sample
     storageRequest({ action: 'localStorage', ticket: 'issued', expected: true, value: false }, grant, target, 1),
     { action: 'localStorage', expected: true, value: false },
   );
+  const mode = (expected, value) =>
+    storageRequest({ action: 'recordingMode', ticket: 'issued', expected, value }, grant, target, 1);
+  assert.deepEqual(mode('continuous', 'motion'), { action: 'recordingMode', expected: 'continuous', value: 'motion' });
+  assert.equal(mode('continuous', 'off'), undefined, 'a mode this model does not name');
+  assert.equal(mode(0, 1), undefined, 'a number instead of a name');
+  // A damaged card reports no capacity, and the camera compares that too.
+  assert.deepEqual(storageRequest(format, { ...grant, total: undefined }, target, 1), {
+    action: 'format',
+    capacity: 0,
+  });
 });

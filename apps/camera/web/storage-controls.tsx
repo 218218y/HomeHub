@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import type { CameraObservations } from '../device-observations.mts';
+import type { CameraObservations, RecordingMode } from '../device-observations.mts';
 
 type Choice =
-  | { action: 'recordingMode'; expected: number; value: number }
+  | { action: 'recordingMode'; expected: RecordingMode; value: RecordingMode }
   | { action: 'localStorage'; expected: boolean; value: boolean }
   | { action: 'restart' | 'format'; confirmation: string };
 export type StorageChange = Choice & { ticket: string };
@@ -10,13 +10,18 @@ type Props = {
   name: string;
   report: CameraObservations;
   actions: string[];
+  /** The recording modes that this camera takes, in the order it numbers them. */
+  modes: RecordingMode[];
   ticket: string;
   disabled: boolean;
   send: (request: StorageChange) => void;
 };
 
-const policies = ['off', 'motion', 'continuous'] as const;
-const labels = ['כבויה', 'לפי תנועה', 'רציפה'];
+export const recordingLabels: Record<RecordingMode, string> = {
+  continuous: 'תמיד',
+  motion: 'לפי תנועה',
+  off: 'כבויה',
+};
 const titles = {
   format: 'פרמוט כרטיס הזיכרון',
   restart: 'הפעלה מחדש של המצלמה',
@@ -27,7 +32,7 @@ const titles = {
 function warning(choice: Choice) {
   switch (choice.action) {
     case 'format':
-      return 'כל הקבצים וההקלטות בכרטיס יימחקו לצמיתות. הפעולה חלה על כל עדשות המצלמה. שמרו מראש עותק של כל מה שדרוש לכם.';
+      return 'כל הקבצים וההקלטות בכרטיס יימחקו לצמיתות, מכל עדשות המצלמה. שמרו מראש עותק של כל מה שדרוש לכם. השידור בדף הזה ייעצר לזמן הפעולה.';
     case 'restart':
       return 'הצפייה וההקלטה ייקטעו זמנית עד שהמצלמה תחזור לרשת.';
     case 'localStorage':
@@ -37,18 +42,18 @@ function warning(choice: Choice) {
     case 'recordingMode':
       return (
         'לשנות את מצב ההקלטה מ״' +
-        labels[choice.expected] +
+        recordingLabels[choice.expected] +
         '״ ל״' +
-        labels[choice.value] +
+        recordingLabels[choice.value] +
         '״? השינוי עשוי להשפיע על שמירת הקלטות חדשות.'
       );
   }
 }
 
-export function StorageControls({ name, report, actions, ticket, disabled, send }: Props) {
+export function StorageControls({ name, report, actions, modes, ticket, disabled, send }: Props) {
   const [choice, choose] = useState<Choice | null>(null);
   const [typed, type] = useState('');
-  const mode = policies.findIndex(key => key === report.recordingMode);
+  const mode = report.recordingMode;
   const active = report.localStorage;
   const format = choice?.action === 'format';
   function cancel() {
@@ -57,20 +62,20 @@ export function StorageControls({ name, report, actions, ticket, disabled, send 
   }
   return (
     <div className="camera-storage-controls">
-      {actions.includes('recordingMode') && mode >= 0 && (
+      {actions.includes('recordingMode') && mode && (
         <label className="camera-card-policy">
-          מצב הקלטה
+          <span>מצב הקלטה</span>
           <select
             aria-label="מצב הקלטה"
             disabled={disabled || !!choice}
             value={mode}
             onChange={event =>
-              choose({ action: 'recordingMode', expected: mode, value: Number(event.currentTarget.value) })
+              choose({ action: 'recordingMode', expected: mode, value: event.currentTarget.value as RecordingMode })
             }
           >
-            {labels.map((label, index) => (
-              <option key={label} value={index}>
-                {label}
+            {modes.map(option => (
+              <option key={option} value={option}>
+                {recordingLabels[option]}
               </option>
             ))}
           </select>
@@ -93,8 +98,9 @@ export function StorageControls({ name, report, actions, ticket, disabled, send 
         </small>
       )}
       {actions.includes('localStorage') && active === false && (
-        <small>השמירה בכרטיס כבויה גם אם נבחרה הקלטה רציפה.</small>
+        <small>השמירה בכרטיס כבויה גם אם נבחרה הקלטה תמיד.</small>
       )}
+      {report.sdStatus === 'absent' && <small>אין כרטיס במצלמה, ולכן אין מה לפרמט.</small>}
       <div className="camera-card-maintenance">
         {actions.includes('restart') && (
           <button

@@ -1546,7 +1546,9 @@ async function exerciseRecordingControl(browser, mount = '') {
     const settingCommands = [];
     const storagePosts = [];
     let cardOn = true;
-    await page.route('**/api/devices/' + id + '/settings', route => {
+    let playedDuringFormat;
+    const livePictures = () => page.locator('.camera-card .tile-screen video').count();
+    await page.route('**/api/devices/' + id + '/settings', async route => {
       assert.equal(new URL(route.request().url()).pathname, mount + '/api/devices/' + id + '/settings');
       if (route.request().method() === 'POST') {
         assert.equal(route.request().headers()['x-camera-action'], 'settings');
@@ -1554,6 +1556,7 @@ async function exerciseRecordingControl(browser, mount = '') {
         if (change.action) {
           storagePosts.push(change);
           if (change.action === 'localStorage') cardOn = change.value;
+          if (change.action === 'format') playedDuringFormat = await livePictures();
           return route.fulfill({
             json: {
               storageResult: change.action === 'restart' || change.action === 'format' ? 'accepted' : 'verified',
@@ -1603,6 +1606,7 @@ async function exerciseRecordingControl(browser, mount = '') {
               ],
           storageTicket: 'fixture-ticket',
           storageActions: settingsOnly ? [] : ['recordingMode', 'localStorage', 'format', 'restart'],
+          recordingModes: settingsOnly ? [] : ['continuous', 'motion', 'off'],
           observations: {
             recordingMode: 'motion',
             localStorage: cardOn,
@@ -1790,10 +1794,8 @@ async function exerciseRecordingControl(browser, mount = '') {
     const peopleSwitch = deviceSettings.getByRole('switch', { name: 'זיהוי אנשים', exact: true });
     assert.equal(await peopleSwitch.isChecked(), true);
     const storage = deviceSettings.getByRole('region', { name: 'הקלטה ואחסון' });
-    await storage
-      .locator('dd')
-      .filter({ hasText: /^לפי תנועה$/ })
-      .waitFor();
+    assert.equal(await storage.getByRole('combobox', { name: 'מצב הקלטה' }).inputValue(), 'motion');
+    assert.equal(await storage.getByText('מצב הקלטה', { exact: true }).count(), 1);
     assert.equal(await storage.getByRole('meter').getAttribute('value'), '0.07');
     await storage.getByText('0.07%', { exact: true }).waitFor();
     await storage.getByRole('button', { name: 'פרמוט כרטיס הזיכרון' }).click();
@@ -1805,9 +1807,14 @@ async function exerciseRecordingControl(browser, mount = '') {
     await storage.getByRole('button', { name: 'הפעלה מחדש של המצלמה' }).click();
     await storage.getByRole('button', { name: 'ביטול', exact: true }).click();
     assert.deepEqual(storagePosts, []);
-    await storage.getByRole('combobox', { name: 'מצב הקלטה' }).selectOption('2');
+    assert.deepEqual(await storage.getByRole('combobox', { name: 'מצב הקלטה' }).locator('option').allTextContents(), [
+      'תמיד',
+      'לפי תנועה',
+      'כבויה',
+    ]);
+    await storage.getByRole('combobox', { name: 'מצב הקלטה' }).selectOption('continuous');
     await storage.getByRole('button', { name: 'ביטול', exact: true }).click();
-    assert.equal(await storage.getByRole('combobox', { name: 'מצב הקלטה' }).inputValue(), '1');
+    assert.equal(await storage.getByRole('combobox', { name: 'מצב הקלטה' }).inputValue(), 'motion');
     await storage.getByRole('button', { name: 'עצירת ההקלטה לכרטיס' }).click();
     await storage.getByRole('button', { name: 'אישור שינוי' }).click();
     await storage.getByRole('button', { name: 'הפעלת ההקלטה לכרטיס' }).waitFor();
@@ -1816,6 +1823,17 @@ async function exerciseRecordingControl(browser, mount = '') {
     ]);
     await storage.getByText('אחסון בכרטיס', { exact: true }).waitFor();
     assert.equal(await storage.getByRole('switch').count(), 0);
+    // The camera is formatted only while nobody uses it, so this page closes its picture and then opens it again.
+    assert.equal(await livePictures(), 1);
+    await storage.getByRole('button', { name: 'פרמוט כרטיס הזיכרון' }).click();
+    await storage.getByRole('textbox').fill('פרמוט');
+    await storage.getByRole('button', { name: 'מחיקה ופרמוט' }).click();
+    await deviceSettings.getByText(/בקשת הפרמוט התקבלה/).waitFor();
+    assert.deepEqual(storagePosts.at(-1), { action: 'format', ticket: 'fixture-ticket', confirmation: 'פרמוט' });
+    assert.equal(playedDuringFormat, 0);
+    await page.locator('.camera-card .tile-screen video').waitFor({ state: 'attached' });
+    await deviceSettings.getByRole('button', { name: 'רענון' }).click();
+    await storage.waitFor();
     const report = deviceSettings.getByRole('region', { name: 'מצב הניטור' });
     await report.getByText('20:00–06:30', { exact: true }).waitFor();
     assert.equal(await report.getByText('זיהוי קול', { exact: true }).count(), 0);

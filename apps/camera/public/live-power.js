@@ -47,15 +47,54 @@ export const deviceSettings = mountDeviceSettings(byId('camera-device-controls')
       canUseNativeActions(camera) &&
       (camera.features?.settings || camera.features?.power),
     ),
-  settings: async (camera, signal, change) =>
-    /** @type {import('./camera-shell.js').DeviceReply | undefined} */ (
-      await ask(camera, 'settings', AbortSignal.any([signal, AbortSignal.timeout(28000)]), change)
-    ),
+  settings: async (camera, signal, change) => {
+    const send = async () =>
+      /** @type {import('./camera-shell.js').DeviceReply | undefined} */ (
+        await ask(camera, 'settings', AbortSignal.any([signal, AbortSignal.timeout(34000)]), change)
+      );
+    const maintenance = change && 'action' in change && (change.action === 'format' || change.action === 'restart');
+    return maintenance ? withoutPicture(camera, send) : send();
+  },
   hasPower: camera => camera.features?.power === true,
   power: (camera, signal) => askPower(camera, AbortSignal.any([signal, AbortSignal.timeout(28000)])),
   switchPower,
 });
 export const powerConfirmation = mountPowerConfirmation(byId('camera-power-controls'));
+
+/** All the lenses of one physical camera. @param {Camera} camera */
+const lensesOf = camera => {
+  const group = camera.features?.group;
+  return [...devices.values()].filter(item => item === camera || (group && item.features?.group === group));
+};
+
+/** Ends everything this page shows or records from a camera. @param {Camera[]} lenses */
+async function release(lenses) {
+  for (const item of lenses) {
+    archive.closeCamera(item);
+    closeCardReview(item);
+    await item.recording.stop();
+    setWanted(item, false);
+  }
+  reconcile();
+}
+
+/**
+ * The card is formatted, and the camera restarted, only while nobody uses the camera. The live pictures return after.
+ * @template T
+ * @param {Camera} camera
+ * @param {() => Promise<T>} work
+ */
+async function withoutPicture(camera, work) {
+  const lenses = lensesOf(camera);
+  const playing = lenses.filter(item => item.wanted);
+  await release(lenses);
+  try {
+    return await work();
+  } finally {
+    for (const item of playing) if (devices.get(item.id) === item) setWanted(item, true);
+    reconcile();
+  }
+}
 
 /** @param {Camera} camera @param {boolean} desired @param {boolean} expected */
 async function switchPower(camera, desired, expected) {
@@ -68,9 +107,8 @@ async function switchPower(camera, desired, expected) {
     cameraPower.get(group)?.busy
   )
     return;
-  const peers = () => [...devices.values()].filter(item => item.features?.group === group);
   const paint = () => {
-    for (const item of peers()) updateTile(item);
+    for (const item of lensesOf(camera)) updateTile(item);
   };
   const state = cameraPower.get(group) ?? {};
   const read = () => askPower(camera, AbortSignal.timeout(22000));
@@ -101,15 +139,7 @@ async function switchPower(camera, desired, expected) {
     )
       return;
     changing = true;
-    if (!desired) {
-      for (const item of peers()) {
-        archive.closeCamera(item);
-        closeCardReview(item);
-        await item.recording.stop();
-        setWanted(item, false);
-      }
-      reconcile();
-    }
+    if (!desired) await release(lensesOf(camera));
     const wanted = { on: desired, expected };
     try {
       state.on = await change(wanted);

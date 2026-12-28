@@ -176,6 +176,20 @@ export function createDeviceRoutes({
 }: DeviceRoutesOptions) {
   const motorSteps = motorStepGate();
 
+  // The page that asks for the card work closes its own picture first, and the camera needs a moment to notice.
+  async function emptyCamera(target: CameraTarget, configured: DeviceCall['configured'], signal: AbortSignal) {
+    const ends = Date.now() + 6000;
+    for (;;) {
+      try {
+        return await preparePowerChange(target, configured, { on: false }, signal);
+      } catch (error) {
+        const inUse = error instanceof DeviceError && error.message === 'cameraInUse';
+        if (!inUse || Date.now() >= ends) throw error;
+        await delay(300, undefined, { signal });
+      }
+    }
+  }
+
   // Actions that need no address and no lease of their own. A target of null means an unknown camera.
   const immediate: Record<string, (call: DeviceCall) => Promise<void>> = {
     async 'event-image'({ req, res, url, target, revision, startText, abort }) {
@@ -216,7 +230,7 @@ export function createDeviceRoutes({
 
     async settings(call) {
       const { req, target, abort, json } = call;
-      if (!target || !(canSwitchPower(target) || (req.method === 'GET' && hasReadOnlyCameraSettings(target))))
+      if (!target || !(canSwitchPower(target) || hasReadOnlyCameraSettings(target)))
         throw new DeviceError('unsupported', 404);
       plainRequest(call);
       if (req.method === 'GET') {
@@ -227,7 +241,7 @@ export function createDeviceRoutes({
         if (request && typeof request === 'object' && Object.hasOwn(request, 'action')) {
           abort.signal.throwIfAborted();
           const result = await settings.storage(target, request, async execute => {
-            await preparePowerChange(target, call.configured, { on: false }, abort.signal);
+            await emptyCamera(target, call.configured, abort.signal);
             const lifetime = AbortSignal.timeout(30000);
             return exclusive(target, lifetime, async () => {
               const admission = AbortSignal.any([abort.signal, lifetime]);
@@ -249,6 +263,7 @@ export function createDeviceRoutes({
           json(result);
           return;
         }
+        if (!canSwitchPower(target)) throw new DeviceError('unsupported', 404);
         if (!validSettingChange(request)) throw new DeviceError('invalidRequest', 400);
         abort.signal.throwIfAborted();
         json(await settings.write(target, request));

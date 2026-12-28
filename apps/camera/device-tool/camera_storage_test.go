@@ -42,7 +42,7 @@ func testCard() *cardFixture {
 func TestStoragePolicyAndLocalRecordingAreIndependent(t *testing.T) {
 	f := testCard()
 	for _, change := range []storageChange{
-		{Action: "recordingMode", Expected: json.RawMessage("0"), Value: json.RawMessage("2")},
+		{Action: "recordingMode", Expected: json.RawMessage(`"continuous"`), Value: json.RawMessage(`"motion"`)},
 		{Action: "localStorage", Expected: json.RawMessage("true"), Value: json.RawMessage("false")},
 	} {
 		result, err := executeStorage(t.Context(), f, "camera", "mxiang.camera.c301", change)
@@ -53,7 +53,7 @@ func TestStoragePolicyAndLocalRecordingAreIndependent(t *testing.T) {
 			t.Fatal("stale state was accepted")
 		}
 	}
-	if f.writes != 2 || len(f.actions) != 0 || string(f.values[[2]int{2, 11}]) != "2" || string(f.values[[2]int{2, 12}]) != "false" {
+	if f.writes != 2 || len(f.actions) != 0 || string(f.values[[2]int{2, 11}]) != "1" || string(f.values[[2]int{2, 12}]) != "false" {
 		t.Fatal("unintended change")
 	}
 }
@@ -63,7 +63,7 @@ func TestCardCommandsAreClosedAndNeverReplayed(t *testing.T) {
 		_, err := executeStorage(t.Context(), f, "camera", "mxiang.camera.c301", c)
 		return err
 	}
-	for _, bad := range []storageChange{{Action: "delete"}, {Action: "format"}, {Action: "format", Capacity: 125000}, {Action: "restart", Capacity: 7}, {Action: "recordingMode", Expected: json.RawMessage("0"), Value: json.RawMessage("3")}} {
+	for _, bad := range []storageChange{{Action: "delete"}, {Action: "format"}, {Action: "format", Capacity: 125000}, {Action: "restart", Capacity: 7}, {Action: "recordingMode", Expected: json.RawMessage(`"continuous"`), Value: json.RawMessage(`"off"`)}, {Action: "recordingMode", Expected: json.RawMessage("0"), Value: json.RawMessage("1")}} {
 		if run(bad) == nil {
 			t.Fatal("unsafe command")
 		}
@@ -98,12 +98,6 @@ func TestCardReportPrecisionAndUnsupportedModes(t *testing.T) {
 	if !slices.Contains(storageActions("mxiang.camera.c301", report), "localStorage") {
 		t.Fatal("card switch not offered")
 	}
-	if recordingMode("chuangmi.camera.046c04", json.RawMessage("0")) != "automatic" || len(recordingOptions("chuangmi.camera.046c04")) != 0 {
-		t.Fatal("ambiguous options")
-	}
-	if memoryCardStatus("chuangmi.camera.046c04", json.RawMessage("7")) != "formatting" {
-		t.Fatal("busy SE+ card")
-	}
 	f.values[[2]int{3, 3}] = json.RawMessage("0")
 	if cameraObservations(t.Context(), f, "camera", "mxiang.camera.c301")["sdFreePercent"] != float64(0) {
 		t.Fatal("true zero")
@@ -111,5 +105,52 @@ func TestCardReportPrecisionAndUnsupportedModes(t *testing.T) {
 	delete(f.values, [2]int{3, 3})
 	if slices.Contains(storageActions("mxiang.camera.c301", cameraObservations(t.Context(), f, "camera", "mxiang.camera.c301")), "format") {
 		t.Fatal("capacity unconfirmed")
+	}
+}
+
+func TestEveryCameraWithACardOffersFormat(t *testing.T) {
+	models := []string{"isa.camera.hlc7", "isa.camera.hlc9a", "chuangmi.camera.046c04", "chuangmi.camera.061a03", "mxiang.camera.c301", "mxiang.camera.c500os", "mxiang.camera.moc006"}
+	for _, model := range models {
+		properties, _ := cameraObservationProperties(model)
+		f := &cardFixture{cameraReportFixture: cameraReportFixture{values: map[[2]int]json.RawMessage{}}}
+		put := func(name, value string) {
+			f.values[[2]int{properties[name].Siid, properties[name].Piid}] = json.RawMessage(value)
+		}
+		offered := func() []string {
+			return storageActions(model, cameraObservations(t.Context(), f, "camera", model))
+		}
+		format := func(capacity int64) error {
+			_, err := executeStorage(t.Context(), f, "camera", model, storageChange{Action: "format", Capacity: capacity})
+			return err
+		}
+		put("recordingMode", "0")
+		put("sdStatus", "0")
+		put("sdTotal", "124834592")
+		put("sdFree", "353796")
+		actions := offered()
+		if !slices.Contains(actions, "format") || !slices.Contains(actions, "recordingMode") || len(recordingModes(model, actions)) < 2 {
+			t.Fatalf("%s offers %v", model, actions)
+		}
+		command, _ := storageCommand(model, "format")
+		if command.service != properties["sdStatus"].Siid || format(124834592) != nil || !slices.Equal(f.actions, []cameraAction{command}) {
+			t.Fatalf("%s did not format its card: %v", model, f.actions)
+		}
+		// A damaged card reports no capacity, and formatting is what repairs it.
+		put("sdStatus", "3")
+		if actions = offered(); !slices.Contains(actions, "format") || slices.Contains(actions, "recordingMode") || recordingModes(model, actions) != nil {
+			t.Fatalf("%s with a damaged card offers %v", model, actions)
+		}
+		if format(124834592) == nil || format(0) != nil || len(f.actions) != 2 {
+			t.Fatalf("%s: the confirmation was for another card", model)
+		}
+		for _, code := range []string{"1", "4", "5"} {
+			put("sdStatus", code)
+			if slices.Contains(offered(), "format") || format(0) == nil {
+				t.Fatalf("%s formats a card in state %s", model, code)
+			}
+		}
+	}
+	if len(cameraObservations(t.Context(), testCard(), "camera", "unknown")) != 0 {
+		t.Fatal("unknown profile was read")
 	}
 }
