@@ -179,11 +179,11 @@
 .camera-card-policy,.camera-card-maintenance,.camera-card-confirm > div { display:flex; align-items:center; justify-content:space-between; gap:.45rem; flex-wrap:wrap; }
 .camera-card-maintenance:empty { display:none; }
 .camera-card-maintenance .button { flex:1 1 auto; font-size:var(--text-sm); min-height:36px; }
-.camera-card-policy select,.camera-card-confirm input { background:var(--panel); color:inherit; border:1px solid var(--edge); padding:.45rem; border-radius:.6rem; max-width:100%; font:inherit; }
-.camera-card-confirm { background:var(--panel); border:1px solid var(--edge); border-radius:.9rem; padding:.7rem; font-size:var(--text-sm); }
+.camera-card-policy select,.camera-card-confirm input { background:var(--surface); color:inherit; border:1px solid var(--edge); padding:.45rem; border-radius:var(--radius-lg); max-width:100%; font:inherit; }
+.camera-card-confirm { background:var(--surface); border:1px solid var(--edge); border-radius:var(--radius-2xl); padding:.7rem; font-size:var(--text-sm); }
 .camera-card-confirm p { margin:0; line-height:1.5; }
 .camera-card-confirm input { width:100%; margin-block-start:.4rem; }
-.camera-storage-controls .camera-card-danger { color:var(--danger,#ff8787);border-color:currentColor; }
+.camera-storage-controls .camera-card-danger { color:var(--warn);border-color:currentColor; }
 .camera-storage-controls .camera-card-danger:disabled { opacity:.5; }
 .camera-observation meter { grid-column: 1 / -1; width: 100%; height: 8px; }
 .camera-volume { margin-block: .65rem; }
