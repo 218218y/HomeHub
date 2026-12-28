@@ -95,7 +95,7 @@ test(
     registerHooks({ load(url, context, next) {
       if (url.endsWith('/device-inventory.mts')) return { format: 'module', shortCircuit: true, source:
         'import { existsSync } from "node:fs"; const sources = new Map(Object.entries(' + JSON.stringify(inventory) + '));' +
-        'export const cameraInventory = async () => ({ sources, executable: true, revision: existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-catalog')))} + ') ? "reject-catalog-revision" : existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'new-revision')))} + ') ? "new-revision" : "fixture-revision" });' +
+        'export const cameraInventory = async () => ({ sources, executable: true, revision: existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-catalog')))} + ') ? "reject-catalog-revision" : existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-archive')))} + ') ? "reject-archive-revision" : existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'new-revision')))} + ') ? "new-revision" : "fixture-revision" });' +
         'export const configuredCameras = async () => sources;' };
       if (url.endsWith('/device-tool.mts')) return { format: 'module', shortCircuit: true, source:
         'import { DeviceError } from "./device-protocol.mts"; import { existsSync } from "node:fs";' +
@@ -107,7 +107,7 @@ test(
         'if (operation === "cameraPower") { if (extra.powerLab.on !== undefined) on = extra.powerLab.on; return Buffer.from(JSON.stringify({ on })); }' +
         'if (operation === "cameraEvents") return Buffer.from(JSON.stringify({ events: [{ atMs: extra.eventWindow.beginMs+1000, kind: "person", ignored: "private", image: { fileId: "cloud-file", storeId: "cloud-store" } }], partial: false }));' +
         'if (operation === "cameraEventImage") { if (extra.eventImage.fileId !== "cloud-file" || extra.eventImage.storeId !== "cloud-store") throw Error("bad image reference"); return Buffer.from([255,216,255,217]); }' +
-        'if (operation === "catalog") { if (existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-catalog')))} + ')) throw new DeviceError("deviceAuthentication"); return Buffer.from(JSON.stringify({ clips: [{ start: 1700000000, duration: 60, event: false }], partial: false })); }' +
+        'if (operation === "catalog") { if (existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-catalog')))} + ')) throw new DeviceError("deviceAuthentication"); if (existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-archive')))} + ')) throw new DeviceError("archiveCardMissing"); return Buffer.from(JSON.stringify({ clips: [{ start: 1700000000, duration: 60, event: false }], partial: false })); }' +
         'if (operation === "locate") return Buffer.from(JSON.stringify({ host: "not-a-private-address" }));' +
         'if (operation === "xiaomiStatus") return Buffer.from(JSON.stringify({ accounts: 0 }));' +
         'if (operation === "xiaomiDiscovery") return Buffer.from(JSON.stringify({ refreshedAccounts: 1, matchedChannels: 1 }));' +
@@ -420,6 +420,19 @@ test(
     assert.equal(skipped.status, 'deferred');
     assert.equal(skipped.addressChanged, false);
     assert.ok(skipped.retryInMs > 0 && skipped.retryInMs <= 60000);
+
+    // The camera answered and its card did not: a result for this lens, which holds back no other connection.
+    await writeFile(join(data, 'reject-archive'), '');
+    const noCard = await warm();
+    assert.equal(noCard.status, 'deferred');
+    assert.equal(noCard.reason, undefined);
+    assert.equal(noCard.failure, 'archiveCardMissing');
+    assert.equal(noCard.lastRefresh, 'failed');
+    assert.ok(noCard.retryInMs > 10000);
+    const cardError = (await json('/health')).device.recentErrors.at(-1);
+    assert.deepEqual([cardError.code, cardError.operation], ['archiveCardMissing', 'catalog-warmup']);
+    const again = await warm();
+    assert.deepEqual([again.status, again.reason, again.failure], ['deferred', undefined, undefined]);
 
     await writeFile(join(data, 'reject-catalog'), '');
     const failedWarm = await warm();

@@ -141,6 +141,17 @@ function supportsAction(target: CameraTarget, action: string, review: boolean) {
   return target.recordings;
 }
 
+/** Failures of the connection itself: another lens of the same camera would meet them too. */
+const connectionFailures = new Set([
+  'deviceAuthentication',
+  'deviceAuthResponse',
+  'profileSignIn',
+  'profileUnavailable',
+  'transport',
+  'addressConflict',
+  'cameraUnavailable',
+]);
+
 export function createDeviceRoutes({
   occupancy: { sessions, shared, exclusive, waitCamera, prepareControl, releaseControl },
   addressing: { addresses, attempts: addressAttempts, locate, prepareTarget },
@@ -300,21 +311,11 @@ export function createDeviceRoutes({
         if (!abort.signal.aborted) json(result);
       } catch (error) {
         if (abort.signal.aborted) return;
-        const code = error instanceof DeviceError ? error.message : undefined;
         // A background failure is an advisory result, not a successful
         // refresh. Preserve it in health and advertise the real cooldown.
-        if (
-          ![
-            'deviceAuthentication',
-            'deviceAuthResponse',
-            'profileSignIn',
-            'profileUnavailable',
-            'transport',
-            'addressConflict',
-            'cameraUnavailable',
-          ].includes(code ?? '')
-        )
-          throw error;
+        // The caller's own mistakes and unexpected errors stay errors.
+        if (!(error instanceof DeviceError) || error.status < 500) throw error;
+        const code = error.message;
         rememberError(error, abort.signal, target, 'catalog-warmup', id);
         const key = recordingIndexKey(target, revision);
         const retryAt = Math.max(
@@ -326,7 +327,8 @@ export function createDeviceRoutes({
         if (!abort.signal.aborted)
           json({
             ...catalogs.attempt(key, current, 'deferred', retryAt),
-            reason: 'connectionCooldown',
+            // Without a connection every lens of the camera waits; a card that cannot be read delays only itself.
+            ...(connectionFailures.has(code) && { reason: 'connectionCooldown' }),
             failure: code,
           });
       }
