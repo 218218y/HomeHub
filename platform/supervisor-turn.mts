@@ -19,18 +19,27 @@ export interface TurnPlan {
 
 // Longer than any step takes when it still works, a slow start of a component included.
 const longestWait = 300_000;
+// A wait that ends later than this was not a wait: the computer slept, or the whole process stood still.
+const suspended = 1_000;
 
 export class SupervisorTurn {
   readonly #plan: TurnPlan;
   readonly #incidents: Pick<Incidents, 'watch' | 'failed'>;
   readonly #longestWait: number;
+  readonly #clock: () => number;
   readonly #running = new Set<string>();
   #recoveryDone = false;
 
-  constructor(plan: TurnPlan, incidents: Pick<Incidents, 'watch' | 'failed'>, wait = longestWait) {
+  constructor(
+    plan: TurnPlan,
+    incidents: Pick<Incidents, 'watch' | 'failed'>,
+    wait = longestWait,
+    clock: () => number = () => performance.now(),
+  ) {
     this.#plan = plan;
     this.#incidents = incidents;
     this.#longestWait = wait;
+    this.#clock = clock;
   }
 
   get recoveryDone(): boolean {
@@ -80,11 +89,17 @@ export class SupervisorTurn {
     const attempt = this.#incidents.watch('system', action, run).finally(() => this.#running.delete(name));
     let timer: NodeJS.Timeout | undefined;
     const stuck = new Promise<false>(resolve => {
-      timer = setTimeout(() => {
-        this.#incidents.failed('system', action, new Error(name + ' has not finished and is no longer waited for'));
-        resolve(false);
-      }, this.#longestWait);
-      timer.unref();
+      const arm = () => {
+        const asked = this.#clock();
+        timer = setTimeout(() => {
+          // The step could not run either while the computer slept, so it gets a whole wait again.
+          if (this.#clock() - asked - this.#longestWait > suspended) return arm();
+          this.#incidents.failed('system', action, new Error(name + ' has not finished and is no longer waited for'));
+          resolve(false);
+        }, this.#longestWait);
+        timer.unref();
+      };
+      arm();
     });
     try {
       return await Promise.race([attempt, stuck]);

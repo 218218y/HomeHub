@@ -42,6 +42,7 @@ function fixture(changes = {}) {
       () => state.now,
     ),
     state.wait,
+    state.clock,
   );
   return { turn, state, calls, failed, recovered };
 }
@@ -153,6 +154,25 @@ test('a step that never ends is reported, left behind and not started again', as
   calls.length = 0;
   await turn.run();
   assert.deepEqual(calls, ['gateway', ...ordinary]);
+});
+
+test('a step that was interrupted by the sleep of the computer is not reported as stuck', async () => {
+  let finish;
+  let readings = 0;
+  const { turn, calls, failed } = fixture({
+    wait: 20,
+    // The first wait seems to take ten minutes. The step ends as soon as a new wait begins.
+    clock: () => {
+      if (!finish) return 0;
+      if (++readings === 3) finish();
+      return readings === 1 ? 0 : 600_000;
+    },
+    run: name => (name === 'schedules' ? new Promise(resolve => (finish = resolve)) : undefined),
+  });
+  await turn.run();
+  assert.deepEqual(failed, []);
+  assert.ok(readings >= 3);
+  assert.deepEqual(calls, ['gateway', 'recovery', ...ordinary]);
 });
 
 test('no component is touched while recovery never ends', async () => {
