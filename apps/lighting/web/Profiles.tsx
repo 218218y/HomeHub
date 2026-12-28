@@ -1,3 +1,4 @@
+import { CardActions } from '../../../shared/ui/react/device-screens.tsx';
 import { StatusLine } from '../../../shared/ui/react/StatusLine.tsx';
 import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
 import type { Action, Overview, Profile } from './contracts.ts';
@@ -155,32 +156,5 @@ export function Profiles({
       </div>
       {confirmation}
     </section>
-  );
-}
-
-/** What can be done with a saved profile or schedule. */
-export function CardActions({
-  disabled,
-  edit,
-  copy,
-  remove,
-}: {
-  disabled: boolean;
-  edit: () => void;
-  copy: () => void;
-  remove: () => void;
-}) {
-  return (
-    <>
-      <button className="key" disabled={disabled} aria-label="ערוך" title="ערוך" onClick={edit}>
-        <Icon name="edit" />
-      </button>
-      <button className="key" disabled={disabled} aria-label="שכפל" title="שכפל" onClick={copy}>
-        <Icon name="copy" />
-      </button>
-      <button className="key danger" disabled={disabled} aria-label="מחק" title="מחק" onClick={remove}>
-        <Icon name="remove" />
-      </button>
-    </>
   );
 }

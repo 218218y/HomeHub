@@ -1,4 +1,5 @@
-import { WeekdayPicker, weekOrder, weekdayNames } from '../../../shared/ui/react/WeekdayPicker.tsx';
+import { WeekdayPicker } from '../../../shared/ui/react/WeekdayPicker.tsx';
+import { weekOrder, weekdayNames } from '../../../shared/ui/react/week.ts';
 import { useCallback, useState } from 'react';
 import { array, bool, decode, num, object, str } from '../../../shared/ui/react/device-client.ts';
 import { useOperation } from '../../../shared/ui/react/device-ui.tsx';

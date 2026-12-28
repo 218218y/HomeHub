@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react';
 import { HomeShortcutSettings } from '../../../shared/ui/react/HomeShortcuts.tsx';
 import { downloadJson, jsonObject } from '../../../shared/ui/react/device-client.ts';
+import { Section } from '../../../shared/ui/react/device-screens.tsx';
 import type { useOperation } from '../../../shared/ui/react/device-ui.tsx';
 import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
 import { api, result } from './contracts.ts';
@@ -16,13 +16,6 @@ type Props = {
   operation: ReturnType<typeof useOperation>;
   mutate: (path: string, method: string, body: unknown, feedback: string) => Promise<unknown>;
 };
-
-const Section = ({ title, children }: { title: string; children: ReactNode }) => (
-  <section className="panel setting" aria-label={title}>
-    <h3>{title}</h3>
-    {children}
-  </section>
-);
 
 export function Settings(props: Props) {
   const { data, viewOnly, liveUnavailable, operation } = props;

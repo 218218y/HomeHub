@@ -18,7 +18,10 @@ import {
   toneColor,
   valueAt,
 } from '../apps/lighting/web/light.ts';
-import { nearTime, scheduleLight } from '../apps/lighting/web/schedule-action.ts';
+import { scheduleLight } from '../apps/lighting/web/schedule-action.ts';
+import { lengthText, remainingText } from '../apps/switcher/web/words.ts';
+import { daysText, houseTime, inLines, lengthOf, overlaps, partsOf } from '../apps/switcher/web/schedule-plan.ts';
+import { nearTime } from '../shared/ui/react/near-time.ts';
 import { withoutManifest } from '../platform/gateway-proxy.mts';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
@@ -235,6 +238,49 @@ test('A lamp is drawn in the colours that it reports, and a profile keeps one ki
   assert.equal(lightSummary({}), 'מצב לא ידוע');
   assert.equal(lightSummary({ main_power: false, ambient_power: false }), 'כבויה');
   assert.equal(lightSummary({ main_power: true, main_brightness: 30, ambient_power: true }), 'ראשית 30% · הילה');
+});
+
+test('A plug schedule is drawn in the week and said in words', () => {
+  assert.deepEqual([45, 60, 90, 120, 135, 240].map(lengthText), [
+    '45 דק׳',
+    'שעה',
+    'שעה וחצי',
+    'שעתיים',
+    'שעתיים ו־15 דק׳',
+    '4 שעות',
+  ]);
+  assert.equal(remainingText('00:41:12'), '42 דק׳');
+  assert.equal(remainingText('00:00:00'), undefined);
+  assert.equal(remainingText(null), undefined);
+  assert.equal(daysText([0, 1, 2, 3, 6]), 'א׳–ה׳');
+  assert.equal(daysText([5, 4]), 'ו׳–ש׳');
+  assert.equal(daysText([2, 6]), 'א׳ · ד׳');
+  // Friday evening to the morning after: one part in each of the two days.
+  const night = { start: '22:00', end: '06:00', days: [4] };
+  assert.equal(lengthOf(night), 480);
+  assert.deepEqual(partsOf(night, 4), [{ from: 22 / 24, to: 1 }]);
+  assert.deepEqual(partsOf(night, 5), [{ from: 0, to: 6 / 24 }]);
+  assert.deepEqual(partsOf(night, 6), []);
+  assert.deepEqual(partsOf({ ...night, end: '00:00' }, 5), []);
+  const existing = { ...night, id: '1', enabled: true };
+  assert.equal(overlaps({ start: '05:00', end: '07:00', days: [5] }, [existing]), true);
+  assert.equal(overlaps({ start: '06:00', end: '07:00', days: [5] }, [existing]), false);
+  assert.equal(overlaps({ start: '05:00', end: '07:00', days: [5] }, [existing], '1'), false);
+  assert.equal(overlaps({ start: '05:00', end: '07:00', days: [5] }, [{ ...existing, enabled: false }]), false);
+  // The night from Sunday to Monday passes the end of the numbers of the week.
+  const sunday = { ...existing, days: [6] };
+  assert.equal(overlaps({ start: '05:00', end: '07:00', days: [0] }, [sunday]), true);
+  const { placed, lines } = inLines([
+    { from: 0.5, to: 0.7 },
+    { from: 0, to: 0.6 },
+    { from: 0.6, to: 1 },
+  ]);
+  assert.equal(lines, 2);
+  assert.deepEqual(
+    placed.map(({ line }) => line),
+    [0, 1, 0],
+  );
+  assert.deepEqual(houseTime(Date.parse('2027-02-04T22:30:00Z')), { day: 4, passed: 30 / 1440 });
 });
 
 test('A schedule says when it runs in the words of the home, by the clock of Israel', () => {
@@ -609,30 +655,6 @@ async function exerciseLighting(page, actions) {
 }
 
 /** Names a device, deletes its schedule and restores a backup in the page as the gateway shows it. */
-async function manageSwitcher(page, actions) {
-  const button = name => page.getByRole('button', { name, exact: true });
-  await button('תזמונים').click();
-  await button('מחק').first().click();
-  await answerQuestion(page, 'למחוק את התזמון 07:30–08:00 מהמכשיר?', 'אישור');
-  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
-  assert.equal(actions.at(-1).method, 'DELETE');
-  await button('סגירה').click();
-  await button('הגדרות').click();
-  await page.getByLabel('שם לתצוגה').fill('מתג מטבח');
-  await button('שמירה').click();
-  await page.getByRole('dialog').waitFor({ state: 'hidden' });
-  assert.equal(actions.at(-1).body.alias, 'מתג מטבח');
-  await button('גיבוי ושחזור').click();
-  const saved = { version: 1, devices: [{ id: plug.id, alias: 'שם קודם', room: '', favorite: false }] };
-  await page
-    .locator('input[type=file]')
-    .setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)) });
-  await button('שחזור העדפות').click();
-  await answerQuestion(page, 'לשחזר שמות, חדרים, מועדפים והעדפות תצוגה?', 'אישור');
-  await page.getByRole('status').filter({ hasText: 'שוחזרו העדפות' }).waitFor();
-  assert.deepEqual(actions.at(-1).body, saved);
-}
-
 /** Restores the profiles and the schedules of the lamp from a file. */
 async function restoreLighting(page, actions) {
   const saved = { version: 1, profiles: [profile], schedules: lightingRules };
@@ -644,6 +666,101 @@ async function restoreLighting(page, actions) {
   assert.deepEqual(actions.at(-1).body, saved);
 }
 
+async function openSwitcher(page, tab) {
+  await page.getByRole('navigation', { name: 'מסכי Switcher' }).getByRole('button', { name: tab }).click();
+}
+async function restoreSwitcher(page, saved) {
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)) });
+}
+async function manageSwitcher(page, actions) {
+  const button = name => page.getByRole('button', { name, exact: true });
+  await openSwitcher(page, 'תזמונים');
+  await button('מחק').first().click();
+  await answerQuestion(page, 'למחוק את התזמון 07:30–08:00 מהמכשיר?', 'אישור');
+  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
+  assert.equal(actions.at(-1).method, 'DELETE');
+  await openSwitcher(page, 'הגדרות');
+  await page.getByLabel('שם לתצוגה').fill('מתג מטבח');
+  await button('שמירה').click();
+  await page.getByRole('status').filter({ hasText: 'ההגדרות נשמרו' }).waitFor();
+  assert.equal(actions.at(-1).body.alias, 'מתג מטבח');
+  const saved = { version: 1, devices: [{ id: plug.id, alias: 'שם קודם', room: '', favorite: false }] };
+  await restoreSwitcher(page, saved);
+  await answerQuestion(page, 'לשחזר שמות, חדרים, מועדפים והעדפות תצוגה?', 'אישור');
+  await page.getByRole('status').filter({ hasText: 'שוחזרו העדפות' }).waitFor();
+  assert.deepEqual(actions.at(-1).body, saved);
+}
+const crowd = {
+  ...snapshot,
+  devices: Array.from({ length: 6 }, (_, index) => ({
+    ...plug,
+    id: String(index + 1).padStart(24, '0'),
+    name: 'שקע ' + (index + 1),
+    favorite: index === 0 ? 1 : 0,
+    state: index === 1 ? 'on' : 'off',
+    watts: index === 1 ? 1200 : 0,
+  })),
+};
+/** A house with more devices than one look takes in has a search and a filter. */
+async function findSwitcher(page) {
+  const card = number => page.getByRole('heading', { name: 'שקע ' + number });
+  const search = page.getByRole('searchbox', { name: 'חיפוש מכשיר או חדר' });
+  await search.fill('שקע 3');
+  await card(1).waitFor({ state: 'hidden' });
+  await card(3).waitFor();
+  await search.fill('');
+  const filter = name => page.getByRole('group', { name: 'סינון מכשירים' }).getByRole('button', { name }).click();
+  await filter('מועדפים');
+  await card(2).waitFor({ state: 'hidden' });
+  await card(1).waitFor();
+  await filter('פעילים');
+  await card(1).waitFor({ state: 'hidden' });
+  await card(2).waitFor();
+  const now = page.getByRole('region', { name: 'עכשיו בבית' });
+  assert.match(await now.innerText(), /1,200 W[^]*1 מתוך 6 פעילים/);
+}
+async function scheduleSwitcher(page, actions, agree) {
+  const button = name => page.getByRole('button', { name, exact: true });
+  const editor = page.getByRole('heading', { name: /^(?:עריכת תזמון|תזמון חדש)$/ });
+  const save = async (start, end) => {
+    await page.getByLabel('שעת הפעלה').fill(start);
+    await page.getByLabel('שעת כיבוי').fill(end);
+    await button('שמירה במכשיר').click();
+    await editor.waitFor({ state: 'hidden' });
+  };
+  // The filter of a crowded house does not hide the only device.
+  await page
+    .getByRole('button', { name: /^תזמונים/ })
+    .last()
+    .click();
+  await page.getByText('חד־פעמי', { exact: false }).waitFor();
+  await page.getByRole('switch', { name: 'תזמון 07:30 עד 08:00' }).first().click();
+  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
+  assert.deepEqual(actions.at(-1).body, { revision, enabled: false });
+  await button('ערוך').click();
+  await save('09:10', '10:10');
+  assert.equal(actions.at(-1).method, 'PUT');
+  assert.deepEqual(actions.at(-1).body, { revision, start: '09:10', end: '10:10', days: [0] });
+  await button('תזמון חדש').click();
+  assert.equal(await button('שמירה במכשיר').isDisabled(), true);
+  await page.getByRole('group', { name: 'ימים', exact: true }).getByRole('button', { name: 'ב׳', exact: true }).click();
+  await save('11:10', '12:10');
+  assert.equal(actions.at(-1).method, 'POST');
+  assert.deepEqual(actions.at(-1).body, { revision, start: '11:10', end: '12:10', days: [0] });
+  await button('שכפל').click();
+  await page.getByLabel('שעת כיבוי').fill('08:30');
+  await page.getByText('השעות חופפות לתזמון פעיל אחר במכשיר.').waitFor();
+  await button('סגירה').click();
+  await page.getByRole('button', { name: /07:30.*מתג בדיקה/ }).click();
+  await page.getByRole('heading', { name: 'עריכת תזמון' }).waitFor();
+  await button('סגירה').click();
+  await button('מחק').first().click();
+  await agree('למחוק את התזמון 07:30–08:00 מהמכשיר?');
+  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
+  assert.equal(actions.at(-1).method, 'DELETE');
+}
 async function exerciseSwitcher(page, clients, actions) {
   const button = name => page.getByRole('button', { name, exact: true });
   // The notice of the action before stays on the page, so the new request itself is waited for.
@@ -679,82 +796,60 @@ async function exerciseSwitcher(page, clients, actions) {
     window.capturedStreams[1].error();
   }, delayed);
   assert.equal(await page.getByRole('heading', { name: 'מכשיר מחיבור ישן' }).count(), 0);
-  assert.equal(await button('⏻ הפעלה').isEnabled(), true);
+  assert.equal(await button('הפעלה').isEnabled(), true);
 
-  await button('תזמונים').click();
-  await page.getByText('חד־פעמי', { exact: false }).waitFor();
-  await page.getByRole('switch', { name: 'תזמון 07:30 עד 08:00' }).first().click();
-  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
-  assert.deepEqual(actions.at(-1).body, { revision, enabled: false });
-  await button('ערוך').click();
-  await page.getByLabel('שעת הפעלה').fill('09:10');
-  await page.getByLabel('שעת כיבוי').fill('10:10');
-  await button('שמירה במכשיר').click();
-  await agree(/^לשמור הפעלה ב־09:10 וכיבוי ב־10:10/);
-  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
-  assert.equal(actions.at(-1).method, 'PUT');
-  assert.deepEqual(actions.at(-1).body, { revision, start: '09:10', end: '10:10', days: [0] });
-  await page.getByLabel('שעת הפעלה').fill('11:10');
-  await page.getByLabel('שעת כיבוי').fill('12:10');
-  await page.getByRole('group', { name: 'ימים' }).getByRole('button', { name: 'ב׳', exact: true }).click();
-  await button('שמירה במכשיר').click();
-  await agree(/^לשמור הפעלה ב־11:10 וכיבוי ב־12:10/);
-  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
-  assert.equal(actions.at(-1).method, 'POST');
-  assert.deepEqual(actions.at(-1).body, { revision, start: '11:10', end: '12:10', days: [0] });
-  await button('מחק').first().click();
-  await agree('למחוק את התזמון 07:30–08:00 מהמכשיר?');
-  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
-  assert.equal(actions.at(-1).method, 'DELETE');
-  await button('סגירה').click();
+  await page.evaluate(value => window.capturedStreams.at(-1).message({ data: JSON.stringify(value) }), crowd);
+  await findSwitcher(page);
+  await page.evaluate(value => window.capturedStreams.at(-1).message({ data: JSON.stringify(value) }), snapshot);
+  await scheduleSwitcher(page, actions, agree);
 
-  await button('לוח תזמוני מכשירים').click();
-  await page.getByLabel('תצוגת תזמונים').selectOption('week');
-  await page.getByRole('button', { name: /07:30.*מתג בדיקה/ }).waitFor();
-  await button('סגירה').click();
-  await button('טיימר').click();
+  await openSwitcher(page, 'מכשירים');
+  await button('הפעלה ל־15 דק׳').click();
+  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
+  assert.deepEqual(actions.at(-1).body, { on: true, minutes: 15 });
+  await button('הפעלה לזמן אחר').click();
+  const timers = actions.length;
   await button('הפעלה עם טיימר').click();
-  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  while (actions.length === timers) await page.waitForTimeout(20);
   assert.deepEqual(actions.at(-1).body, { on: true, minutes: 30 });
-  await button('סגירה').click();
+  await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
   await page.getByRole('button', { name: /^כיבוי אוטומטי/ }).click();
-  await page.getByText('מוגדר בשקע', { exact: false }).waitFor();
+  await page.getByText('כרגע השקע נכבה 30 דק׳', { exact: false }).waitFor();
   await page.getByLabel('דקות מהדלקה').fill('60');
   await button('שמירה בשקע').click();
   await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
   assert.deepEqual(actions.at(-1).body, { minutes: 60, expected_seconds: 1800 });
   await button('סגירה').click();
-  await button('הגדרות').click();
+  await button('שם וחדר').click();
+  assert.equal(await page.getByLabel('שם לתצוגה').evaluate(input => input === document.activeElement), true);
   await page.getByLabel('שם לתצוגה').fill('מתג מטבח');
   await page.getByLabel('חדר', { exact: true }).fill('מטבח');
   await button('שמירה').click();
-  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await page.getByRole('status').filter({ hasText: 'ההגדרות נשמרו' }).waitFor();
   assert.deepEqual(actions.at(-1).body, { alias: 'מתג מטבח', room: 'מטבח' });
-  await button('יומן פעולות').click();
-  await page.getByRole('dialog').getByText(plug.name, { exact: false }).last().waitFor();
-  await button('סגירה').click();
-  await button('התראות (1)').click();
+
+  await openSwitcher(page, 'מכשירים');
+  await button('פעולה ממתינה לבדיקה').click();
+  await page.getByRole('listitem').filter({ hasText: plug.name }).waitFor();
+  const log = page.waitForEvent('download');
+  await button('ייצוא יומן').click();
+  assert.equal((await log).suggestedFilename(), 'switcher-history.json');
   await button('סגירה לאחר בדיקה').click();
   await agree('לסגור את ההתראה לאחר בדיקת המכשיר?');
   await page.getByRole('status').filter({ hasText: 'ההתראה נסגרה' }).waitFor();
   assert.equal(actions.at(-1).path, '/api/alerts/91');
-  await button('סגירה').click();
-  await button('אבחון חיבור').click();
-  await page.getByRole('dialog').getByText('Switcher fixture', { exact: false }).waitFor();
+
+  await openSwitcher(page, 'הגדרות');
+  await page.getByText('fixture', { exact: false }).first().waitFor();
   const diagnostics = page.waitForEvent('download');
   await button('הורדת דוח').click();
   assert.equal((await diagnostics).suggestedFilename(), 'switcher-diagnostics.json');
-  await button('סגירה').click();
-  await button('גיבוי ושחזור').click();
   const backup = page.waitForEvent('download');
   await button('הורדת גיבוי').click();
   assert.equal((await backup).suggestedFilename(), 'switcher-backup.json');
   const devices = [{ id: plug.id, alias: 'שם היסטורי', room: 'מטבח', favorite: true }];
-  const saved = { version: 1, devices, display: { theme: 'dark', filter: 'all' } };
-  await page
-    .locator('input[type=file]')
-    .setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(saved)) });
-  await button('שחזור העדפות').click();
+  await restoreSwitcher(page, { version: 1, devices, display: { theme: 'dark', filter: 'all' } });
   await agree('לשחזר שמות, חדרים, מועדפים והעדפות תצוגה?');
   await page.getByRole('status').filter({ hasText: 'שוחזרו העדפות' }).waitFor();
   assert.deepEqual(actions.at(-1).body, { version: 1, devices });
@@ -959,26 +1054,12 @@ test(
               await header.getByRole('button', { name: 'מצב בהיר' }).click();
               assert.equal(actions.length, initialActions, 'style tests must not send device commands');
             } else {
-              const search = header.getByRole('searchbox', { name: 'חיפוש מכשיר או חדר' });
-              await search.fill('לא נמצא');
-              await name.waitFor({ state: 'hidden' });
-              await search.fill('');
-              await name.waitFor();
-              await header.getByRole('button', { name: 'לוח תזמוני מכשירים' }).waitFor();
-              await header.getByRole('button', { name: 'התראות (1)' }).waitFor();
-              const summary = page.locator('.device-summary');
-              const metrics = await summary.locator('.metrics').boundingBox();
-              const filters = await summary.getByRole('group', { name: 'סינון מכשירים' }).boundingBox();
-              if (!https)
-                assert.ok(
-                  metrics.x > filters.x &&
-                    Math.abs(metrics.y + metrics.height / 2 - filters.y - filters.height / 2) < 2,
-                );
-              assert.equal(await page.getByRole('heading', { name: 'המכשירים שלי' }).count(), 0);
-              await summary.getByRole('button', { name: 'מועדפים' }).click();
-              await name.waitFor({ state: 'hidden' });
-              await summary.getByRole('button', { name: 'הכול' }).click();
-              await name.waitFor();
+              // One device needs no search. Its alert is counted on the tab of the log.
+              assert.equal(await page.getByRole('searchbox').count(), 0);
+              for (const label of ['מכשירים', 'תזמונים', 'יומן', 'הגדרות'])
+                assert.equal(await header.getByRole('button', { name: label }).locator('svg').count(), 1);
+              await header.getByLabel('1 ממתינות לבדיקה').waitFor();
+              await page.getByRole('region', { name: 'עכשיו בבית' }).getByText('הכול כבוי').waitFor();
             }
             // Both directions of the header toggle; the rest of the test runs in the light default.
             await themeButton.click();
@@ -987,7 +1068,7 @@ test(
             assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
             if (!https) {
               const action = page.getByRole('button', {
-                name: app === 'lighting' ? 'כיבוי הכול' : '⏻ הפעלה',
+                name: app === 'lighting' ? 'כיבוי הכול' : 'הפעלה',
                 exact: true,
               });
               await action.click();
@@ -1006,9 +1087,9 @@ test(
               if (app === 'lighting') await exerciseLighting(page, actions);
               else await exerciseSwitcher(page, clients, actions);
             } else {
-              await page.getByRole('button', { name: 'תזמונים', exact: true }).click();
+              await header.getByRole('button', { name: 'תזמונים', exact: true }).click();
               await page
-                .getByText(app === 'lighting' ? 'דורש שרת HomeHub פעיל' : 'התזמונים נשמרים ומופעלים במכשיר.', {
+                .getByText(app === 'lighting' ? 'דורש שרת HomeHub פעיל' : 'התזמונים נשמרים ומופעלים במכשיר', {
                   exact: false,
                 })
                 .waitFor();

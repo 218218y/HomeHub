@@ -15,7 +15,8 @@ import {
   type Rule,
   type Schedule,
 } from './api';
-import { WeekdayPicker, weekOrder, weekdayNames } from '../../../shared/ui/react/WeekdayPicker';
+import { WeekdayPicker } from '../../../shared/ui/react/WeekdayPicker';
+import { weekOrder, weekdayNames } from '../../../shared/ui/react/week';
 import { Modal } from './Controls';
 
 const kinds = { weekly: 'יומי או שבועי', once: 'חד־פעמי', range: 'טווח שעות', countdown: 'ספירה לאחור' } as const;

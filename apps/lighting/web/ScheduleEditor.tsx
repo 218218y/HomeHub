@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import { WeekdayPicker, weekOrder } from '../../../shared/ui/react/WeekdayPicker.tsx';
+import { WeekdayPicker } from '../../../shared/ui/react/WeekdayPicker.tsx';
+import { weekOrder } from '../../../shared/ui/react/week.ts';
 import type { Action, Profile, Rule, Schedule } from './contracts.ts';
 import { actions } from './light.ts';
 import { Lamp } from './Lamp.tsx';
 import { ColorPicker } from './LightFields.tsx';
-import { EditorHead } from './ProfileEditor.tsx';
+import { EditorHead } from '../../../shared/ui/react/device-screens.tsx';
 import { actionTitles, localInput, scheduleChoice, scheduleLight } from './schedule-action.ts';
 import { Track } from './Track.tsx';
 

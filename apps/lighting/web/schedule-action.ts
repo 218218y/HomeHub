@@ -29,19 +29,6 @@ export function localInput(value?: string | null) {
   return wall.replace(/\.\d+$/, '').replace(/(T\d{2}:\d{2}):00$/, '$1');
 }
 
-const dayOf = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Jerusalem', dateStyle: 'short' });
-const hourOf = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
-const dateOf = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric' });
-const weekdayOf = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', weekday: 'long' });
-
-/** When a schedule runs, as it is said: today, tomorrow, a day of this week or a date. */
-export function nearTime(time: number, now = Date.now()): string {
-  const days = Math.round((Date.parse(dayOf.format(time)) - Date.parse(dayOf.format(now))) / 86_400_000);
-  const day =
-    days === 0 ? 'היום' : days === 1 ? 'מחר' : days > 1 && days < 7 ? weekdayOf.format(time) : dateOf.format(time);
-  return day + ' ב־' + hourOf.format(time);
-}
-
 /** The name of the action in the list of the editor, or `profile:` with the profile that it applies. */
 export function scheduleChoice(rule?: Pick<Rule, 'action' | 'profile'>) {
   if (!rule) return 'off';

@@ -19,7 +19,7 @@ export const readiness = {
   'camera/cameras/': '#camera-grid .camera-card:not([data-catalog-pending])',
   'camera/cameras/recordings/': '#review-selection-message',
   'lighting/': '.connection[data-online="true"]',
-  'switcher/': '.work .device',
+  'switcher/': '.device',
   'aircare/': '.panel.air',
   'climate/': '.device-grid > *',
   'dreame/': '.map-canvas',
@@ -27,8 +27,7 @@ export const readiness = {
 // What opens the other pages and panels of an application. None of these sends anything to a device.
 export const views = {
   'lighting/': '.app-header-tabs button:not([aria-pressed="true"])',
-  'switcher/':
-    '.header-tools button, .device:first-child .quick-auto, .device:first-child .actions button:not(.primary), .footer button',
+  'switcher/': '.app-header-tabs button:not([aria-pressed="true"]), .devices > li:first-child .fact',
   'climate/': 'nav a:not([aria-current])',
   'dreame/': 'nav button:not([aria-current])',
 };
