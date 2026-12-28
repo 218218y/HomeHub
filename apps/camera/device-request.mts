@@ -2,10 +2,17 @@
 // camera within this process, bounded JSON input and the ids a browser may send.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
+import type { Writable } from 'node:stream';
 import { DeviceError } from './device-protocol.mts';
 
+/** Where an answer is written: an HTTP response, or a WebSocket that carries one (archive-socket.mts). */
+export type Reply = Writable &
+  Pick<ServerResponse, 'headersSent' | 'flushHeaders'> & {
+    writeHead: (status: number, headers?: OutgoingHttpHeaders) => unknown;
+  };
+
 export type Send = (
-  res: ServerResponse,
+  res: Reply,
   status: number,
   type?: string,
   body?: string | Buffer,

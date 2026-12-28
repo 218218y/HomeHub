@@ -163,23 +163,12 @@ async function measure() {
         timings = [];
       const reasons =
         /^(disabled|not-continuous|not-requested|scan|unframed|whole-file|invalid-end|predecessor-missing|predecessor-end|last-indexed-clip|one-second-gap|one-second-overlap|catalogue-gap|catalogue-overlap|partial-catalogue|partial-candidate|offered)$/;
-      const bodyStatistics = [];
-      const isWindow = request => {
-        const url = new URL(request.url());
-        return url.origin === origin && /\/archive\/\d+$/.test(url.pathname);
-      };
-      page.on('request', request => {
-        if (isWindow(request)) windows++;
-      });
-      page.on('websocket', socket => {
-        if (new URL(socket.url()).searchParams.get('mode') === 'archive') sessionRequests++;
-      });
-      page.on('response', response => {
-        if (!isWindow(response.request())) return;
-        if (!response.ok()) failures[response.status()] = (failures[response.status()] ?? 0) + 1;
-        const headers = response.headers();
-        if (headers['x-camera-next-window']) rollingOffers++;
-        const value = headers['x-camera-archive-decision'];
+      const completedSizes = [];
+      const answered = ({ status, headers: values }) => {
+        if (status !== 200) failures[status] = (failures[status] ?? 0) + 1;
+        const headers = new Headers(values);
+        if (headers.has('x-camera-next-window')) rollingOffers++;
+        const value = headers.get('x-camera-archive-decision');
         if (!value || value.length > 512) return;
         try {
           const record = JSON.parse(value);
@@ -199,15 +188,22 @@ async function measure() {
         } catch {
           /* Never report unvalidated headers. */
         }
-      });
-      page.on('requestfinished', request => {
-        if (isWindow(request))
-          bodyStatistics.push(
-            request.sizes().then(
-              size => size.responseBodySize,
-              () => null,
-            ),
-          );
+      };
+      page.on('websocket', socket => {
+        const mode = new URL(socket.url()).searchParams.get('mode');
+        if (mode === 'archive') sessionRequests++;
+        if (mode !== 'read') return;
+        windows++;
+        let bytes = 0;
+        socket.on('framereceived', ({ payload }) => {
+          if (typeof payload !== 'string') {
+            bytes += payload.length;
+            return;
+          }
+          const message = JSON.parse(payload);
+          if (message.type === 'answer') answered(message);
+          else if (message.type === 'end') completedSizes.push(bytes);
+        });
       });
 
       await page.addInitScript(
@@ -606,7 +602,6 @@ async function measure() {
         window.assessment = measureSourceReceipt(window.sourceReceipt);
         delete window.sourceReceipt;
       }
-      const completedSizes = (await Promise.all(bodyStatistics)).filter(Number.isFinite);
       const completedResponseBytes = completedSizes.length
         ? completedSizes.reduce((sum, bytes) => sum + bytes, 0)
         : null;

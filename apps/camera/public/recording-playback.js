@@ -71,8 +71,8 @@ export function playbackControls(player) {
   /** The viewer chose a speed. @param {number} rate */
   function chooseSpeed(rate) {
     if (rate === state.speed) return;
+    capture.interrupt();
     setSpeed(rate);
-    capture.retire();
     capture.render();
     interruptDecoderRecovery();
     if (state.continuous) state.continuousRate = rate;

@@ -74,9 +74,17 @@ export function archiveRecordingSource(deliver: (bytes: Buffer) => void, end: (r
       if (!source.init || unusable || evictedVideo > BigInt(mediaMs))
         throw new DeviceError('recordingArchiveBuffer', 409);
     },
-    start(mediaMs: number) {
-      anchor = current = BigInt(mediaMs);
+    /** Records from the shown picture on, or from an earlier `from` when the recording comes from another window. */
+    start(mediaMs: number, from = mediaMs) {
+      anchor = BigInt(from);
+      current = BigInt(mediaMs);
       flush();
+    },
+    /** The window was shown to its end, and the recording goes on in the next one. */
+    finish() {
+      if (current !== undefined) for (const { ms } of held) if (ms > current) current = ms;
+      flush();
+      anchor = current = undefined;
     },
     progress(mediaMs: number) {
       if (unusable || current === undefined) return;

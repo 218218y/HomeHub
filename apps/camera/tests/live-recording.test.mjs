@@ -219,6 +219,64 @@ test('archive recording writes only the observed prefix of a read-ahead window',
     }
   }));
 
+test('a recording goes on from one archive window to the next on one timeline', async () =>
+  inDirectory(async directory => {
+    const manager = liveRecordings(directory);
+    const window = () => {
+      const source = archiveRecordingSource(
+        bytes => manager.receive(source.generation, bytes),
+        reason => manager.end(source.generation, reason),
+      );
+      source.receive('F', Buffer.from('video/mp4; codecs="avc1.42E01E"'));
+      source.receive('M', init());
+      return source;
+    };
+    const video = (source, frame, nal) => source.receive('M', fragment(1, frame * 9000, 9000, avc(nal)));
+    const audio = (source, dts) => source.receive('M', fragment(2, dts, 4800, Buffer.from([1])));
+    const first = window();
+    video(first, 0, 0x65);
+    audio(first, 0);
+    video(first, 1, 0x41);
+    audio(first, 4800);
+    const before = { ...owner, generation: first.generation };
+    manager.start('joined', before, first.init, true);
+    first.start(0, -1);
+
+    const second = window();
+    // What the camera sends before its keyframe cannot be shown after another window.
+    video(second, 0, 0x41);
+    audio(second, 0);
+    video(second, 1, 0x65);
+    audio(second, 4800);
+    video(second, 2, 0x41);
+    first.finish();
+    const after = { ...owner, generation: second.generation };
+    const other = recordingInit(init('hev1'));
+    assert.throws(() => manager.follow('joined', before, second.generation, other), {
+      message: 'recordingSourceChanged',
+    });
+    assert.equal(manager.follow('joined', before, second.generation, second.init).state, 'recording');
+    second.start(0, -1);
+    second.progress(200);
+    // The window that ended has nothing to say about this recording any more.
+    manager.end(first.generation, 'recordingArchiveInterrupted');
+    assert.throws(() => manager.status('joined', before), { message: 'recordingNotFound' });
+    manager.stop('joined', after);
+    await manager.drain();
+    const status = manager.status('joined', after);
+    assert.equal(status.state, 'ready');
+    assert.equal(status.durationMs, 400);
+    const { file } = await manager.download(manager.ticket('joined', after));
+    try {
+      const written = parts(await file.readFile()).map(({ id, dts }) => [id, Number(dts)]);
+      const track = wanted => written.filter(([id]) => id === wanted).map(([, dts]) => dts);
+      assert.deepEqual(track(1), [0, 9000, 18000, 27000]);
+      assert.deepEqual(track(2), [0, 4800, 9600]);
+    } finally {
+      await file.close();
+    }
+  }));
+
 test('stop seals video immediately and accepts late audio only inside the sealed timeline', async () =>
   inDirectory(async directory => {
     const manager = liveRecordings(directory);

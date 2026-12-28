@@ -1,9 +1,10 @@
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
 import { addAbortListener } from 'node:events';
-import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
+import type { IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 import type { archiveFiles, ArchiveEntry, ArchiveReport } from './archive-files.mts';
 import { DeviceError, videoType } from './device-protocol.mts';
+import type { Reply } from './device-request.mts';
 import { timeZone, type Clip, type RecordingIndex } from './recording-catalog.mts';
 
 type Run = ReturnType<typeof archiveRun>;
@@ -26,7 +27,7 @@ interface FormatOptions {
 
 // A write callback follows the bytes, including when HTTP flushes a corked
 // write without emitting drain. Wait for that callback or a closed sink.
-function writeFrame(res: ServerResponse, bytes: Buffer, signal?: AbortSignal) {
+function writeFrame(res: Reply, bytes: Buffer, signal?: AbortSignal) {
   signal?.throwIfAborted();
   if (res.destroyed || res.writableEnded) throw new DeviceError('cameraUnavailable');
   return new Promise<void>((resolve, reject) => {
@@ -47,7 +48,7 @@ function writeFrame(res: ServerResponse, bytes: Buffer, signal?: AbortSignal) {
   });
 }
 
-export function archiveOutput(res: ServerResponse, headers: OutgoingHttpHeaders, framed: boolean, receipt: boolean) {
+export function archiveOutput(res: Reply, headers: OutgoingHttpHeaders, framed: boolean, receipt: boolean) {
   let offset = '0';
   let format: string | undefined;
   function packet(kind: string, bytes: Buffer = Buffer.alloc(0)) {
@@ -222,7 +223,7 @@ export function planArchiveWindow(
 }
 
 export async function writeMedia(
-  res: ServerResponse,
+  res: Reply,
   req: IncomingMessage,
   files: Pick<ReturnType<typeof archiveFiles>, 'read'>,
   entry: ArchiveEntry,
@@ -244,7 +245,8 @@ export async function writeMedia(
       from = Math.max(entry.bytes - Number(match[2]), 0);
     } else from = entry.bytes;
     if (from >= entry.bytes || to < from) {
-      res.writeHead(416, { ...headers, 'Content-Range': 'bytes */' + entry.bytes }).end();
+      res.writeHead(416, { ...headers, 'Content-Range': 'bytes */' + entry.bytes });
+      res.end();
       return;
     }
   }

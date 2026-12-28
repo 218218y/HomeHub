@@ -5,12 +5,7 @@ import { claimArchives } from './archive-presence.js';
 import { archiveHours, localInstants, localParts } from './archive-timeline.js';
 import { emptyWorkspace } from './archive-view.js';
 import { catalogNotice } from './camera-http.js';
-import {
-  createInventoryReader,
-  initialRecordingSelection,
-  recordingSelectionBlock,
-  recordingSelectionLimit,
-} from './camera-inventory.js';
+import { createInventoryReader, initialRecordingSelection, recordingSelectionBlock } from './camera-inventory.js';
 import { mayControl } from './camera-role.js';
 import { mountRecordingsPage, mountReviewTile } from './camera-shell.js';
 import * as runtime from './runtime.js';
@@ -465,16 +460,15 @@ function updatePicker() {
     const room = camera.room || '';
     const members = rooms.get(room) ?? [];
     rooms.set(room, members);
-    const blocked = recordingSelectionBlock(selected, camera);
     const unavailable =
-      blocked === 'physical'
-        ? 'אפשר לצפות בעדשה אחת מכל מצלמה פיזית'
-        : blocked === 'limit'
-          ? 'אפשר לבחור עד ' + recordingSelectionLimit + ' מצלמות'
-          : undefined;
+      recordingSelectionBlock(selected, camera) === 'physical' ? 'אפשר לצפות בעדשה אחת מכל מצלמה פיזית' : undefined;
     members.push({ id, name: cameraName(camera), checked: tiles.has(id), unavailable });
   }
-  page.update({ rooms: [...rooms].map(([name, cameras]) => ({ name, cameras })), count: tiles.size });
+  page.update({
+    rooms: [...rooms].map(([name, cameras]) => ({ name, cameras })),
+    count: tiles.size,
+    ...(!tiles.size && { position: undefined }),
+  });
   paintToolbar();
 }
 
@@ -614,9 +608,11 @@ async function load() {
           tile.native.enable(!multi() && tile.camera.features?.archiveLocalPilot === true);
         }
         const requested = Number(query.get('at'));
-        setInstant(validInstant(requested) ? requested : Math.floor(Date.now() / 1000));
-        updatePicker();
+        if (validInstant(requested)) lastRequested = requested;
+        setInstant(lastRequested ?? Math.floor(Date.now() / 1000));
         inventoryReady = true;
+        updatePicker();
+        if (!tiles.size) page.update({ pickerOpen: true });
         say('');
         if (validInstant(requested)) void seekAll(requested);
         else for (const tile of tiles.values()) void tile.archive.load();

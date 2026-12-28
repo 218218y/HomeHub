@@ -26,7 +26,7 @@ type ReviewView = {
   /** Several cameras play on one clock. */
   transport: 'paused' | 'playing' | undefined;
   sidebar: boolean;
-  /** Whether the list of cameras starts open. After that the person opens and closes it. */
+  /** Whether the list of cameras is open when the page is drawn, or when nothing is chosen. The person opens and closes it. */
   pickerOpen: boolean;
   rooms: Room[];
   /** How many cameras are watched. */
@@ -113,7 +113,16 @@ function RecordingsPage(view: ReviewView) {
           <Toolbar view={view} />
         </div>
         <div className="review-layout">
-          <div className="review-grid" role="group" aria-label="חלוניות הקלטה" data-multiple={view.count > 1} />
+          <div className="review-stage">
+            {view.rooms.length > 0 && !view.count && <NothingChosen />}
+            <div
+              className="review-grid"
+              role="group"
+              aria-label="חלוניות הקלטה"
+              data-multiple={view.count > 1}
+              data-many={flag(view.count > 4)}
+            />
+          </div>
           <aside
             className="review-navigation"
             id="review-navigation"
@@ -151,6 +160,16 @@ function RecordingsPage(view: ReviewView) {
         </div>
       </main>
     </>
+  );
+}
+
+function NothingChosen() {
+  return (
+    <div className="review-empty">
+      <Icon name="sd-card" />
+      <h2>אילו מצלמות להציג?</h2>
+      <p>סמנו ברשימה מצלמה אחת או יותר. מצלמות שנבחרו יחד מתנגנות באותה שעה.</p>
+    </div>
   );
 }
 
@@ -200,7 +219,9 @@ function CameraPicker({ view: { rooms, count, pickerOpen, actions } }: { view: R
     <details className="review-camera-picker" open={pickerOpen}>
       <summary>
         <span>מצלמות</span>
-        <span id="review-camera-count">{actions && (count ? count + ' נבחרו' : 'בחרו מצלמות')}</span>
+        <span id="review-camera-count">
+          {actions && (!count ? 'בחרו מצלמות' : count === 1 ? 'אחת נבחרה' : count + ' נבחרו')}
+        </span>
         <Icon name="chevron-left" />
       </summary>
       <div id="review-camera" role="group" aria-label="מצלמות לצפייה">
@@ -222,7 +243,7 @@ function CameraPicker({ view: { rooms, count, pickerOpen, actions } }: { view: R
           </fieldset>
         ))}
       </div>
-      <p className="review-camera-limit">עד חמש מצלמות, עדשה אחת מכל מצלמה</p>
+      <p className="review-camera-limit">אפשר לבחור כמה מצלמות, עדשה אחת מכל מצלמה</p>
     </details>
   );
 }

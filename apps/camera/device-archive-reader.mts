@@ -1,6 +1,6 @@
 // Reads one recording from the camera, through the viewer's open session or a short one of its own, and keeps what was
 // read when it proves complete.
-import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
+import type { IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 import {
   archiveReport,
   coversClip,
@@ -14,7 +14,7 @@ import type { backgroundConnectionRecovery } from './connection-recovery.mts';
 import { type CameraTarget, type Inventory } from './device-inventory.mts';
 import { DeviceError } from './device-protocol.mts';
 import type { createRecordingRoutes } from './device-recording-routes.mts';
-import { type Send } from './device-request.mts';
+import type { Reply, Send } from './device-request.mts';
 import { bindDeviceSession, type ViewingSession } from './device-session.mts';
 import { startTool } from './device-tool.mts';
 import type { idleCatalog } from './idle-catalog.mts';
@@ -58,7 +58,7 @@ export interface PlayOptions {
 }
 export interface ArchiveRequest {
   req: IncomingMessage;
-  res: ServerResponse;
+  res: Reply;
   url: URL;
   abort: AbortController;
   id: string;

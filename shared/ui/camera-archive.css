@@ -379,14 +379,14 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 }
 
 /* Archive transport is inline outside the picture, but floats in fullscreen
-   and in the embedded camera viewer. Only picture overlays auto-hide as a group;
-   the inline capture action follows the same inactivity policy independently. */
-:is(.camera-card, .review-video, .archive-playback):not(.archive-playback-active):not(:has(.recording-controls :focus-visible, .recording-controls :popover-open, .recording-controls button:active, .archive-screen :focus-visible, .archive-screen button:active)) :is(.archive-screen > .zoom-reset, .archive-screen:has(video:not([hidden])) > .archive-fullscreen, .recording-capture),
+   and in the embedded camera viewer. Only what lies over the picture hides when
+   nothing moves. */
+:is(.camera-card, .review-video, .archive-playback):not(.archive-playback-active):not(:has(.recording-controls :focus-visible, .recording-controls :popover-open, .recording-controls button:active, .archive-screen :focus-visible, .archive-screen button:active)) :is(.archive-screen > .zoom-reset, .archive-screen:has(video:not([hidden])) > .archive-fullscreen),
 :is(.camera-card, .viewer-fullscreen):not(.archive-playback-active):not(:has(.recording-controls :focus-visible, .recording-controls :popover-open, .recording-controls button:active, .archive-screen :focus-visible, .archive-screen button:active)) > .recording-controls {
   opacity: 0; pointer-events: none;
 }
 :is(.camera-card, .viewer-fullscreen):not(.archive-playback-active):not(:has(.recording-controls :focus-visible, .recording-controls :popover-open, .recording-controls button:active, .archive-screen :focus-visible, .archive-screen button:active)) > .recording-controls :is(button, input, .recording-side-controls) { pointer-events: none; }
-.archive-screen > :is(.zoom-reset, .archive-fullscreen), .recording-capture,
+.archive-screen > :is(.zoom-reset, .archive-fullscreen),
 :is(.camera-card, .viewer-fullscreen) > .recording-controls { transition: opacity .16s ease; }
 
 /* Event snapshots are original cloud images; never crop or stretch them. */

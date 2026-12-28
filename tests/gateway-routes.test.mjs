@@ -44,7 +44,9 @@ const routes = {
         'GET ' + cameraDevice + 'power',
         'GET ' + cameraDevice + 'settings',
         'PATCH /api/cameras/{camera}/presentation',
-        ['start', 'stop', 'status', 'ticket', 'release'].map(action => 'POST /api/live-recordings/{camera}/' + action),
+        ['start', 'follow', 'stop', 'status', 'ticket', 'release'].map(
+          action => 'POST /api/live-recordings/{camera}/' + action,
+        ),
         'GET /api/live-recordings/download/{ticket}',
         'GET /api/cameras/{camera}/live-network',
         // Xiaomi account credentials and imports.

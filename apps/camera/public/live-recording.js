@@ -125,10 +125,12 @@ export function bindMediaRecording(
   let downloadRequest;
   /** @type {{request: Operation, result: Promise<void>} | undefined} */
   let stopping;
+  /** The recording moves to another source. @type {Promise<void> | undefined} */
+  let moving;
 
   /**
-   * @param {'start' | 'status' | 'stop' | 'ticket'} action
-   * @param {Operation} request
+   * @param {'start' | 'follow' | 'status' | 'stop' | 'ticket'} action
+   * @param {Operation & {previous?: string}} request
    */
   async function call(action, request, keepalive = false) {
     const { camera, ...body } = request;
@@ -237,13 +239,18 @@ export function bindMediaRecording(
       async () => {
         const request = operation;
         if (!request) return;
+        const { generation } = request;
+        // While the recording moves, neither of its sources answers for it.
+        const settled = () => !moving && request.generation === generation;
         try {
+          await moving;
           const next = await call('status', presented(request));
           if (operation !== request || closed || pending) return;
+          if (!settled()) return schedule();
           error = undefined;
           accept(next);
         } catch (issue) {
-          if (operation === request && !closed) error = /** @type {Error} */ (issue).message;
+          if (operation === request && !closed && settled()) error = /** @type {Error} */ (issue).message;
         }
         if (operation === request && !closed) {
           render();
@@ -261,7 +268,7 @@ export function bindMediaRecording(
     /** @type {{request: Operation, result: Promise<void>}} */
     const current = {
       request,
-      result: call('stop', presented(request), true)
+      result: (moving ? moving.then(() => call('stop', request, true)) : call('stop', presented(request), true))
         .then(next => {
           if (operation === request) accept(next);
         })
@@ -278,6 +285,26 @@ export function bindMediaRecording(
     };
     stopping = current;
     return current.result;
+  }
+
+  /** The same picture goes on from another source, and the recording with it. */
+  function follow() {
+    const next = source();
+    const request = operation;
+    if (closed || !next || !request || pending || moving || stopping?.request === request) return void stop();
+    if (!working.has(snapshot?.state)) return;
+    const { generation, mediaMs } = next;
+    const current = call('follow', { ...request, previous: request.generation, generation, mediaMs })
+      .then(receipt => {
+        Object.assign(request, { generation, mediaMs });
+        if (operation === request) accept(receipt);
+      })
+      // What was recorded until now is kept.
+      .catch(() => void stop())
+      .finally(() => {
+        if (moving === current) moving = undefined;
+      });
+    moving = current;
   }
 
   /** The person pressed the recording button: a recording starts, or the present one ends. */
@@ -333,6 +360,11 @@ export function bindMediaRecording(
     press,
     download,
     stop,
+    follow,
+    /** Whether something is recorded now. */
+    get active() {
+      return pending || working.has(snapshot?.state);
+    },
     suspend() {
       closed = true;
       clearTimeout(timer);

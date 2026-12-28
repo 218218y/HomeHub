@@ -119,7 +119,7 @@ export function playerSeek(player) {
     );
     if (!covered && (state.streamFinished || !buffered.length || target < end || target > end + 2 / state.mediaSpeed))
       return false;
-    capture.retire();
+    capture.interrupt();
     clearTimeout(state.waitingTimer);
     clearTimeout(state.decoderRecovery?.timer);
     state.sourceGap = state.decoderRecovery = undefined;
@@ -143,6 +143,8 @@ export function playerSeek(player) {
   function catchUp(at) {
     if (
       state.held ||
+      // The jump would cut what is being recorded.
+      capture.recording ||
       !state.wantsPlay ||
       !state.readyToPlay ||
       !state.clip ||

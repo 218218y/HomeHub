@@ -12,9 +12,11 @@ import { dataDirectory } from './runtime-paths.mts';
 import { runTool, startTool, stopWorkers, type ToolOperation } from './device-tool.mts';
 import { cameraEnrollment } from './camera-enrollment.mts';
 import { nextXiaomiAccount } from './camera-account-freshness.mts';
+import { archiveAddress, serveArchiveSocket } from './archive-socket.mts';
 import { leaseCheckMs, serveLiveSocket } from './live-socket.mts';
 import { observeGo2rtcMse } from './go2rtc-recording.mts';
 import { DeviceError } from './device-protocol.mts';
+import type { Reply } from './device-request.mts';
 import { liveNetworkCheck } from './live-network.mts';
 import { cameraPresentation, presentationInput, saveCameraPresentation } from './camera-presentation.mts';
 import { managedShutdown, preflight } from './managed-http.mts';
@@ -206,7 +208,7 @@ async function accountRequest(req: IncomingMessage, res: ServerResponse, url: UR
 }
 
 function send(
-  res: ServerResponse,
+  res: Reply,
   status: number,
   type = 'text/plain',
   content: string | Buffer = '',
@@ -560,6 +562,13 @@ server.on('upgrade', async (req, socket, head) => {
     (tab !== null && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(tab))
   ) {
     return rejectUpgrade(socket, '400 Bad Request');
+  }
+
+  if (url.searchParams.get('mode') === 'read') {
+    const recording = archiveAddress(url);
+    if (!recording) return rejectUpgrade(socket, '400 Bad Request');
+    await serveArchiveSocket(req, socket as Socket, head, key, recording, deviceService.handle);
+    return;
   }
 
   if (url.searchParams.has('mode')) {

@@ -1,6 +1,7 @@
 // The recording player: the picture, what its buttons do, and moving to a chosen moment. Reading from the camera,
 // recovery and recording are parts of their own, joined here around one state. The page draws the buttons and texts.
 import { archiveSeekOffset } from './archive-scan-buffer.js';
+import { archiveSocketFetch } from './archive-socket.js';
 import { attachZoom } from './video-zoom.js';
 import { archiveCapture } from './recording-capture.js';
 import { bindPlayerEvents } from './recording-events.js';
@@ -36,7 +37,7 @@ function playerStatus(show) {
  *   onEnded?: (boundary: import('./archive-coverage.js').Boundary) => boolean,
  *   onReady?: (() => void) | undefined, onFailure?: (message: string | null) => void,
  *   onReadStalled?: (at: number, options: {timedOut: boolean}) => boolean, onTogglePlayback?: (() => void) | undefined,
- *   signal?: AbortSignal, fetcher?: typeof fetch, firstFrameDeadlineMs?: number
+ *   signal?: AbortSignal, fetcher?: import('./recording-source.js').ReadRecording, firstFrameDeadlineMs?: number
  * }} options `screen` has the video. With `recordAudio`, what is watched can be recorded, with sound when it says so.
  */
 export function recordingPlayer({
@@ -54,7 +55,7 @@ export function recordingPlayer({
   onReadStalled = () => false,
   onTogglePlayback = undefined,
   signal,
-  fetcher = fetch,
+  fetcher = archiveSocketFetch(mount),
   firstFrameDeadlineMs = 18000,
 }) {
   const lifetime = new AbortController();
@@ -181,7 +182,7 @@ export function recordingPlayer({
       'visibilitychange',
       () => {
         if (document.hidden) {
-          capture.retire();
+          capture.interrupt();
           if (state.sourceGap) state.sourceGap.interrupted = true;
           if (state.decoderRecovery) {
             state.wantsPlay = false;

@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { existsSync } = require('node:fs');
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
+const { routeRecordings } = require('./archive-channel.cjs');
 
 const origin = 'http://127.0.0.1:' + (process.env.CAMERA_HUB_PORT || 38737);
 const browserPath =
@@ -85,9 +86,7 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
           },
         });
       });
-      await page.route(/\/archive\/\d+(?:\?|$)/, async route =>
-        route.fulfill({ status: 409, json: { error: 'cameraInUse' } }),
-      );
+      await routeRecordings(page, route => route.fulfill({ status: 409, json: { error: 'cameraInUse' } }));
     }
 
     await page.goto(origin + '/cameras/');
@@ -265,12 +264,13 @@ const motorCamera = Number(process.env.CAMERA_MOTOR_TEST || 0);
       await dialog.locator('.archive-list button').nth(1).click();
       const last = dialog.locator('.archive-list button').nth(2);
       const start = await last.getAttribute('data-start');
-      const requested = page.waitForResponse(response =>
-        new URL(response.url()).pathname.endsWith('/archive/' + start),
-      );
+      const requested = page.waitForEvent('websocket', socket => {
+        const { searchParams } = new URL(socket.url());
+        return searchParams.get('mode') === 'read' && searchParams.get('start') === start;
+      });
       await last.click();
       await dialog.locator('.archive-clip-play').click();
-      assert.equal((await requested).status(), 200);
+      await requested;
       await page.waitForFunction(() => document.querySelector('.archive-screen video').currentTime > 1, null, {
         timeout: 25000,
       });

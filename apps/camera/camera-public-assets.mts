@@ -19,6 +19,7 @@ export const cameraPublicAssets = Object.freeze([
   'archive-reading.js',
   'archive-requests.js',
   'archive-scan-buffer.js',
+  'archive-socket.js',
   'archive-stream.js',
   'archive-timeline-model.js',
   'archive-timeline.js',

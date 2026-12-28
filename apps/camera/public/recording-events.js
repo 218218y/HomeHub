@@ -114,12 +114,13 @@ export function bindPlayerEvents(player) {
   // Reports where viewing ended. An end that was not shown on the screen is not a verified one.
   function ended() {
     if (!video.ended || !state.clip) return;
-    capture.retire();
     const at = player.stoppedAt();
+    capture.carry(at);
     if (state.interrupted) {
       state.interrupted = false;
       state.retryAt ??= at;
       if (state.retryAt !== undefined && onReadStalled(state.retryAt, { timedOut: false })) return;
+      capture.drop();
       state.wantsPlay = false;
       player.renderIntent();
       status.text = 'הקריאה מהכרטיס נקטעה. לחצו על נגן כדי להמשיך מאותה נקודה.';
@@ -156,6 +157,7 @@ export function bindPlayerEvents(player) {
       );
     }
     if (!result || !onEnded(result)) {
+      capture.drop();
       state.wantsPlay = false;
       player.renderIntent();
       onStopped();
@@ -163,7 +165,7 @@ export function bindPlayerEvents(player) {
   }
 
   listen('seeking', () => {
-    if (state.captureSource?.mediaMs !== undefined) capture.retire();
+    if (state.captureSource?.mediaMs !== undefined) capture.interrupt();
     if (state.sourceGap) state.sourceGap.interrupted = true;
     invalidatePresentedFrame();
   });

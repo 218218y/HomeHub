@@ -8,6 +8,7 @@ const { join } = require('node:path');
 const { createServer } = require('node:net');
 const { setTimeout: delay } = require('node:timers/promises');
 const { chromium } = require(process.env.PLAYWRIGHT_PATH || 'playwright');
+const { routeRecordings } = require('./archive-channel.cjs');
 const { exerciseEventImages } = require('./event-images.cjs');
 const { exerciseCameraSettings } = require('./camera-settings.cjs');
 const { exerciseVideoZoom } = require('./video-zoom.cjs');
@@ -29,6 +30,14 @@ async function clickTransient(page, control) {
   await page.mouse.move(box.x + box.width / 2 - 1, box.y + box.height / 2);
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await control.click();
+}
+
+// The recordings page opens without a camera: the viewer marks what to watch.
+async function chooseCameras(page, ...names) {
+  const picker = page.locator('.review-camera-picker');
+  await page.locator('#review-camera input').first().waitFor({ state: 'attached' });
+  if (!(await picker.evaluate(list => list.open))) await picker.locator('summary').click();
+  for (const name of names) await page.getByRole('checkbox', { name, exact: true }).check();
 }
 
 async function assertViewport(locator) {
@@ -164,7 +173,7 @@ async function startFixture() {
         },
       });
     });
-    await page.route(/\/archive\/\d+/, async route => {
+    await routeRecordings(page, async route => {
       if (route.request().method() === 'POST') {
         preparations++;
         const { searchParams } = new URL(route.request().url());
@@ -191,6 +200,7 @@ async function startFixture() {
     });
     await page.goto(origin + '/cameras/');
     await page.locator('#open-recordings').click();
+    await chooseCameras(page, 'מצלמה 1');
     await page.locator('#review-date').fill('2026-11-24');
     await page.locator('#review-time').fill('10:12:30');
     await page.locator('#review-show').click();
@@ -331,14 +341,12 @@ async function startFixture() {
     await page.locator('#review-time').fill('10:12:30');
     await page.locator('#review-show').click();
     await page.locator('.day-rail-track input[aria-valuetext="10:12:30"]').waitFor();
-    await page.locator('.review-camera-picker summary').click();
     await page.getByRole('checkbox', { name: 'מצלמה 1' }).uncheck();
     await page.getByRole('checkbox', { name: 'מצלמה 2' }).check();
     await page
       .locator('.review-video .archive-navigation-status')
       .getByText(/אין כיסוי מאומת/)
       .waitFor();
-    await page.locator('.review-camera-picker summary').click();
     const selectionQueries = [lookup, lookup + 12, lookup - 8, lookup, lookup];
     assert.deepEqual(queryTimes, selectionQueries);
     assert.equal(await personMarkers.count(), 0);
@@ -427,6 +435,7 @@ async function startFixture() {
     await exercisePointerDuringLoad(browser);
     await exerciseNearestFrame(browser);
     await exerciseMultipleCameras(browser);
+    await exerciseCarriedRecording(browser);
     await exerciseSharedHole(browser);
     await exerciseReviewRefresh(browser);
     await exerciseContinuous(browser);
@@ -495,9 +504,10 @@ async function exercisePersonDays(browser) {
         });
       },
     );
-    await page.route(/\/archive\/\d+/, route => route.fulfill({ status: 502, json: { error: 'clipMissing' } }));
+    await routeRecordings(page, route => route.fulfill({ status: 502, json: { error: 'clipMissing' } }));
     await page.goto(origin + '/cameras/');
     await page.locator('#open-recordings').click();
+    await chooseCameras(page, 'מצלמת בדיקה');
     await page.locator('#review-date').fill(days[1]);
     await page.locator('#review-time').fill('12:00:00');
     await page.locator('#review-show').click();
@@ -580,9 +590,10 @@ async function exerciseNeighbourDays(browser) {
         });
       },
     );
-    await page.route(/\/archive\/\d+/, route => route.fulfill({ status: 502, json: { error: 'clipMissing' } }));
+    await routeRecordings(page, route => route.fulfill({ status: 502, json: { error: 'clipMissing' } }));
     await page.goto(origin + '/cameras/');
     await page.locator('#open-recordings').click();
+    await chooseCameras(page, 'מצלמת בדיקה');
     await page.locator('#review-date').fill(days[0]);
     await page.locator('#review-time').fill('12:00:00');
     await page.locator('#review-show').click();
@@ -699,29 +710,18 @@ async function exerciseNearestFrame(browser) {
   const page = await browser.newPage();
   const id = '1'.repeat(24);
   const start = Date.parse('2026-11-24T10:12:30+02:00') / 1000;
-  const file = readFileSync(join(__dirname, '../../../tests/fixtures/archive-av-red.mp4')).toString('base64');
+  const file = readFileSync(join(__dirname, '../../../tests/fixtures/archive-av-red.mp4'));
   try {
-    await page.addInitScript(encoded => {
-      const request = window.fetch;
-      window.fetch = (href, options) => {
-        if (!/\/archive\/\d+\?/.test(String(href))) return request(href, options);
-        const media = Uint8Array.from(atob(encoded), value => value.charCodeAt(0));
-        const packet = new Uint8Array(media.length + 5);
-        packet[0] = 77;
-        new DataView(packet.buffer).setUint32(1, media.length);
-        packet.set(media, 5);
+    const packet = Buffer.concat([Buffer.from([77, 0, 0, 0, 0]), file]);
+    packet.writeUInt32BE(file.length, 1);
+    await routeRecordings(page, route =>
+      route.fulfill({
+        body: packet,
+        headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"' },
         // The camera is still recording into this answer: it never ends here.
-        const body = new ReadableStream({
-          start(stream) {
-            stream.enqueue(packet);
-            options.signal.addEventListener('abort', () => stream.error(options.signal.reason), { once: true });
-          },
-        });
-        return Promise.resolve(
-          new Response(body, { headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"' } }),
-        );
-      };
-    }, file);
+        open: true,
+      }),
+    );
     await page.route('**/api/cameras', route =>
       route.fulfill({
         json: { inventoryAvailable: true, cameras: [{ id, name: 'מצלמת בדיקה', features: { recordings: true } }] },
@@ -825,7 +825,7 @@ async function exerciseMultipleCameras(browser) {
         });
       },
     );
-    await page.route(/\/archive\/\d+/, async route => {
+    await routeRecordings(page, async route => {
       const request = route.request();
       const primary = request.url().includes(ids[0]);
       if (primary) {
@@ -861,16 +861,19 @@ async function exerciseMultipleCameras(browser) {
       });
     });
     await page.goto(origin + '/cameras/recordings/');
-    await page.locator('.review-camera-picker summary').click();
-    await page.getByRole('checkbox', { name: 'מצלמה 2' }).check();
-    await page.getByRole('checkbox', { name: 'מצלמה 3' }).check();
+    await page.getByRole('heading', { name: 'אילו מצלמות להציג?' }).waitFor();
+    assert.equal(await page.locator('#review-camera input:checked').count(), 0);
+    assert.equal(await page.locator('.review-video').count(), 0);
+    assert.equal(await page.locator('#review-show').isDisabled(), true);
+    await chooseCameras(page, 'מצלמה 1', 'מצלמה 2', 'מצלמה 3');
+    assert.equal(await page.locator('.review-empty').count(), 0);
     assert.equal(await page.getByRole('checkbox', { name: 'מצלמה 4' }).isDisabled(), true);
     assert.deepEqual(await page.locator('.review-tile-heading h2').allTextContents(), [
       'מצלמה 1',
       'מצלמה 2',
       'מצלמה 3',
     ]);
-    for (const number of [5, 6]) {
+    for (const number of [5, 6, 7]) {
       const id = ids[number - 1];
       const refreshed = page.waitForResponse(response => {
         const url = new URL(response.url());
@@ -880,9 +883,8 @@ async function exerciseMultipleCameras(browser) {
       await refreshed;
       assert.ok(autoRefreshes.has(id));
     }
-    assert.equal(await page.locator('.review-video').count(), 5);
-    assert.equal(await page.getByRole('checkbox', { name: 'מצלמה 7' }).isDisabled(), true);
-    for (const number of [5, 6]) await page.getByRole('checkbox', { name: 'מצלמה ' + number }).uncheck();
+    assert.equal(await page.locator('.review-video').count(), 6);
+    for (const number of [5, 6, 7]) await page.getByRole('checkbox', { name: 'מצלמה ' + number }).uncheck();
     assert.equal(requests.length, 0);
     await page.locator('#review-date').fill('2026-11-24');
     await page.locator('#review-time').fill('10:12:30');
@@ -929,19 +931,19 @@ async function exerciseMultipleCameras(browser) {
     assert.equal(await secondVideo.evaluate(video => video.paused), true);
     assert.equal(await firstVideo.evaluate(video => video.muted), false);
     assert.equal(await secondVideo.evaluate(video => video.muted), false);
+    // Recording is offered beside the days of every camera, also while the pointer rests.
     await first.locator('.archive-screen').hover({ position: { x: 60, y: 40 } });
-    const archiveCapture = first.locator('.recording-capture');
-    await page.waitForFunction(
-      control => getComputedStyle(control).opacity === '1',
-      await archiveCapture.elementHandle(),
+    await first.locator('.archive-screen .review-picture-play').waitFor();
+    await page.waitForFunction(() => !document.querySelector('.review-video.archive-playback-active'));
+    assert.deepEqual(
+      await page
+        .locator('.review-archive-dock .recording-capture')
+        .evaluateAll(controls => controls.map(control => getComputedStyle(control).opacity)),
+      ['1', '1', '1'],
     );
-    await page.waitForFunction(
-      control => getComputedStyle(control).opacity === '0' && getComputedStyle(control).pointerEvents === 'none',
-      await archiveCapture.elementHandle(),
-    );
-    await clickTransient(page, first.getByRole('button', { name: 'הקלט צפייה מהארכיון' }));
+    await first.getByRole('button', { name: 'הקלט צפייה מהארכיון' }).click();
     const downloaded = page.waitForEvent('download');
-    await clickTransient(page, first.getByRole('button', { name: 'עצור הקלטה' }));
+    await first.getByRole('button', { name: 'עצור הקלטה' }).click();
     assert.equal((await downloaded).suggestedFilename(), 'archive.mp4');
     assert.equal(archiveRequest.generation, generation);
     assert.equal(archiveRequest.audio, true);
@@ -952,8 +954,6 @@ async function exerciseMultipleCameras(browser) {
     await clickTransient(page, first.getByRole('button', { name: 'השהה', exact: true }));
     assert.equal(await firstVideo.evaluate(video => video.paused), true);
     assert.equal(await secondVideo.evaluate(video => video.paused), false);
-    const capture = first.locator('.archive-screen .recording-capture');
-    assert.equal(await capture.count(), 1);
     await clickTransient(page, first.getByRole('button', { name: 'נגן', exact: true }));
     const old = await firstVideo.elementHandle();
     await page.getByRole('button', { name: 'פתח סרגל בחירה' }).click();
@@ -989,6 +989,108 @@ async function exerciseMultipleCameras(browser) {
   } finally {
     peerMedia.resolve();
     await context.close();
+  }
+}
+
+// The player reads the card in windows. What is being recorded goes on from one window to the next.
+async function exerciseCarriedRecording(browser) {
+  const page = await browser.newPage();
+  const id = '1'.repeat(24);
+  const start = Date.parse('2026-11-24T10:12:30+02:00') / 1000;
+  const clips = [0, 2, 4].map(offset => ({ start: start + offset, duration: 2 }));
+  const sources = ['a', 'b', 'c'].map(name => name.repeat(8) + '-0000-4000-8000-000000000000');
+  const file = readFileSync(join(__dirname, '../../../tests/fixtures/archive-av-red.mp4'));
+  const packet = (kind, body = Buffer.alloc(0)) => {
+    const header = Buffer.alloc(5);
+    header.write(kind);
+    header.writeUInt32BE(body.length, 1);
+    return Buffer.concat([header, body]);
+  };
+  const actions = [];
+  try {
+    await page.route('**/api/cameras', route =>
+      route.fulfill({
+        json: {
+          inventoryAvailable: true,
+          cameras: [
+            {
+              id,
+              name: 'מצלמת בדיקה',
+              features: { recordings: true, direct: true, archiveRecording: true, group: id },
+            },
+          ],
+        },
+      }),
+    );
+    await page.routeWebSocket(archiveLease, socket => socket.send('{"type":"ready"}'));
+    await page.route(
+      url => url.pathname.endsWith('/archive'),
+      route => {
+        const at = Number(new URL(route.request().url()).searchParams.get('at'));
+        return route.fulfill({
+          json: {
+            date: '2026-11-24',
+            days: ['2026-11-24'],
+            clips,
+            catalogStatus: 'complete',
+            match: clips.find(clip => clip.start <= at && at < clip.start + clip.duration) ?? null,
+          },
+        });
+      },
+    );
+    const second = Promise.withResolvers();
+    await routeRecordings(page, async route => {
+      const from = Number(new URL(route.request().url()).pathname.split('/').at(-1));
+      const index = clips.findIndex(clip => clip.start === from);
+      if (index === 1) await second.promise;
+      const report = { start: from, speed: 1, firstMs: 0, lastMs: 1960, maxGapMs: 40, reason: 'finished' };
+      return route.fulfill({
+        body: Buffer.concat([packet('M', file), packet('A', Buffer.from(JSON.stringify(report))), packet('X')]),
+        headers: {
+          'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"',
+          'X-Camera-Recording-Source': sources[index],
+        },
+      });
+    });
+    await page.route('**/api/live-recordings/**', route => {
+      const action = new URL(route.request().url()).pathname.split('/').at(-1);
+      if (action === sources[0]) return route.fulfill({ body: file, contentType: 'video/mp4' });
+      const request = route.request().postDataJSON();
+      if (action !== 'status') actions.push([action, request]);
+      if (action === 'ticket') return route.fulfill({ json: { ticket: sources[0] } });
+      return route.fulfill({
+        json: {
+          id: request.id,
+          audio: true,
+          ...(action === 'stop' ? { state: 'ready', filename: 'archive.mp4' } : { state: 'recording' }),
+        },
+      });
+    });
+    await page.goto(origin + '/cameras/recordings/?camera=' + id + '&at=' + start);
+    await page.locator('.archive-screen video:not([hidden])').waitFor();
+    await clickTransient(page, page.getByRole('button', { name: 'הקלט צפייה מהארכיון' }));
+    await page.getByRole('button', { name: 'עצור הקלטה' }).waitFor();
+    const followed = page.waitForRequest(request => request.url().endsWith('/follow'));
+    second.resolve();
+    await followed;
+    // The viewer moves to another time, and the recording ends with what was watched.
+    const downloaded = page.waitForEvent('download');
+    await page.locator('.day-rail-track input').press('Home');
+    assert.equal((await downloaded).suggestedFilename(), 'archive.mp4');
+    const named = name => actions.filter(([action]) => action === name).map(([, request]) => request);
+    const [started] = named('start');
+    assert.equal(started.generation, sources[0]);
+    assert.equal(started.audio, true);
+    for (const [index, next] of named('follow').entries()) {
+      assert.equal(next.id, started.id);
+      assert.equal(next.previous, sources[index]);
+      assert.equal(next.generation, sources[index + 1]);
+    }
+    assert.equal(named('start').length, 1);
+    assert.equal(named('stop').length, 1);
+    assert.equal(named('stop')[0].generation, sources[named('follow').length]);
+  } finally {
+    await page.close();
   }
 }
 
@@ -1040,7 +1142,7 @@ async function exerciseSharedHole(browser) {
         });
       },
     );
-    await page.route(/\/archive\/\d+/, async route => {
+    await routeRecordings(page, async route => {
       const from = Number(new URL(route.request().url()).pathname.split('/').at(-1));
       if (from === start + 7) resumed.resolve(Date.now());
       const report = { start: from, speed: 1, firstMs: 0, lastMs: 1960, maxGapMs: 40, reason: 'finished' };
@@ -1100,7 +1202,7 @@ async function exerciseReviewRefresh(browser) {
       },
     );
     const initial = page.waitForResponse(response => response.url().includes('/archive') && response.status() === 503);
-    await page.goto(origin + '/cameras/recordings/');
+    await page.goto(origin + '/cameras/recordings/?camera=' + ids[0]);
     await initial;
     const refresh = page.getByRole('button', { name: 'רענן הקלטות', exact: true });
     await refresh.waitFor();
@@ -1110,8 +1212,7 @@ async function exerciseReviewRefresh(browser) {
     await refresh.waitFor();
     assert.ok(requests.some(r => r.id === ids[0] && r.refresh === '1' && r.date === '2026-11-24' && !r.at));
     assert.equal(await page.locator('#review-time').inputValue(), '10:12:30');
-    await page.locator('.review-camera-picker summary').click();
-    await page.getByRole('checkbox', { name: 'מצלמה 2' }).check();
+    await chooseCameras(page, 'מצלמה 2');
     const at = String(Date.parse('2026-11-24T10:12:30+02:00') / 1000);
     const failed = page.waitForResponse(response => response.url().includes('at=' + at) && response.status() === 503);
     await page.locator('#review-show').click();
@@ -1749,34 +1850,6 @@ async function exerciseContinuous(browser) {
     go2rtcAvailable: true,
     go2rtcConfigured: true,
   }));
-  await page.addInitScript(() => {
-    if (window !== top) return;
-    window.reviewSessions = 0;
-    class Lease extends EventTarget {
-      open = true;
-      constructor() {
-        super();
-        window.reviewSessions++;
-        queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: '{"type":"ready"}' })));
-      }
-      close() {
-        if (!this.open) return;
-        this.open = false;
-        window.reviewSessions--;
-        this.dispatchEvent(new Event('close'));
-      }
-    }
-    window.WebSocket = new Proxy(window.WebSocket, {
-      construct(Socket, args) {
-        return new URL(args[0]).searchParams.get('mode') === 'archive' ? new Lease() : new Socket(...args);
-      },
-    });
-    if (window === top)
-      localStorage.setItem(
-        'camera-hub.layout.v1',
-        JSON.stringify({ engine: 'go2rtc', enginePreferenceVersion: 1, policy: 'keep', groupRooms: false }),
-      );
-  });
   await page.route('**/api/cameras', route =>
     route.fulfill({
       json: {
@@ -1855,7 +1928,7 @@ async function exerciseContinuous(browser) {
       });
     },
   );
-  await page.route(/\/archive\/\d+/, async route => {
+  const recordings = await routeRecordings(page, async route => {
     const { pathname, searchParams } = new URL(route.request().url());
     const start = Number(pathname.split('/').pop());
     if (searchParams.has('download')) {
@@ -1895,6 +1968,35 @@ async function exerciseContinuous(browser) {
         headers: { 'X-Camera-Video-Type': 'video/mp4; codecs="avc1.42c00a,mp4a.40.2"' },
       })
       .catch(() => {});
+  });
+  // After the recordings, so that a page closes its hold of the camera here and not in the stand-in of Playwright.
+  await page.addInitScript(() => {
+    if (window !== top) return;
+    window.reviewSessions = 0;
+    class Lease extends EventTarget {
+      open = true;
+      constructor() {
+        super();
+        window.reviewSessions++;
+        queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: '{"type":"ready"}' })));
+      }
+      close() {
+        if (!this.open) return;
+        this.open = false;
+        window.reviewSessions--;
+        this.dispatchEvent(new Event('close'));
+      }
+    }
+    window.WebSocket = new Proxy(window.WebSocket, {
+      construct(Socket, args) {
+        return new URL(args[0]).searchParams.get('mode') === 'archive' ? new Lease() : new Socket(...args);
+      },
+    });
+    if (window === top)
+      localStorage.setItem(
+        'camera-hub.layout.v1',
+        JSON.stringify({ engine: 'go2rtc', enginePreferenceVersion: 1, policy: 'keep', groupRooms: false }),
+      );
   });
 
   try {
@@ -2097,7 +2199,7 @@ async function exerciseContinuous(browser) {
       }),
     ]);
     const newAt = begin + 2;
-    const nextMedia = page.waitForRequest(req => new URL(req.url()).pathname.endsWith('/archive/' + newAt));
+    const nextMedia = recordings.read(newAt);
     const beforeBurst = lookupInstants.length;
     await page.locator('#review-show').evaluate(button => {
       const date = document.querySelector('#review-date');
@@ -2667,7 +2769,7 @@ async function exerciseContinuous(browser) {
     await dialog.locator('.archive-list button').nth(1).click();
     const pendingMedia = Promise.withResolvers();
     holdBoundedRead = pendingMedia.promise;
-    const readStarted = page.waitForRequest(req => /\/archive\/\d+$/.test(new URL(req.url()).pathname));
+    const readStarted = recordings.read();
     await dialog.locator('.archive-clip-play').click();
     await readStarted;
     allowed = false;
