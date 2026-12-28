@@ -91,25 +91,45 @@ card service). Keep the raw counts. Present approximate binary sizes and two
 decimals of percentage, including small positive values. Unknown capacity is
 distinct from zero free space. No automatic reformat is triggered by a low reading.
 
-The recording policy and card switch are independent. C301, CW300, C500 Dual
-and C500 Pro define 0/1/2 as off/motion/continuous. C301 and C500 Pro
-accepted reversible policy writes. Other profiles with ambiguous mappings
-stay read-only for policy. The C301 local-storage switch (2.12) was verified
-against the actual recording index by disabling and restoring it on one camera.
-Its clips resumed even with policy 0. Do not infer active recording solely from
-a policy readback. The switch is also declared on C500 Dual and CW300.
-SE+ exposes a distinct 2.9 switch, shown as a report only.
+The three recording modes are numbered in two directions, also within one maker:
+
+| Camera | Always | Motion | Off | Card codes | Restart | Format |
+| --- | --- | --- | --- | --- | --- | --- |
+| HLC7 / HLC9A | 0 | 1 | 2 | 0–5 | 6.1 | 4.1 |
+| 046c04 (SE+) | 0 | 1 | 2 | 0–7 | — | 4.1 |
+| C301 | 0 | 1 | not known | 0–11 | 2.2 | 3.1 |
+| 061a03 (C500 Pro) | 0 | 1 | not known | 0–11 | — | 4.1 |
+| C500 Dual / CW300 | 2 | 1 | 0 | 0–5 | 2.2 | 3.1 |
+
+The published profile of C301 and C500 Pro calls 0 "No Record". On 2026-12-28 the
+three installed cameras of these models reported 0 while Xiaomi Home showed
+continuous recording, and their card indexes held the whole day without a gap.
+Changing one camera of each model to motion in Xiaomi Home changed the report to 1,
+and changing them back to always returned both to 0.
+Two mxiang models (mod11, mod13) publish 0 as "All Record" as well. The meaning of
+2 is therefore not known on these two models: it is neither shown nor offered.
+Every other row follows the published profile, and the installed cameras report the
+value of "always" in it.
+
+Card codes 0–5 have the same names on all of these models: ready, absent, full,
+fault, formatting, ejected. C500 Dual and CW300 publish a range without names, so a
+higher code is shown as a number and offers no action.
+
+The recording mode and the card switch (2.12, on SE+ 2.9) are independent. The C301
+switch was verified against the actual recording index by disabling and restoring
+it on one camera; the others follow the published profile, with a readback.
 
 Only named operations are accepted. A current settings response offers a
 short-lived, single-use confirmation bound to the target. Before a change,
-the worker checks the model, service, state and capacity again. A policy or
-switch write requires a matching previous value and verified readback.
-Restart (2.2 on C301/C500 Dual/CW300, 6.1 on HLC7) is distinct from PTZ
-calibration. Card format (3.1 or 4.1) erases the entire card. Require a
-recognized card status, capacity comparison, typed confirmation and an idle
-viewer. Mappings are based on the profiles below. Format and restart are
-tested with simulated accounts only. Acknowledgement means accepted, not
-complete. Check the camera after it reconnects. Never replay on lost response.
+the worker checks the model, service, state and capacity again. A mode or
+switch write names the previous and the wanted value and requires verified readback.
+Restart is distinct from PTZ calibration (2.1). Format erases the entire card. It is
+offered on every model, for a usable card and for one that is faulty, uninitialized
+or incompatible, which reports no capacity; never while the card is absent, ejected or
+at work. It requires a typed confirmation, an unchanged capacity and a camera that
+nobody uses: the page closes its own picture first and opens it again afterwards.
+Format and restart are tested with simulated accounts only. Acknowledgement means
+accepted, not complete. Check the camera after it reconnects. Never replay on lost response.
 Both lenses share a card. The inspected profiles offer no deletion by date
 or clip. HomeHub does not emulate it with a format.
 

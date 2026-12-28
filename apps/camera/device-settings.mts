@@ -2,11 +2,11 @@
 import { recordingIndexKey } from './recording-catalog-service.mts';
 import { randomUUID } from 'node:crypto';
 import type { CameraTarget } from './device-inventory.mts';
-import { isPercentage, validCameraObservations } from './device-observations.mts';
+import { isPercentage, isRecordingMode, validCameraObservations, type RecordingMode } from './device-observations.mts';
 import { DeviceError } from './device-protocol.mts';
 import { runTool } from './device-tool.mts';
 
-// AW200 settings were read successfully. Power changes require separate hardware qualification.
+// The switch and the picture settings of the AW200 were only read. Its card is managed like that of every model.
 export const hasReadOnlyCameraSettings = (target: CameraTarget | null | undefined) =>
   !!target && !target.missing && target.model === 'isa.camera.hlc9a' && (target.lens === '0' || !target.lens);
 
@@ -108,6 +108,7 @@ type StorageGrant = {
   ticket: string;
   ends: number;
   group: string;
+  modes: RecordingMode[];
   total?: number | undefined;
   source: string;
 };
@@ -125,11 +126,11 @@ export function storageRequest(request: unknown, grant: StorageGrant | undefined
     return;
   const { action, expected, value, confirmation } = request;
   const count = Object.keys(request).length;
-  if (action === 'format' && count === 3 && confirmation === 'פרמוט' && grant.total)
-    return { action, capacity: grant.total };
+  // A damaged card reports no capacity, and formatting is what repairs it.
+  if (action === 'format' && count === 3 && confirmation === 'פרמוט') return { action, capacity: grant.total ?? 0 };
   if (action === 'restart' && count === 3 && confirmation === 'restart') return { action };
   if (count !== 4 || expected === value) return;
-  if (action === 'recordingMode' && [expected, value].every(x => x === 0 || x === 1 || x === 2))
+  if (action === 'recordingMode' && [expected, value].every(mode => grant.modes.includes(mode as RecordingMode)))
     return { action, expected, value };
   if (action === 'localStorage' && typeof expected === 'boolean' && typeof value === 'boolean')
     return { action, expected, value };
@@ -140,13 +141,14 @@ export function createCameraSettings() {
 
   async function read(target: CameraTarget, signal: AbortSignal) {
     const report = await run(target, undefined, signal);
-    const actions = report.storageActions;
+    const { storageActions: actions, recordingModes: modes = [] } = report;
     if (
       !Array.isArray(actions) ||
       !actions.length ||
       !actions.every(a => storageActions.includes(a)) ||
-      !validCameraObservations(report.observations) ||
-      hasReadOnlyCameraSettings(target)
+      !Array.isArray(modes) ||
+      !modes.every(isRecordingMode) ||
+      !validCameraObservations(report.observations)
     )
       return report;
 
@@ -156,6 +158,7 @@ export function createCameraSettings() {
     if (grants.size >= 1024) grants.delete(grants.keys().next().value!);
     grants.set(ticket, {
       actions,
+      modes,
       ticket,
       ends: now + 120000,
       group: target.group,

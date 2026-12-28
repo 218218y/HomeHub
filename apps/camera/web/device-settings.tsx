@@ -2,7 +2,13 @@
 // camera is read again, and only then the field moves.
 import { createRef, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Icon } from '../../../shared/ui/react/Icon.tsx';
-import { isPercentage, validCameraObservations, type CameraObservations } from '../device-observations.mts';
+import {
+  isPercentage,
+  isRecordingMode,
+  validCameraObservations,
+  type CameraObservations,
+  type RecordingMode,
+} from '../device-observations.mts';
 import { StorageControls, type StorageChange } from './storage-controls.tsx';
 import { ObservationCards } from './camera-observations.tsx';
 import { mountView } from './mounted-view.tsx';
@@ -55,6 +61,7 @@ export type DeviceReply = {
   options?: Record<string, Option[]>;
   observations?: CameraObservations;
   storageActions?: string[];
+  recordingModes?: RecordingMode[];
   storageTicket?: string;
   storageResult?: 'accepted' | 'verified';
 };
@@ -76,7 +83,7 @@ type View = {
   busy: boolean;
   fields: Field[];
   observations: CameraObservations;
-  storage: { storageActions?: string[]; storageTicket?: string };
+  storage: { storageActions?: string[]; recordingModes?: RecordingMode[]; storageTicket?: string };
   /** The switch of the camera, once it was read. It may have been read without an answer. */
   power: { on: boolean | undefined } | undefined;
 };
@@ -146,7 +153,11 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
       busy: false,
       fields,
       observations,
-      storage: { storageActions: reply?.storageActions ?? [], storageTicket: reply?.storageTicket ?? '' },
+      storage: {
+        storageActions: reply?.storageActions ?? [],
+        recordingModes: reply?.recordingModes?.filter(isRecordingMode) ?? [],
+        storageTicket: reply?.storageTicket ?? '',
+      },
       status: fields.length || Object.keys(observations).length ? '' : problem,
       power: host.hasPower(camera) ? { on: session.power } : undefined,
     });
@@ -279,7 +290,10 @@ function DeviceSettings({
       </p>
       <div className="camera-settings-scroll">
         {power && <PowerSwitch on={power.on} busy={busy} change={actions.switchPower} />}
-        <ObservationCards report={observations}>
+        <ObservationCards
+          report={observations}
+          modeControl={storage.storageActions?.includes('recordingMode') === true}
+        >
           {storage.storageTicket && storage.storageActions?.length ? (
             <StorageControls
               key={storage.storageTicket}
@@ -287,6 +301,7 @@ function DeviceSettings({
               disabled={busy}
               report={observations}
               actions={storage.storageActions}
+              modes={storage.recordingModes ?? []}
               ticket={storage.storageTicket}
               send={actions.storage}
             />

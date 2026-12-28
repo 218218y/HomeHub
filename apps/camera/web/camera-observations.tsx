@@ -1,13 +1,8 @@
 import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import type { ReactNode } from 'react';
 import type { CameraObservations } from '../device-observations.mts';
+import { recordingLabels } from './storage-controls.tsx';
 
-const recordingLabels = {
-  automatic: 'אוטומטית',
-  continuous: 'רציפה',
-  motion: 'לפי תנועה',
-  off: 'כבויה לפי דיווח הדגם',
-};
 const statusLabels = {
   ready: 'זמין',
   absent: 'לא הוכנס',
@@ -33,7 +28,10 @@ function capacity(kib: number) {
   return size.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ' + unit;
 }
 
-export function ObservationCards({ report, children }: { report: CameraObservations; children?: ReactNode }) {
+type Props = { report: CameraObservations; modeControl: boolean; children?: ReactNode };
+
+/** What the camera reports. `modeControl` says that the controls below already show the recording mode. */
+export function ObservationCards({ report, modeControl, children }: Props) {
   const { recordingMode, localStorage, sdStatus, sdFreePercent, surveillanceStart, surveillanceEnd } = report;
   const storage =
     Boolean(children) ||
@@ -55,9 +53,9 @@ export function ObservationCards({ report, children }: { report: CameraObservati
             הקלטה ואחסון
           </h3>
           <dl>
-            {recordingMode && (
+            {recordingMode && !modeControl && (
               <div>
-                <dt>מצב הקלטה מדווח</dt>
+                <dt>מצב הקלטה</dt>
                 <dd>{recordingLabels[recordingMode]}</dd>
               </div>
             )}

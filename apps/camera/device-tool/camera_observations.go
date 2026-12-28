@@ -28,6 +28,7 @@ func cameraObservationProperties(model string) (map[string]cloud.MiotProp, map[s
 		"surveillanceStart": {Siid: 5, Piid: 4},
 		"surveillanceEnd":   {Siid: 5, Piid: 5},
 	}
+	// The two older Isa models and the C500 Pro have no separate card switch.
 	switch model {
 	case "mxiang.camera.c301", "mxiang.camera.c500os", "mxiang.camera.moc006":
 		storage["localStorage"] = cloud.MiotProp{Siid: 2, Piid: 12}
@@ -64,24 +65,26 @@ func observationTime(raw json.RawMessage) (string, bool) {
 	return clock.Format(layout), true
 }
 
-// Only models with an unambiguous mapping may use this list for writes.
+// The same three modes are numbered in two directions, also within one vendor.
 func recordingOptions(model string) []cameraOption {
 	switch model {
-	case "chuangmi.camera.061a03", "mxiang.camera.c301", "mxiang.camera.c500os", "mxiang.camera.moc006":
+	case "isa.camera.hlc7", "isa.camera.hlc9a", "chuangmi.camera.046c04":
+		return []cameraOption{{0, "continuous"}, {1, "motion"}, {2, "off"}}
+	case "mxiang.camera.c500os", "mxiang.camera.moc006":
 		return []cameraOption{{0, "off"}, {1, "motion"}, {2, "continuous"}}
+	case "chuangmi.camera.061a03", "mxiang.camera.c301":
+		// Their published profile calls 0 "No Record". Three installed cameras that
+		// report 0 are set to record always and hold a whole day without a gap.
+		// The meaning of 2 is not known then, so it is neither shown nor offered.
+		return []cameraOption{{0, "continuous"}, {1, "motion"}}
 	}
 	return nil
 }
+
 func recordingMode(model string, raw json.RawMessage) string {
 	code, ok := observationInt(raw, 2)
 	if !ok {
 		return ""
-	}
-	switch model {
-	case "chuangmi.camera.046c04":
-		return [...]string{"automatic", "off", "off"}[code]
-	case "isa.camera.hlc7", "isa.camera.hlc9a":
-		return [...]string{"continuous", "motion", "off"}[code]
 	}
 	for _, option := range recordingOptions(model) {
 		if option.Value == int(code) {
@@ -91,29 +94,29 @@ func recordingMode(model string, raw json.RawMessage) string {
 	return ""
 }
 
+// recordingCode is the number that this model gives to a named mode.
+func recordingCode(model, mode string) (int, bool) {
+	for _, option := range recordingOptions(model) {
+		if option.Label == mode {
+			return option.Value, true
+		}
+	}
+	return 0, false
+}
+
 func memoryCardStatus(model string, raw json.RawMessage) string {
-	code, ok := observationInt(raw, 11)
+	// Codes 0 to 5 mean the same on every model. The C500 Dual and CW300 profiles
+	// publish a range without names, so their higher codes stay numbers.
+	last := int64(5)
+	switch model {
+	case "chuangmi.camera.046c04":
+		last = 7
+	case "chuangmi.camera.061a03", "mxiang.camera.c301":
+		last = 11
+	}
+	code, ok := observationInt(raw, last)
 	if !ok {
 		return ""
-	}
-	// The C500 Dual and CW300 profiles publish a range without status labels.
-	switch model {
-	case "mxiang.camera.c500os", "mxiang.camera.moc006":
-		return ""
-	case "isa.camera.hlc7", "isa.camera.hlc9a":
-		if code > 5 {
-			return ""
-		}
-	case "chuangmi.camera.046c04":
-		if code == 6 {
-			return "ejecting"
-		}
-		if code == 7 {
-			return "formatting"
-		}
-		if code > 7 {
-			return ""
-		}
 	}
 	return [...]string{"ready", "absent", "full", "fault", "formatting", "ejected", "repairing", "ejecting", "uninitialized", "lowSpace", "fault", "incompatible"}[code]
 }
@@ -149,17 +152,14 @@ func storageReport(model string, found map[string]json.RawMessage) map[string]an
 		result["localStorage"] = *enabled
 	}
 	state := memoryCardStatus(model, found["sdStatus"])
-	if model == "mxiang.camera.c500os" || model == "mxiang.camera.moc006" {
-		if code, known := observationInt(found["sdStatus"], 100); known {
-			result["sdStatusCode"] = code
-		}
-	}
 	if state != "" {
 		result["sdStatus"] = state
+	} else if code, known := observationInt(found["sdStatus"], 100); known {
+		result["sdStatusCode"] = code
 	}
 	total, totalKnown := observationInt(found["sdTotal"], 1<<31)
 	free, freeKnown := observationInt(found["sdFree"], 1<<31)
-	if (state == "" || state == "ready" || state == "full" || state == "lowSpace") &&
+	if usableCard(state) &&
 		totalKnown && freeKnown && total > 0 && free <= total {
 		result["sdTotalKiB"] = total
 		result["sdFreeKiB"] = free

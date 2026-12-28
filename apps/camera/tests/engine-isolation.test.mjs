@@ -105,6 +105,7 @@ test(
         'let on = true;' +
         'export const runTool = async (target, operation, extra) => {' +
         'if (operation === "cameraPower") { if (extra.powerLab.on !== undefined) on = extra.powerLab.on; return Buffer.from(JSON.stringify({ on })); }' +
+        'if (operation === "cameraSettings") return Buffer.from(JSON.stringify(extra.storage ? { storageResult: "accepted" } : { values: {}, writable: [], observations: { sdStatus: "ready", sdTotalKiB: 128000, sdFreeKiB: 32000, sdFreePercent: 25 }, storageActions: ["format"] }));' +
         'if (operation === "cameraEvents") return Buffer.from(JSON.stringify({ events: [{ atMs: extra.eventWindow.beginMs+1000, kind: "person", ignored: "private", image: { fileId: "cloud-file", storeId: "cloud-store" } }], partial: false }));' +
         'if (operation === "cameraEventImage") { if (extra.eventImage.fileId !== "cloud-file" || extra.eventImage.storeId !== "cloud-store") throw Error("bad image reference"); return Buffer.from([255,216,255,217]); }' +
         'if (operation === "catalog") { if (existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-catalog')))} + ')) throw new DeviceError("deviceAuthentication"); if (existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-archive')))} + ')) throw new DeviceError("archiveCardMissing"); if (existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'replace')))} + ')) writeFileSync(' + ${JSON.stringify(JSON.stringify(join(data, 'replaced')))} + ', ""); return Buffer.from(JSON.stringify({ clips: [{ start: 1700000000, duration: 60, event: false }], partial: false })); }' +
@@ -313,6 +314,22 @@ test(
       0,
       'a TCP FIN must release go2rtc even if its upstream socket stays open',
     );
+    // The page that formats closes its picture just before: the request waits for the camera to become free.
+    const cardPath = origin + '/api/devices/' + native.id + '/settings';
+    const { storageTicket } = await (await fetch(cardPath)).json();
+    let formatted = false;
+    activeProducer = true;
+    const formatting = fetch(cardPath, {
+      method: 'POST',
+      headers: { Origin: origin, 'X-Camera-Action': 'settings', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'format', ticket: storageTicket, confirmation: 'פרמוט' }),
+    }).finally(() => {
+      formatted = true;
+    });
+    await new Promise(resolve => setTimeout(resolve, 700));
+    assert.equal(formatted, false, 'the card is not formatted under an open picture');
+    activeProducer = false;
+    assert.deepEqual(await (await formatting).json(), { storageResult: 'accepted' });
     const refreshed = await warm();
     assert.equal(refreshed.status, 'refreshed');
     assert.equal(refreshed.lastRefresh, 'complete');

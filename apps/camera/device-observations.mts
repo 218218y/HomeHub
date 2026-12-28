@@ -1,4 +1,7 @@
-const recordingModes = ['continuous', 'motion', 'off', 'automatic'] as const;
+const recordingModes = ['continuous', 'motion', 'off'] as const;
+export type RecordingMode = (typeof recordingModes)[number];
+export const isRecordingMode = (value: unknown): value is RecordingMode =>
+  recordingModes.includes(value as RecordingMode);
 const cardStatuses = [
   'ready',
   'absent',
@@ -15,7 +18,7 @@ const cardStatuses = [
 const clock = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
 
 export type CameraObservations = {
-  recordingMode?: (typeof recordingModes)[number];
+  recordingMode?: RecordingMode;
   sdStatus?: (typeof cardStatuses)[number];
   localStorage?: boolean;
   sdFreePercent?: number;
@@ -51,7 +54,7 @@ export function validCameraObservations(value: unknown): value is CameraObservat
   return Object.entries(value).every(([key, item]) => {
     switch (key) {
       case 'recordingMode':
-        return recordingModes.includes(item);
+        return isRecordingMode(item);
       case 'sdStatus':
         return cardStatuses.includes(item);
       case 'sdFreePercent':

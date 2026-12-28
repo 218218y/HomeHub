@@ -27,6 +27,7 @@ type cameraSettingsView struct {
 	Options        map[string][]cameraOption `json:"options,omitempty"`
 	Observations   map[string]any            `json:"observations,omitempty"`
 	StorageActions []string                  `json:"storageActions,omitempty"`
+	RecordingModes []string                  `json:"recordingModes,omitempty"`
 }
 
 type cameraOption struct {
@@ -92,11 +93,8 @@ func cameraSettingOptions(model, name string) []cameraOption {
 
 func parseCameraSetting(model, name string, raw json.RawMessage) (any, bool) {
 	if name == "recordingMode" {
-		var value *int
-		if json.Unmarshal(raw, &value) != nil || value == nil {
-			return nil, false
-		}
-		return *value, *value >= 0 && *value <= 2 && len(recordingOptions(model)) > 0
+		mode := recordingMode(model, raw)
+		return mode, mode != ""
 	}
 	if name == "speakerVolume" {
 		value, valid := observationInt(raw, 100)
@@ -332,8 +330,15 @@ func writeVerifiedProperty(ctx context.Context, account powerProperties, did, mo
 	if value == desired {
 		return before, nil
 	}
-	writeCtx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
 	property.Value = desired
+	if mode, named := desired.(string); named && setting == "recordingMode" {
+		code, known := recordingCode(model, mode)
+		if !known {
+			return nil, errSettingRejected
+		}
+		property.Value = code
+	}
+	writeCtx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
 	// Read back even after a lost reply. A write is never replayed here.
 	body, writeError := account.MiotSetContext(writeCtx, did, []cloud.MiotProp{property})
 	cancel()
