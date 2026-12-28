@@ -447,6 +447,7 @@ const lan = gatewayListeners({
         webUi,
         activity: activity => activityLog.record('gateway', activity),
         target: async id => (await inspect(id, await portRows())).target,
+        homeComputer: (): boolean => lan.paths().some(({ path }) => path === 'remote'),
         status: async permitted => {
           const rows = await portRows();
           return Promise.all(

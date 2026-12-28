@@ -28,6 +28,7 @@ import { cloudOrigins, cloudFramePolicy } from '../platform/cloud-origin.mts';
 import { buildCloudWeb } from '../scripts/build-cloud-web.mts';
 import { withoutManifest } from '../platform/gateway-proxy.mts';
 import { listenGateway } from '../platform/gateway.mts';
+import { connectionLink, deviceKind } from '../platform/remote-desktop.mjs';
 import { appPolicy } from '../platform/gateway-policy.mts';
 import { gatewayBinding } from '../platform/gateway-network.mts';
 import { testCertificate } from './tls-fixture.mjs';
@@ -387,6 +388,9 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
   assert.match(sessionModule.headers['content-type'], /^text\/javascript/);
   assert.match(sessionModule.body, /export function createPortalSession/);
   assert.match((await send('/portal.js')).body, /from '\/portal-session\.js'/);
+  const remoteModule = await send('/remote-desktop.js');
+  assert.match(remoteModule.headers['content-type'], /^text\/javascript/);
+  assert.match(remoteModule.body, /export function createRemoteDesktop/);
   const presentation = await send('/portal-presentation.js');
   assert.equal(presentation.status, 200);
   assert.match(presentation.headers['content-type'], /^text\/javascript/);
@@ -1093,6 +1097,7 @@ test('Cloud build contains only public assets and rejects unsafe configuration w
       'homehub-512.png',
       'homehub.webmanifest',
       'index.html',
+      'remote-desktop.js',
       'site-config.js',
       'site.css',
       'site.js',
@@ -1311,7 +1316,12 @@ async function loadCloudSite({
   });
   const frameFrom = () => ({
     ...placeholderFrom(),
-    contentWindow: {},
+    contentWindow: {
+      sent: [],
+      postMessage(data, origin) {
+        this.sent.push([JSON.parse(JSON.stringify(data)), origin]);
+      },
+    },
     cloneNode() {
       return frameFrom();
     },
@@ -1388,6 +1398,8 @@ async function loadCloudSite({
   };
   const env = {
     elements,
+    location: { origin, search },
+    userActivation: { isActive: true },
     calls,
     replies,
     storage,
@@ -1449,49 +1461,50 @@ async function loadCloudSite({
             : async () => ({ status: item, ok: false, json: async () => ({}) }),
       );
   }
-  runInNewContext(
-    code.replace("import { cloudOrigin, gateways, preferredOrder, localHome } from './site-config.js';", ''),
-    {
-      cloudOrigin: 'https://homehub.example.test',
-      gateways: Object.freeze(gateways),
-      localHome,
-      preferredOrder: Object.freeze(preferredOrder ?? ['local', 'remote'].filter(path => gateways[path])),
-      location: { origin, search },
-      document: env.document,
-      window,
-      URLSearchParams,
-      AbortController,
-      localStorage: blocked
-        ? { getItem: refuse, setItem: refuse, removeItem: refuse }
-        : {
-            getItem: key => storage.get(key) ?? null,
-            setItem: (key, value) => storage.set(key, String(value)),
-            removeItem: key => storage.delete(key),
-          },
-      navigator: {
-        userAgent,
-        permissions: {
-          query: async ({ name }) => {
-            if (!(name in permissions)) throw new TypeError('unknown permission');
-            return { state: permissions[name] };
-          },
+  runInNewContext(code.replace(/^import .* from '\.\/(?:site-config|remote-desktop)\.js';$/gm, ''), {
+    cloudOrigin: 'https://homehub.example.test',
+    gateways: Object.freeze(gateways),
+    localHome,
+    preferredOrder: Object.freeze(preferredOrder ?? ['local', 'remote'].filter(path => gateways[path])),
+    location: env.location,
+    connectionLink,
+    deviceKind,
+    document: env.document,
+    window,
+    URL,
+    URLSearchParams,
+    AbortController,
+    localStorage: blocked
+      ? { getItem: refuse, setItem: refuse, removeItem: refuse }
+      : {
+          getItem: key => storage.get(key) ?? null,
+          setItem: (key, value) => storage.set(key, String(value)),
+          removeItem: key => storage.delete(key),
+        },
+    navigator: {
+      userAgent,
+      userActivation: env.userActivation,
+      permissions: {
+        query: async ({ name }) => {
+          if (!(name in permissions)) throw new TypeError('unknown permission');
+          return { state: permissions[name] };
         },
       },
-      fetch: (url, options) => {
-        calls.push({ url, options });
-        const path = Object.keys(gateways).find(key => url === gateways[key] + '/homehub-probe');
-        const reply = replies[path]?.shift();
-        return reply ? reply(options) : Promise.reject(new TypeError('Failed to fetch'));
-      },
-      setTimeout: (fn, delay) => {
-        timers.set(++nextTimer, { fn, delay });
-        return nextTimer;
-      },
-      clearTimeout: id => {
-        timers.delete(id);
-      },
     },
-  );
+    fetch: (url, options) => {
+      calls.push({ url, options });
+      const path = Object.keys(gateways).find(key => url === gateways[key] + '/homehub-probe');
+      const reply = replies[path]?.shift();
+      return reply ? reply(options) : Promise.reject(new TypeError('Failed to fetch'));
+    },
+    setTimeout: (fn, delay) => {
+      timers.set(++nextTimer, { fn, delay });
+      return nextTimer;
+    },
+    clearTimeout: id => {
+      timers.delete(id);
+    },
+  });
   await env.settle();
   return env;
 }
@@ -1862,6 +1875,46 @@ test('Cloud site honors a fixed path, keeps choices for the visit without storag
   assert.deepEqual(foreign.phases, ['landing']);
   foreign.elements.connect.click();
   assert.equal(foreign.calls.length, 0);
+});
+
+test('Cloud site names the home computer to the connected page and opens its screen only on a click there', async () => {
+  const userAgent = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36';
+  const ask = { type: 'homehub:remote-desktop', version: 1 };
+  const named = origin => [{ type: 'homehub:home-computer', version: 1, name: 'home-remote.example.test' }, origin];
+  const gateways = {
+    local: 'https://home-lan.example.test:38739',
+    remote: 'https://home-remote.example.test:38739',
+  };
+  for (const path of ['remote', 'local']) {
+    const site = await loadCloudSite({ userAgent, gateways, queued: { [path]: ['ok'] } });
+    site.elements.connect.click();
+    await site.settle();
+    site.ready(path, ask);
+    assert.equal(site.location.href, undefined, 'the page is not connected yet');
+    site.ready(path);
+    // The home page is loaded again on the way back from an application.
+    site.ready(path);
+    const { contentWindow } = site.elements.gateway;
+    assert.deepEqual(contentWindow.sent, [named(gateways[path]), named(gateways[path])]);
+    site.window.listeners.message({ origin: 'https://evil.example', source: contentWindow, data: ask });
+    site.window.listeners.message({ origin: gateways[path], source: {}, data: ask });
+    site.ready(path, { ...ask, version: 2 });
+    site.userActivation.isActive = false;
+    site.ready(path, ask);
+    assert.equal(site.location.href, undefined);
+    site.userActivation.isActive = true;
+    site.ready(path, { ...ask, name: 'evil.example' });
+    assert.equal(site.location.href, connectionLink('home-remote.example.test', 'android'));
+    assert.equal(site.phase(), 'connected');
+  }
+  // Without a remote path the site does not know the home computer.
+  const single = await loadCloudSite({ userAgent, gateways: { local: gateways.local }, queued: { local: ['ok'] } });
+  single.elements.connect.click();
+  await single.settle();
+  single.ready('local');
+  single.ready('local', ask);
+  assert.deepEqual(single.elements.gateway.contentWindow.sent, []);
+  assert.equal(single.location.href, undefined);
 });
 
 test('Cloud site waits for a home that answered before and connects by itself once it does', async () => {
@@ -2681,9 +2734,11 @@ test('The management page passes the gateway only for an account that controls e
     cloudOrigin: 'https://home.example.test',
     accepts: peer => peer === '127.0.0.1',
   };
+  let homeComputer = false;
   gateway = await listenGateway(settings, dir, access, {
     target: id => (id === 'hub' ? local : null),
     status: () => [],
+    homeComputer: () => homeComputer,
   });
   settings.origin = 'https://localhost:' + gateway.address().port;
   const send = (path, token, method = 'GET', headers = {}) =>
@@ -2712,7 +2767,8 @@ test('The management page passes the gateway only for an account that controls e
     ['partial', 'control', 'camera,climate'],
   ]) {
     const token = await sign(name, role, apps);
-    assert.equal(JSON.parse((await send('/api/v1/status', token)).body).manage, false, name);
+    const status = JSON.parse((await send('/api/v1/status', token)).body);
+    assert.deepEqual([status.manage, status.remoteDesktop], [false, false], name);
     for (const path of ['/manage/', '/assets/manage.js', '/api/v1/system/status', '/api/v1/system/devices'])
       assert.equal((await send(path, token)).status, 403, name + ' ' + path);
     assert.equal((await send(restart, token, 'POST', operator)).status, 403, name);
@@ -2724,7 +2780,20 @@ test('The management page passes the gateway only for an account that controls e
   assert.equal((await send(restart, undefined, 'POST', operator)).status, 401);
   assert.equal(seen.length, 0, 'the Hub was not asked');
 
-  assert.equal(JSON.parse((await send('/api/v1/status', owner)).body).manage, true);
+  const offered = async (token = owner) => {
+    const status = JSON.parse((await send('/api/v1/status', token)).body);
+    assert.equal(status.manage, true);
+    return status.remoteDesktop;
+  };
+  assert.equal(await offered(), true);
+  homeComputer = true;
+  assert.equal(await offered(), true, 'another device that reached the home computer');
+  settings.scope = 'this-pc';
+  const family = await sign('family', 'control', 'all');
+  assert.equal(await offered(family), false, 'the home computer does not open its own screen');
+  homeComputer = false;
+  assert.equal(await offered(family), true);
+  delete settings.scope;
   const page = await send('/manage/', owner);
   assert.equal(page.status, 200);
   assert.match(page.headers['content-security-policy'], /frame-ancestors 'self' https:\/\/home\.example\.test/);
@@ -2764,6 +2833,7 @@ test('A refused login says whose key is needed and how to make another', async (
     assert.match(page, new RegExp('<div id="login-help" hidden><p>[^<]*המפתח של ' + computer));
     assert.match(page, /lan-account set household control all/);
     assert.match(page, /<a id="manage"[^>]* aria-label="ניהול מערכת"[^>]* hidden>/);
+    assert.match(page, /<button id="remote-desktop"[^>]* aria-label="שליטה מרחוק במחשב הבית"[^>]* hidden>/);
   }
   const views = [];
   let code = 401;
@@ -3094,6 +3164,7 @@ const validPortalStatus = () => ({
   apiVersion: 1,
   role: 'control',
   manage: false,
+  remoteDesktop: false,
   apps: [
     { id: 'camera', label: 'Camera', status: 'ready', available: true, url: '/apps/camera/cameras/' },
     { id: 'lighting', label: 'Lighting', status: 'degraded', available: false, url: '/apps/lighting/' },
@@ -3112,6 +3183,9 @@ test('portal status decoder rejects unsafe routes, duplicate IDs and malformed p
   assert.deepEqual(decodePortalStatus(status), status);
   assert.equal(decodePortalStatus({ ...status, manage: true }).manage, true);
   assert.equal(decodePortalStatus({ ...status, manage: 'yes' }).manage, false);
+  assert.equal(decodePortalStatus({ ...status, remoteDesktop: true }).remoteDesktop, true);
+  // A gateway from before the button does not send the field.
+  assert.equal(decodePortalStatus({ ...status, remoteDesktop: undefined }).remoteDesktop, false);
   for (const value of [
     null,
     { ...status, role: 'admin' },
@@ -3309,6 +3383,7 @@ test('portal page wiring does not publish a login completed after pagehide until
   const context = {
     ...portal,
     readJson,
+    createRemoteDesktop: () => ({ allow() {} }),
     window,
     document,
     AbortSignal,
@@ -3331,7 +3406,7 @@ test('portal page wiring does not publish a login completed after pagehide until
   };
   runInNewContext(
     script
-      .replace(/^import .*portal-(?:session|json)\.js';$/gm, '')
+      .replace(/^import .*(?:portal-(?:session|json)|remote-desktop)\.js';$/gm, '')
       .replace("import('/assets/gateway-home.js')", 'loadDashboard()'),
     context,
   );
@@ -3387,6 +3462,7 @@ test('portal reports a failed signed dashboard load without switching versions o
   const context = {
     ...portal,
     readJson,
+    createRemoteDesktop: () => ({ allow() {} }),
     window,
     document,
     AbortSignal,
@@ -3399,7 +3475,7 @@ test('portal reports a failed signed dashboard load without switching versions o
   };
   runInNewContext(
     script
-      .replace(/^import .*portal-(?:session|json)\.js';$/gm, '')
+      .replace(/^import .*(?:portal-(?:session|json)|remote-desktop)\.js';$/gm, '')
       .replace("import(dashboardBase + 'gateway-home.js')", "loadDashboard(dashboardBase + 'gateway-home.js')")
       .replace("import('/assets/gateway-home.js')", "loadDashboard('/assets/gateway-home.js')"),
     context,
@@ -3433,7 +3509,7 @@ test('Cloud artifact verifies actual navigation paths, manifest icons and genera
     verifyCloudArtifact(output, { ...origins, gateways: { local: origins.gateways.local } }),
     /configuration mismatch/,
   );
-  assert.equal(Object.keys(receipt).length, 11);
+  assert.equal(Object.keys(receipt).length, 12);
   const edits = [
     ['index.html', bytes => bytes.toString().replace('/site.js', '/missing.js'), /public path/],
     [

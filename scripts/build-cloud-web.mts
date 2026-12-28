@@ -10,6 +10,7 @@ import {
   cloudSources as sources,
   gatewayPaths,
   publicFiles,
+  sharedModule,
   cloudGeneratedFiles,
   verifyCloudArtifact,
 } from './cloud-web-artifact.mts';
@@ -108,6 +109,7 @@ export async function buildCloudWeb(configPath: string, workspacePath = root, af
     stage = await mkdtemp(join(workspace, '.cloud-web-stage-'));
     for (const name of sources) await copyFile(join(root, 'cloud-web', name), join(stage, name));
     for (const name of assets) await copyFile(join(root, 'shared/ui', name), join(stage, name));
+    await copyFile(join(root, 'platform/remote-desktop.mjs'), join(stage, sharedModule));
     for (const [name, content] of Object.entries(cloudGeneratedFiles(site)))
       await writeFile(join(stage, name), content);
     const receipt = await verifyCloudArtifact(stage, site);

@@ -56,6 +56,8 @@ interface Access {
 interface Resources {
   target(id: GatewayTarget): string | null | Promise<string | null>;
   status(ids: readonly LanApp[]): unknown;
+  /** Whether the other devices of the home connect to this computer over Tailscale. */
+  homeComputer?(): boolean;
   webUi?: {
     selection(): Promise<string | undefined>;
     asset(id: string, name: string): Promise<Buffer | undefined>;
@@ -235,6 +237,12 @@ export async function listenGateway(
     return readFile(new URL('../shared/ui/bounded-json.js', import.meta.url), 'utf8');
   });
   const portalSession = await readFile(new URL('./portal-session.mjs', import.meta.url), 'utf8');
+  const pageModules = new Map([
+    ['/portal-json.js', reader],
+    ['/portal-session.js', portalSession],
+    ['/remote-desktop.js', await readFile(new URL('./remote-desktop.mjs', import.meta.url), 'utf8')],
+    ['/portal-presentation.js', presentation],
+  ]);
   const binding = () => gatewayBinding(settings);
   // An asynchronous health/target lookup must never outlive its authorization.
   const stillCurrent = (req: IncomingMessage, session: Session) => {
@@ -311,12 +319,9 @@ export async function listenGateway(
         }
         const asset = assets.get(url.pathname);
         if (safe(req.method) && asset) return send(res, 200, asset[0], req.method === 'HEAD' ? '' : asset[1]);
-        if (safe(req.method) && url.pathname === '/portal-json.js')
-          return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : reader);
-        if (safe(req.method) && url.pathname === '/portal-session.js')
-          return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : portalSession);
-        if (safe(req.method) && url.pathname === '/portal-presentation.js')
-          return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : presentation);
+        const module = pageModules.get(url.pathname);
+        if (safe(req.method) && module !== undefined)
+          return send(res, 200, 'text/javascript', req.method === 'HEAD' ? '' : module);
         if (safe(req.method) && url.pathname === '/favicon.svg')
           return send(res, 200, 'image/svg+xml', req.method === 'HEAD' ? '' : favicon);
         // The typeface lies beside the style sheet that names it, whichever release that came from.
@@ -392,6 +397,8 @@ export async function listenGateway(
             apiVersion: gatewayDashboardApi,
             role: session.account.role,
             manage: mayManage(session.account),
+            // The home computer does not open its own screen.
+            remoteDesktop: mayManage(session.account) && !(settings.scope === 'this-pc' && resources.homeComputer?.()),
             apps,
           });
           return send(res, 200, 'application/json', req.method === 'HEAD' ? '' : body);

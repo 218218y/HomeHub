@@ -1374,6 +1374,7 @@ test(
         '/': 'index.html',
         '/site.css': 'site.css',
         '/site.js': 'site.js',
+        '/remote-desktop.js': 'remote-desktop.js',
         '/site-config.js': 'site-config.js',
         '/favicon.svg': 'favicon.svg',
         '/heebo-hebrew.woff2': 'heebo-hebrew.woff2',
@@ -1483,13 +1484,41 @@ test('Cloud shell without scripts shows the welcome and its explanation at once'
   assert.equal(await page.locator('#starting').isVisible(), false);
 });
 
+/** What the gateway of the home computer serves for its home page. */
+async function portalFiles(cloudOrigin) {
+  const { portalPage, script, style } = await import('../platform/gateway-page.mts');
+  const source = name => readFile(new URL('../' + name, import.meta.url), 'utf8');
+  const code = 'text/javascript',
+    css = 'text/css';
+  const status = { apiVersion: 1, role: 'control', manage: true, remoteDesktop: true, apps: [] };
+  return {
+    '/': ['text/html; charset=utf-8', portalPage(cloudOrigin, undefined, 'tailnet')],
+    '/portal.js': [code, script],
+    '/portal.css': [css, style],
+    '/portal-json.js': [code, await source('shared/ui/bounded-json.js')],
+    '/portal-session.js': [code, await source('platform/portal-session.mjs')],
+    '/portal-presentation.js': [code, await source('shared/ui/presentation.js')],
+    '/remote-desktop.js': [code, await source('platform/remote-desktop.mjs')],
+    '/assets/gateway-home.js': [code, 'export function renderDashboard() {}'],
+    '/assets/base.css': [css, await source('shared/ui/base.css')],
+    '/assets/style.css': [css, await source('hub/frontend/style.css')],
+    '/assets/icons.svg': ['image/svg+xml', await source('shared/ui/icons.svg')],
+    '/api/v1/status': ['application/json', JSON.stringify(status)],
+  };
+}
+
 /**
  * Opens a built Cloud shell whose gateways are served from routes. `answers` names the gateways
  * whose probe and page answer; `permissions` replaces the browser's answer for those permission
  * names; `stored` is this browser's earlier localStorage. Every data-phase of the shell, and
- * whether the welcome was ever visible, are recorded from the first frame.
+ * whether the welcome was ever visible, are recorded from the first frame. `gatewayPage` serves the
+ * real home page of the gateway, signed in to an account that manages the system.
  */
-async function openCloudShell(t, browser, { preferredOrder, permissions = {}, stored = {}, answers = [] }) {
+async function openCloudShell(
+  t,
+  browser,
+  { preferredOrder, permissions = {}, stored = {}, answers = [], gatewayPage },
+) {
   const folder = await testWorkspace(t, 'cloud-shell');
   const config = join(folder, 'config.json');
   const cloudOrigin = 'https://home.example.test';
@@ -1515,11 +1544,13 @@ async function openCloudShell(t, browser, { preferredOrder, permissions = {}, st
     '/': 'index.html',
     '/site.css': 'site.css',
     '/site.js': 'site.js',
+    '/remote-desktop.js': 'remote-desktop.js',
     '/site-config.js': 'site-config.js',
     '/favicon.svg': 'favicon.svg',
     '/heebo-hebrew.woff2': 'heebo-hebrew.woff2',
     '/heebo-latin.woff2': 'heebo-latin.woff2',
   };
+  const portal = gatewayPage ? await portalFiles(cloudOrigin) : null;
   await page.route(cloudOrigin + '/**', route => {
     const name = names[new URL(route.request().url()).pathname];
     return name ? route.fulfill({ path: join(publicFolder, name), headers }) : route.abort();
@@ -1537,6 +1568,10 @@ async function openCloudShell(t, browser, { preferredOrder, permissions = {}, st
           body: JSON.stringify({ homehub: 1, path }),
           headers: { 'Access-Control-Allow-Origin': cloudOrigin, Vary: 'Origin' },
         });
+      }
+      if (portal) {
+        const file = portal[pathname];
+        return file ? route.fulfill({ contentType: file[0], body: file[1] }) : route.abort();
       }
       return route.fulfill({
         contentType: 'text/html',
@@ -1602,6 +1637,64 @@ test(
     assert.equal(await page.locator('#path-label').textContent(), 'מרחוק');
     const memory = JSON.parse(await page.evaluate(() => localStorage.getItem('homehub.paths')));
     assert.equal(typeof memory.remote.okAt, 'number');
+  },
+);
+
+test(
+  'The remote desktop button of the framed home page opens the application on Android and downloads a connection on Windows',
+  { timeout: 40000 },
+  async t => {
+    const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+    const { connectionFile, connectionLink } = await import('../platform/remote-desktop.mjs');
+    const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+    t.after(() => browser.close());
+    const computer = 'home-remote.example.test';
+    const label = 'שליטה מרחוק במחשב הבית';
+    const open = async userAgent => {
+      const context = await browser.newContext({
+        ...(userAgent && { userAgent }),
+        viewport: { width: 390, height: 844 },
+      });
+      t.after(() => context.close());
+      // The shell itself navigates to the application; only a device that has it would open it.
+      await context.addInitScript(() => {
+        window.opened = [];
+        navigation.addEventListener('navigate', event => {
+          if (!event.destination.url.startsWith('https:')) window.opened.push(event.destination.url);
+        });
+      });
+      const { page } = await openCloudShell(t, context, {
+        answers: ['remote'],
+        permissions: { 'loopback-network': 'prompt', 'local-network': 'granted' },
+        stored: { 'homehub.connectedOnce': 'remote' },
+        gatewayPage: true,
+      });
+      const frame = page.frameLocator('#gateway');
+      await frame.getByRole('button', { name: label }).waitFor();
+      return { page, frame, opened: () => page.evaluate(() => window.opened) };
+    };
+    const phone = await open(
+      'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36',
+    );
+    const inner = phone.page.frames().find(frame => frame.url().startsWith('https://' + computer));
+    assert.deepEqual(await phone.opened(), []);
+    await phone.frame.getByRole('button', { name: label }).click();
+    await phone.page.waitForFunction(() => window.opened.length);
+    assert.deepEqual(await phone.opened(), [connectionLink(computer, 'android')]);
+    await phone.frame.getByText(computer, { exact: false }).waitFor();
+    assert.equal(
+      await inner.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+      true,
+    );
+    const windows = await open();
+    const [download] = await Promise.all([
+      windows.page.waitForEvent('download'),
+      windows.frame.getByRole('button', { name: label }).click(),
+    ]);
+    assert.equal(download.suggestedFilename(), 'HomeHub.rdp');
+    assert.equal(await readFile(await download.path(), 'utf8'), connectionFile(computer));
+    assert.deepEqual(await windows.opened(), []);
+    assert.equal(await windows.frame.getByRole('button', { name: 'הורדת קובץ חיבור' }).isHidden(), true);
   },
 );
 
