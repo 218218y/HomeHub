@@ -12,10 +12,12 @@ import {
   useTheme,
 } from '../../../shared/ui/react/device-ui.tsx';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
-import { Channels } from './Channels.tsx';
-import { api, clock, connect, mount, overview, result } from './contracts.ts';
+import { Control } from './Control.tsx';
+import { api, connect, mount, overview, result } from './contracts.ts';
 import type { Action, Overview, Profile, Rule, Schedule } from './contracts.ts';
-import { Profiles, icon } from './Profiles.tsx';
+import { Icon } from './icons.tsx';
+import { ProfileButton, Profiles } from './Profiles.tsx';
+import { nearTime } from './schedule-action.ts';
 import { Schedules } from './Schedules.tsx';
 import { Settings } from './Settings.tsx';
 import { describe, usePreview } from './usePreview.ts';
@@ -23,12 +25,6 @@ import '../../../shared/ui/floating-notice.css';
 import './app.css';
 
 const tabs = { light: 'שליטה', profiles: 'פרופילים', schedules: 'תזמונים', settings: 'הגדרות' };
-const tabPaths = {
-  light: 'M4 7h16M4 17h16M9 4v6m6 4v6',
-  profiles: 'm13 2-9 12h7l-1 8 10-12h-7z',
-  schedules: 'M4 5h16v16H4zM8 3v4m8-4v4M4 10h16m-8 3v3l2 1',
-  settings: 'M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6',
-};
 type Tab = keyof typeof tabs;
 const statesRequiringReview = new Set([
   'missed',
@@ -110,24 +106,10 @@ export function App() {
       reply => reply.status !== 'verified',
     );
   const favorites = data?.profiles.filter(item => item.favorite) ?? [];
-  const favoriteActions = favorites.length > 0 && (
-    <div className="favorites" role="group" aria-label="פרופילים מועדפים">
-      {favorites.map(item => (
-        <button
-          key={item.id}
-          className="profile-button"
-          disabled={liveDisabled}
-          aria-pressed={data?.active_profile === item.id}
-          onClick={() => applyProfile(item.id)}
-        >
-          <span aria-hidden="true">{icon[item.icon]}</span>
-          <bdi>{item.name}</bdi>
-        </button>
-      ))}
-    </div>
+  const next = data?.schedules.reduce<number | undefined>(
+    (first, item) => (item.enabled && item.next && !(first && first < item.next) ? item.next : first),
+    undefined,
   );
-  const activeProfile = data?.profiles.find(item => item.id === data.active_profile)?.name;
-  const customName = data?.name && data.name !== 'המנורה שלי' ? data.name : undefined;
   return (
     <>
       <AppHeader
@@ -144,38 +126,39 @@ export function App() {
         <nav className="app-header-tabs" aria-label="מסכי תאורה">
           {Object.entries(tabs).map(([id, label]) => (
             <button type="button" key={id} aria-pressed={tab === id} onClick={() => changeTab(id as Tab)}>
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d={tabPaths[id as Tab]} />
-              </svg>
+              <Icon name={id as Tab} />
               {label}
             </button>
           ))}
         </nav>
       </AppHeader>
-      <main>
+      <main data-busy={current && (operation.busy || data?.pending === true)}>
         <ViewOnlyNote />
         {tab === 'light' && (
-          <Channels state={state} disabled={liveDisabled} favorites={favoriteActions} apply={applyLight} />
-        )}
-        {(customName || activeProfile || (tab !== 'light' && favoriteActions)) && (
-          <div className="lamp-summary">
-            {(customName || activeProfile) && (
-              <div className="lamp-heading">
-                {customName && <h2 dir="auto">{customName}</h2>}
-                {activeProfile && <p id="active-profile">{activeProfile}</p>}
-              </div>
-            )}
-            {tab !== 'light' && favoriteActions}
-          </div>
-        )}
-        {tab === 'light' && (
-          <>
-            <p>
-              {data?.schedules.find(item => item.enabled && item.next)?.next
-                ? 'התזמון הבא · ' + clock.format(data.schedules.find(item => item.enabled && item.next)!.next! * 1000)
-                : ''}
-            </p>
-          </>
+          <Control
+            name={data?.name ?? 'המנורה שלי'}
+            profile={data?.profiles.find(item => item.id === data.active_profile)?.name}
+            state={state}
+            disabled={liveDisabled}
+            pending={operation.busy}
+            apply={applyLight}
+            next={next === undefined ? undefined : nearTime(next * 1000)}
+            favorites={
+              favorites.length > 0 && (
+                <div className="favorites" role="group" aria-label="פרופילים מועדפים">
+                  {favorites.map(item => (
+                    <ProfileButton
+                      key={item.id}
+                      profile={item}
+                      active={data?.active_profile === item.id}
+                      disabled={liveDisabled}
+                      apply={applyProfile}
+                    />
+                  ))}
+                </div>
+              )
+            }
+          />
         )}
         {tab === 'profiles' && (
           <Profiles
@@ -249,7 +232,9 @@ function Notices({
       />
       <FloatingNotice
         kind="warning"
-        message={pending > 0 ? `${pending} ביצועי תזמון דורשים בדיקה` : undefined}
+        message={
+          pending > 1 ? `${pending} ביצועי תזמון דורשים בדיקה` : pending ? 'ביצוע תזמון אחד דורש בדיקה' : undefined
+        }
         action={{ label: 'לתזמונים', run: () => changeTab('schedules') }}
       />
       <FloatingNotice

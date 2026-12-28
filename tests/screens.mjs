@@ -5,7 +5,7 @@ export const screens = [
   ['hub', '/manage/', 'camera-hub.theme', 'light', '#f5f3ee'],
   ['camera', '/cameras/', 'camera-hub.theme', 'light', '#f5f3ee'],
   ['camera', '/cameras/recordings/', 'camera-hub.theme', 'light', '#f5f3ee'],
-  ['lighting', '/', 'homehub.theme', 'light', '#f4f7f5'],
+  ['lighting', '/', 'homehub.theme', 'light', '#f8f4ee'],
   ['switcher', '/', 'switcher-theme', 'light', '#f3f5ed'],
   ['aircare', '/', 'aircare-theme', 'light', '#edf4f3'],
   ['climate', '/', 'climate.display-theme', 'dark', '#101c1b'],

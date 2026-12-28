@@ -102,7 +102,12 @@ export function NativeTimer({
   }
   const remaining = deadline ? Math.ceil((deadline - now) / 60_000) : 0;
   return (
-    <>
+    <form
+      onSubmit={event => {
+        event.preventDefault();
+        readOrSet(Number(new FormData(event.currentTarget).get('minutes')));
+      }}
+    >
       <p role="status">
         {!enabled
           ? 'הטיימר בהתקן אינו זמין'
@@ -114,27 +119,23 @@ export function NativeTimer({
                 ? 'כ־' + remaining + ' דקות לטיימר בהתקן'
                 : 'מועד הכיבוי המשוער הגיע · נדרשת קריאה'}
       </p>
-      <form
-        className="inline"
-        onSubmit={e => {
-          e.preventDefault();
-          readOrSet(Number(new FormData(e.currentTarget).get('minutes')));
-        }}
-      >
-        <fieldset disabled={!enabled || operation.busy} className="inline">
-          <label>
-            טיימר כיבוי פנימי בדקות{' '}
-            <input type="number" name="minutes" min="1" max="60" defaultValue="30" required disabled={!writable} />
-          </label>
-          <button disabled={!writable}>הפעל טיימר</button>
-          <button type="button" onClick={() => readOrSet()}>
-            בדיקת טיימר
+      <fieldset disabled={!enabled || operation.busy}>
+        <label>
+          טיימר כיבוי פנימי בדקות
+          <input type="number" name="minutes" min="1" max="60" defaultValue="30" required disabled={!writable} />
+        </label>
+        <div className="actions">
+          <button className="primary" disabled={!writable}>
+            הפעל טיימר
           </button>
           <button type="button" disabled={!writable} onClick={() => readOrSet(null)}>
             בטל טיימר
           </button>
-        </fieldset>
-      </form>
-    </>
+          <button type="button" onClick={() => readOrSet()}>
+            בדיקת טיימר
+          </button>
+        </div>
+      </fieldset>
+    </form>
   );
 }
