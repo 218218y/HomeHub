@@ -305,6 +305,14 @@ export function createDeviceRoutes({
       const { req, id, target, configured, revision, abort, json } = call;
       plainRequest(call);
       if (hasBody(req)) throw new DeviceError('invalidRequest', 400);
+      // The list of cameras changes together with the account. It is read again, and this read waits for it.
+      const waitForInventory = () => {
+        void cameraInventory();
+        const retryInMs = 15000;
+        const nextAllowedAt = new Date(Date.now() + retryInMs).toISOString();
+        json({ status: 'deferred', checkedAt: null, nextAllowedAt, retryInMs, lastRefresh: null });
+      };
+      if (!revision) return waitForInventory();
       if (!target) throw new DeviceError('unsupported', 404);
       try {
         const result = await catalogRefresh.warmCatalog(target, id, configured, revision, abort.signal);
@@ -314,8 +322,10 @@ export function createDeviceRoutes({
         // A background failure is an advisory result, not a successful
         // refresh. Preserve it in health and advertise the real cooldown.
         // The caller's own mistakes and unexpected errors stay errors.
-        if (!(error instanceof DeviceError) || error.status < 500) throw error;
+        if (!(error instanceof DeviceError)) throw error;
         const code = error.message;
+        if (code === 'sessionExpired') return waitForInventory();
+        if (error.status < 500) throw error;
         rememberError(error, abort.signal, target, 'catalog-warmup', id);
         const key = recordingIndexKey(target, revision);
         const retryAt = Math.max(
