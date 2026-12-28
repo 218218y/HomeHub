@@ -8,7 +8,7 @@ const page =
   '<link rel="preload" href="/assets/heebo-latin.woff2" as="font" type="font/woff2" crossorigin>' +
   '<link rel="stylesheet" href="/assets/presentation.css"><script src="/portal-presentation.js" blocking="render"></script>' +
   '<link rel="stylesheet" href="/assets/base.css"><link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/portal.css"><script src="/portal.js" type="module"></script></head>' +
-  '<body class="home-page"><main class="home-main"><header class="home-heading"><h1>מרכז הבית</h1><div class="home-tools"><a id="manage" class="icon-button" href="/manage/" aria-label="ניהול מערכת" title="ניהול מערכת" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#settings"></use></svg></a><button id="remote-desktop" type="button" class="icon-button" aria-label="שליטה מרחוק במחשב הבית" title="שליטה מרחוק במחשב הבית" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#monitor"></use></svg></button><button id="theme" type="button" class="icon-button theme-toggle" aria-label="החלפת ערכת נושא">◐</button><button id="logout" class="button" hidden>יציאה</button></div></header>' +
+  '<body class="home-page"><main class="home-main"><header class="home-heading"><h1>מרכז הבית</h1><div class="home-tools"><button id="remote-desktop" type="button" class="icon-button" aria-label="שליטה מרחוק במחשב הבית" title="שליטה מרחוק במחשב הבית" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#monitor"></use></svg></button><a id="manage" class="icon-button" href="/manage/" aria-label="ניהול מערכת" title="ניהול מערכת" hidden><svg aria-hidden="true"><use href="/assets/icons.svg#settings"></use></svg></a><button id="theme" type="button" class="icon-button theme-toggle" aria-label="החלפת ערכת נושא">◐</button><button id="logout" class="button" hidden>יציאה</button></div></header>' +
   '<p id="gateway-route" hidden></p><p id="notice" role="status">בודק את החיבור…</p><form id="login" hidden><label for="account">חשבון</label><input id="account" name="account" required maxlength="32" autocomplete="username">' +
   '<label for="key">מפתח גישה</label><input id="key" name="key" required type="password" maxlength="43" autocomplete="current-password">' +
   '<label class="remember-device"><input type="checkbox" name="remember" checked> זכור אותי במכשיר הזה</label><button class="button">כניסה</button></form><div id="login-help" hidden><!-- login-help --></div><div id="apps" class="apps" aria-label="אפליקציות" hidden></div><section id="home-shortcuts" aria-label="שליטה מהירה במכשירים" hidden></section></main></body></html>';
@@ -127,7 +127,7 @@ const session = createPortalSession({
     const authenticated = view.kind === 'authenticated';
     apps.hidden = shortcuts.hidden = !authenticated;
     manage.hidden = !(authenticated && view.status.manage);
-    remoteDesktop.allow(authenticated && view.status.remoteDesktop);
+    remoteDesktop.allow(authenticated && view.status.remoteDesktop, authenticated ? view.status.remoteUser : undefined);
     loginHelp.hidden = !(view.kind === 'guest' && view.refused);
     dashboard?.renderDashboard(authenticated ? view.status.apps : null, authenticated ? view.status.role : 'view',
       dashboardBase ? dashboardBase + 'gateway-icons.svg' : undefined);

@@ -22,6 +22,14 @@ export const isComputerName = value =>
   typeof value === 'string' && /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/i.test(value);
 
 /**
+ * A Windows account name (https://learn.microsoft.com/windows/win32/api/lmaccess/ns-lmaccess-user_info_1):
+ * without the characters that Windows forbids, so it can never carry another setting of the link.
+ * @param {unknown} value @returns {value is string}
+ */
+export const isUserName = value =>
+  typeof value === 'string' && value.trim() === value && /^[^"/\\[\]:;|=,+*?<>@\p{C}]{1,20}$/u.test(value);
+
+/**
  * Windows has no link of its own for this, so the installation of HomeHub registers one that runs
  * Remote Desktop Connection for the home computer (InstallHomeHubRemoteDesktop, scripts/Common.ps1).
  * That command is fixed: nothing written in the link reaches it.
@@ -31,13 +39,19 @@ export const isComputerName = value =>
  * the app receives it to the letter. With the colons encoded the app opens but finds no computer
  * (error 0x104). The link also names the app, so a device without it is sent to its page in the store.
  * On other devices the colons are encoded. That form was not tried on a real one.
- * @param {string} computer @param {Device} device
+ * The account name saves typing it. A link has no place for a password, and must not have one.
+ * @param {string} computer @param {Device} device @param {string} [user]
  */
-export function connectionLink(computer, device) {
+export function connectionLink(computer, device, user) {
   if (!isComputerName(computer)) throw new Error('Invalid computer name');
+  if (user !== undefined && !isUserName(user)) throw new Error('Invalid account name');
   if (device === 'windows') return 'homehub-remote-desktop:connect';
-  if (device === 'android') return `intent:rdp://full%20address=s:${computer}:${port}#Intent;package=${androidApp};end`;
-  return `rdp://full%20address=s%3A${computer}%3A${port}`;
+  const name = user === undefined ? '' : encodeURIComponent(user);
+  if (device === 'android') {
+    const account = name && `&username=s:${name}`;
+    return `intent:rdp://full%20address=s:${computer}:${port}${account}#Intent;package=${androidApp};end`;
+  }
+  return `rdp://full%20address=s%3A${computer}%3A${port}${name && `&username=s%3A${name}`}`;
 }
 
 /**
@@ -49,15 +63,22 @@ export function createRemoteDesktop({ window, document, computer, cloudOrigin })
   const button = /** @type {HTMLButtonElement} */ (document.querySelector('#remote-desktop'));
   const name = isComputerName(computer) ? computer : null;
   const device = deviceKind(window.navigator);
+  /** @type {string | undefined} */
+  let user;
 
   button.addEventListener('click', () => {
     if (!name) return;
-    if (window.parent === window) window.location.href = connectionLink(name, device);
-    else if (cloudOrigin) window.parent.postMessage({ type: 'homehub:remote-desktop', version: 1 }, cloudOrigin);
+    if (window.parent === window) window.location.href = connectionLink(name, device, user);
+    else if (cloudOrigin)
+      window.parent.postMessage({ type: 'homehub:remote-desktop', version: 1, ...(user && { user }) }, cloudOrigin);
   });
   return {
-    /** @param {boolean} value whether this account may open the home computer */
-    allow(value) {
+    /**
+     * @param {boolean} value whether this account may open the home computer
+     * @param {string} [account] the Windows account of the home computer, when it is known
+     */
+    allow(value, account) {
+      user = value && isUserName(account) ? account : undefined;
       button.hidden = !(value && name);
     },
   };

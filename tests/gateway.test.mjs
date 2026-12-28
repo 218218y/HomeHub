@@ -29,7 +29,7 @@ import { buildCloudWeb } from '../scripts/build-cloud-web.mts';
 import { withoutManifest } from '../platform/gateway-proxy.mts';
 import { listenGateway } from '../platform/gateway.mts';
 import { homeSettings } from '../platform/home-settings.mts';
-import { connectionLink, deviceKind } from '../platform/remote-desktop.mjs';
+import { connectionLink, deviceKind, isUserName } from '../platform/remote-desktop.mjs';
 import { appPolicy } from '../platform/gateway-policy.mts';
 import { gatewayBinding } from '../platform/gateway-network.mts';
 import { testCertificate } from './tls-fixture.mjs';
@@ -1513,6 +1513,7 @@ async function loadCloudSite({
     location: env.location,
     connectionLink,
     deviceKind,
+    isUserName,
     document: env.document,
     window,
     URL,
@@ -1946,6 +1947,10 @@ test('Cloud site opens the screen of the home computer only on a click in the co
     assert.equal(site.location.href, undefined);
     site.userActivation.isActive = true;
     site.ready(path, { ...ask, name: 'evil.example' });
+    assert.equal(site.location.href, connectionLink('home-remote.example.test', 'android'));
+    site.ready(path, { ...ask, user: 'home' });
+    assert.equal(site.location.href, connectionLink('home-remote.example.test', 'android', 'home'));
+    site.ready(path, { ...ask, user: 'a&full address=s:evil.example' });
     assert.equal(site.location.href, connectionLink('home-remote.example.test', 'android'));
     assert.equal(site.phase(), 'connected');
   }
@@ -2791,6 +2796,7 @@ test('The management page passes the gateway only for an account that controls e
     target: id => (id === 'hub' ? local : null),
     status: () => [],
     homeComputer: () => homeComputer,
+    windowsUser: 'home',
   });
   settings.origin = 'https://localhost:' + gateway.address().port;
   const send = (path, token, method = 'GET', headers = {}) =>
@@ -2820,7 +2826,7 @@ test('The management page passes the gateway only for an account that controls e
   ]) {
     const token = await sign(name, role, apps);
     const status = JSON.parse((await send('/api/v1/status', token)).body);
-    assert.deepEqual([status.manage, status.remoteDesktop], [false, false], name);
+    assert.deepEqual([status.manage, status.remoteDesktop, status.remoteUser], [false, false, undefined], name);
     for (const path of ['/manage/', '/assets/manage.js', '/api/v1/system/status', '/api/v1/system/devices'])
       assert.equal((await send(path, token)).status, 403, name + ' ' + path);
     assert.equal((await send(restart, token, 'POST', operator)).status, 403, name);
@@ -2835,6 +2841,8 @@ test('The management page passes the gateway only for an account that controls e
   const offered = async (token = owner) => {
     const status = JSON.parse((await send('/api/v1/status', token)).body);
     assert.equal(status.manage, true);
+    // Only the home computer knows, and only when its screen is offered.
+    assert.equal(status.remoteUser, homeComputer && status.remoteDesktop ? 'home' : undefined);
     return status.remoteDesktop;
   };
   assert.equal(await offered(), true);
@@ -2884,6 +2892,10 @@ test('A refused login says whose key is needed and how to make another', async (
     const page = portalPage(undefined, undefined, scope);
     assert.match(page, new RegExp('<div id="login-help" hidden><p>[^<]*המפתח של ' + computer));
     assert.match(page, /lan-account set household control all/);
+    assert.ok(
+      page.includes('<div class="home-tools"><button id="remote-desktop"'),
+      'the first tool, beside the management',
+    );
     assert.match(page, /<a id="manage"[^>]* aria-label="ניהול מערכת"[^>]* hidden>/);
     assert.match(page, /<button id="remote-desktop"[^>]* aria-label="שליטה מרחוק במחשב הבית"[^>]* hidden>/);
     assert.ok(page.includes('<meta name="homehub-home-computer" content="' + homeSettings.homeComputer + '">'));

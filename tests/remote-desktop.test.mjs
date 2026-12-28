@@ -29,6 +29,20 @@ test('Each device gets what its Remote Desktop application opens', () => {
   assert.equal(decodeURIComponent(link), 'rdp://full address=s:home-remote.example.test:3389');
   for (const device of ['windows', 'android', 'other'])
     assert.ok(URL.canParse(connectionLink(computer, device)), device);
+  // The account is there to save typing, in any language.
+  const user = 'יעל א';
+  assert.equal(
+    connectionLink(computer, 'android', user),
+    intent.replace('#Intent;', '&username=s:' + encodeURIComponent(user) + '#Intent;'),
+  );
+  assert.equal(new URL(connectionLink(computer, 'android', user)).href, connectionLink(computer, 'android', user));
+  assert.equal(
+    decodeURIComponent(connectionLink(computer, 'other', user)),
+    decodeURIComponent(link) + '&username=s:' + user,
+  );
+  assert.equal(connectionLink(computer, 'windows', user), connectionLink(computer, 'windows'));
+  for (const name of ['', ' a', 'a:b', 'a;b', 'a=b', 'a\\b', 'a\nb', 'a'.repeat(21), null, {}])
+    assert.throws(() => connectionLink(computer, 'android', name));
   // A name must not be able to add a setting, another application or another address.
   for (const name of ['', 'a b', 'a&username=s:x', 'a#Intent;package=x', 'a:3390', 'a/b', '-a', 'a.', null, {}])
     assert.throws(() => connectionLink(name, 'android'));
@@ -123,5 +137,15 @@ test('A click opens the application, or asks the site when the page is inside it
     framed.button.listeners.click();
     assert.equal(framed.window.location.href, before);
     assert.deepEqual(framed.sent, [[{ type: 'homehub:remote-desktop', version: 1 }, cloudOrigin]]);
+    for (const page of [direct, framed]) {
+      page.remote.allow(true, 'home');
+      page.button.listeners.click();
+    }
+    assert.equal(direct.window.location.href, connectionLink(computer, device, 'home'));
+    assert.deepEqual(framed.sent[1][0], { type: 'homehub:remote-desktop', version: 1, user: 'home' });
+    // A name that Windows does not allow is left out, and the button still works.
+    direct.remote.allow(true, 'a&b=c');
+    direct.button.listeners.click();
+    assert.equal(direct.window.location.href, connectionLink(computer, device));
   }
 });
