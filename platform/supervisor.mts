@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs';
+import { userInfo } from 'node:os';
 import { basename, join } from 'node:path';
 import {
   codeDir,
@@ -448,6 +449,8 @@ const lan = gatewayListeners({
         activity: activity => activityLog.record('gateway', activity),
         target: async id => (await inspect(id, await portRows())).target,
         homeComputer: (): boolean => lan.paths().some(({ path }) => path === 'remote'),
+        // HomeHub always runs as the user who installed it (its scheduled task), never as SYSTEM.
+        windowsUser: userInfo().username,
         status: async permitted => {
           const rows = await portRows();
           return Promise.all(

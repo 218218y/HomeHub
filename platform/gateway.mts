@@ -58,6 +58,8 @@ interface Resources {
   status(ids: readonly LanApp[]): unknown;
   /** Whether the other devices of the home connect to this computer over Tailscale. */
   homeComputer?(): boolean;
+  /** The Windows account that runs HomeHub on this computer. */
+  windowsUser?: string;
   webUi?: {
     selection(): Promise<string | undefined>;
     asset(id: string, name: string): Promise<Buffer | undefined>;
@@ -109,6 +111,13 @@ function send(
 // Only the configured site may read the answer (CORS, never credentials), and only from a
 // permitted peer; everything else receives the same 403 as any other refused request.
 const probePath = '/homehub-probe';
+/** The home computer offers its screen to other devices, not to itself, and names the account to open it with. */
+function remoteScreen(account: Session['account'], settings: Settings, resources: Resources) {
+  const home = resources.homeComputer?.();
+  const remoteDesktop = mayManage(account) && !(settings.scope === 'this-pc' && home);
+  return { remoteDesktop, ...(remoteDesktop && home && { remoteUser: resources.windowsUser }) };
+}
+
 function probe(req: IncomingMessage, res: ServerResponse, settings: Settings) {
   const preflight = req.method === 'OPTIONS';
   if (
@@ -405,8 +414,7 @@ export async function listenGateway(
             apiVersion: gatewayDashboardApi,
             role: session.account.role,
             manage: mayManage(session.account),
-            // The home computer does not open its own screen.
-            remoteDesktop: mayManage(session.account) && !(settings.scope === 'this-pc' && resources.homeComputer?.()),
+            ...remoteScreen(session.account, settings, resources),
             apps,
           });
           return send(res, 200, 'application/json', req.method === 'HEAD' ? '' : body);

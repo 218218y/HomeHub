@@ -1,5 +1,5 @@
 import { cloudOrigin, gateways, preferredOrder, localHome } from './site-config.js';
-import { connectionLink, deviceKind } from './remote-desktop.js';
+import { connectionLink, deviceKind, isUserName } from './remote-desktop.js';
 /** @typedef {import('./site-config.js').Path} Path */
 /** @typedef {'auto' | 'remote-first' | 'local-first' | Path} Via */
 /** @typedef {'network' | 'timeout' | 'refused' | 'unexpected' | 'denied' | 'notReady'} Failure */
@@ -753,10 +753,10 @@ if (location.origin !== cloudOrigin || !paths.length) {
     )
       return;
     const data = event.data;
-    // The page may only ask. The computer and the link are the site's own.
+    // The page may only ask and name the account. The computer and the link are the site's own.
     if (data?.type === 'homehub:remote-desktop' && data.version === 1) {
       if (current.ready && homeComputer && navigator.userActivation?.isActive !== false)
-        location.href = connectionLink(homeComputer, device);
+        location.href = connectionLink(homeComputer, device, isUserName(data.user) ? data.user : undefined);
       return;
     }
     // A gateway older than the path field is accepted; a different path is not.

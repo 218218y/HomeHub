@@ -1,7 +1,7 @@
 // @ts-check
 // Browser-side session lifecycle. Authorization itself remains on the Gateway.
 /** @typedef {{id:string, label:string, status:string, available:boolean, url:string}} PortalApp */
-/** @typedef {{apiVersion:1, role:'view'|'control', manage:boolean, remoteDesktop:boolean, apps:PortalApp[]}} PortalStatus */
+/** @typedef {{apiVersion:1, role:'view'|'control', manage:boolean, remoteDesktop:boolean, remoteUser?:string, apps:PortalApp[]}} PortalStatus */
 /** @typedef {{kind:'loading'|'guest'|'unavailable'|'mutating'|'logoutFailed'|'suspended', message:string, operation?:'login'|'logout', canLogout?:boolean, refused?:boolean} | {kind:'authenticated', status:PortalStatus}} PortalView */
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -50,6 +50,7 @@ export function decodePortalStatus(value) {
     role: value.role,
     manage: value.manage === true,
     remoteDesktop: value.remoteDesktop === true,
+    ...(typeof value.remoteUser === 'string' && { remoteUser: value.remoteUser }),
     apps,
   };
 }

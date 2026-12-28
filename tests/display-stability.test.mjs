@@ -1647,7 +1647,7 @@ async function portalFiles(cloudOrigin) {
   const source = name => readFile(new URL('../' + name, import.meta.url), 'utf8');
   const code = 'text/javascript',
     css = 'text/css';
-  const status = { apiVersion: 1, role: 'control', manage: true, remoteDesktop: true, apps: [] };
+  const status = { apiVersion: 1, role: 'control', manage: true, remoteDesktop: true, remoteUser: 'home', apps: [] };
   return {
     '/': ['text/html; charset=utf-8', portalPage(cloudOrigin, undefined, 'tailnet')],
     '/portal.js': [code, script],
@@ -1843,8 +1843,12 @@ test(
     phone.page.on('download', file => files.push(file.suggestedFilename()));
     await phone.frame.getByRole('button', { name: label }).click();
     await phone.page.waitForFunction(() => window.opened.length);
-    assert.deepEqual(await phone.opened(), [connectionLink(computer, 'android')]);
+    assert.deepEqual(await phone.opened(), [connectionLink(computer, 'android', 'home')]);
     assert.equal(await inner.evaluate(() => document.body.innerText), before);
+    // In this page the first tool is the right-most one, with the management beside it.
+    const left = async selector => (await inner.locator(selector).boundingBox()).x;
+    assert.ok((await left('#remote-desktop')) > (await left('#manage')));
+    assert.ok((await left('#manage')) > (await left('#theme')));
     assert.equal(
       await inner.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
       true,
