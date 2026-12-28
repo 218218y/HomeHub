@@ -1839,9 +1839,13 @@ test(
     );
     const inner = phone.page.frames().find(frame => frame.url().startsWith('https://' + computer));
     assert.deepEqual(await phone.opened(), []);
-    await phone.frame.getByRole('button', { name: label }).click();
-    await phone.page.waitForFunction(() => window.opened.length);
-    assert.deepEqual(await phone.opened(), [connectionLink(computer, 'android')]);
+    const [phoneDownload] = await Promise.all([
+      phone.page.waitForEvent('download'),
+      phone.frame.getByRole('button', { name: label }).click(),
+    ]);
+    assert.equal(phoneDownload.suggestedFilename(), 'HomeHub.rdp');
+    assert.equal(await readFile(await phoneDownload.path(), 'utf8'), connectionFile(computer));
+    assert.deepEqual(await phone.opened(), []);
     await phone.frame.getByText(homeSettings.homeComputer, { exact: false }).waitFor();
     assert.equal(
       await inner.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),

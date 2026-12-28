@@ -1407,6 +1407,7 @@ async function loadCloudSite({
   };
   const env = {
     elements,
+    downloads: [],
     location: { origin, search },
     userActivation: { isActive: true },
     calls,
@@ -1476,7 +1477,10 @@ async function loadCloudSite({
     localHome,
     preferredOrder: Object.freeze(preferredOrder ?? ['local', 'remote'].filter(path => gateways[path])),
     location: env.location,
-    connectionLink,
+    openConnection: (_window, _document, computer, device) => {
+      if (device === 'android') env.downloads.push(computer);
+      else env.location.href = connectionLink(computer, device);
+    },
     deviceKind,
     document: env.document,
     window,
@@ -1911,7 +1915,8 @@ test('Cloud site opens the screen of the home computer only on a click in the co
     assert.equal(site.location.href, undefined);
     site.userActivation.isActive = true;
     site.ready(path, { ...ask, name: 'evil.example' });
-    assert.equal(site.location.href, connectionLink('home-remote.example.test', 'android'));
+    assert.deepEqual(site.downloads, ['home-remote.example.test']);
+    assert.equal(site.location.href, undefined);
     assert.equal(site.phase(), 'connected');
   }
   // Without a remote path the site does not know the home computer.

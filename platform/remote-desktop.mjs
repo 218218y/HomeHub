@@ -5,8 +5,6 @@
 /** @typedef {'windows' | 'android' | 'other'} Device */
 
 const port = 3389;
-// "Windows App", formerly Microsoft Remote Desktop.
-const androidApp = 'com.microsoft.rdc.androidx';
 
 /**
  * @param {{userAgent?: string, userAgentData?: {platform?: string}}} navigator
@@ -25,17 +23,35 @@ export const isComputerName = value =>
  * Windows has no link of its own for this, so the installation of HomeHub registers one that runs
  * Remote Desktop Connection for the home computer (InstallHomeHubRemoteDesktop, scripts/Common.ps1).
  * That command is fixed: nothing written in the link reaches it.
- * Elsewhere this is the link of Microsoft's app. Microsoft writes the colons as they are, but then
- * the link has an invalid port and a browser that follows the URL standard refuses it. Encoded, the
- * app decodes the same text.
- * On Android it names the app, so that a device without it is sent to its page in the store.
+ * Android browsers can change the RDP URI while handing it to the app. Use a connection
+ * file on Android instead. Its address is written verbatim in the RDP format.
  * @param {string} computer @param {Device} device
  */
 export function connectionLink(computer, device) {
   if (!isComputerName(computer)) throw new Error('Invalid computer name');
   if (device === 'windows') return 'homehub-remote-desktop:connect';
+  if (device === 'android') throw new Error('Use a connection file on Android');
   const target = `//full%20address=s%3A${computer}%3A${port}`;
-  return device === 'android' ? `intent:${target}#Intent;scheme=rdp;package=${androidApp};end` : 'rdp:' + target;
+  return 'rdp:' + target;
+}
+
+/**
+ * Download a connection file for the user to open with Windows App. No credentials are included.
+ * @param {Document} document @param {string} computer
+ */
+export function downloadConnection(document, computer) {
+  const url = URL.createObjectURL(new Blob([connectionFile(computer)], { type: 'application/rdp' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'HomeHub.rdp';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** @param {Window} window @param {Document} document @param {string} computer @param {Device} device */
+export function openConnection(window, document, computer, device) {
+  if (device === 'android') downloadConnection(document, computer);
+  else window.location.href = connectionLink(computer, device);
 }
 
 /**
@@ -71,23 +87,20 @@ export function createRemoteDesktop({ window, document, computer, cloudOrigin })
 
   button.addEventListener('click', () => {
     if (!name) return;
-    if (window.parent === window) window.location.href = connectionLink(name, device);
+    if (window.parent === window) openConnection(window, document, name, device);
     else if (cloudOrigin) window.parent.postMessage({ type: 'homehub:remote-desktop', version: 1 }, cloudOrigin);
     // A page cannot know whether the application opened, so the other way is always beside it.
     text.textContent =
       device === 'windows'
         ? 'השליטה מרחוק נפתחת ב"חיבור לשולחן עבודה מרוחק" של Windows. אם לא נפתחה, מעדכנים את HomeHub במחשב הזה, או מורידים קובץ חיבור.'
-        : `החיבור נפתח ביישום Windows. אם לא נפתח, מוסיפים ביישום מחשב חדש בשם \u2066${name}\u2069, או פותחים בו את קובץ החיבור.`;
+        : device === 'android'
+          ? `קובץ החיבור הורד. פתחו אותו מההורדות באמצעות Windows App. אפשר גם להוסיף PC connection בשם \u2066${name}\u2069.`
+          : `אם היישום לא נפתח, הוסיפו מחשב בשם \u2066${name}\u2069 או פתחו את קובץ החיבור.`;
     help.hidden = false;
   });
   save.addEventListener('click', () => {
     if (!name) return;
-    const url = URL.createObjectURL(new Blob([connectionFile(name)], { type: 'application/x-rdp' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'HomeHub.rdp';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    downloadConnection(document, name);
   });
   return {
     /** @param {boolean} value whether this account may open the home computer */
