@@ -1,21 +1,9 @@
 // The card of one air conditioner, and the parts that its full control shows too.
 import type { ReactNode } from 'react';
-import {
-  ArrowUpLeft,
-  CircleGauge,
-  Clock3,
-  Droplet,
-  Fan,
-  Minus,
-  Plus,
-  Power,
-  Snowflake,
-  Star,
-  Sun,
-  Thermometer,
-} from 'lucide-react';
+import { ArrowUpLeft, CircleGauge, Clock3, Droplet, Fan, Power, Snowflake, Star, Sun, Thermometer } from 'lucide-react';
 import { actionLabel, clock, fans, modes, type Action, type Device, type Schedule } from './api';
 import { viewOnlyPage } from '../../../shared/ui/react/device-client';
+import { TemperatureDial } from './TemperatureDial';
 import { climateModes, climateTone } from '../../../shared/ui/react/climate-mode.mts';
 
 export const modeIcons = [CircleGauge, Snowflake, Droplet, Fan, Sun];
@@ -124,102 +112,6 @@ export function ReadingDetails({
         </span>
       )}
       {children}
-    </div>
-  );
-}
-
-const coldest = 16,
-  hottest = 30;
-
-/** Two thirds of a ring, from the coldest target on the left to the hottest on the right. */
-function TemperatureArc({ value }: { value?: number | undefined }) {
-  const part = value === undefined ? undefined : (value - coldest) / (hottest - coldest);
-  const angle = ((150 + 240 * (part ?? 0)) * Math.PI) / 180;
-  const arc = 'M23.8 144A88 88 0 1 1 176.2 144';
-  return (
-    <svg className="temperature-arc" viewBox="0 0 200 156" aria-hidden="true">
-      <path d={arc} />
-      {part !== undefined && (
-        <>
-          <path className="arc-value" d={arc} pathLength={1} strokeDasharray={`${part} 2`} />
-          <circle cx={100 + 88 * Math.cos(angle)} cy={100 + 88 * Math.sin(angle)} r={8} />
-        </>
-      )}
-    </svg>
-  );
-}
-
-/** The target temperature inside its arc, with one step at each side. `children` stands in the opening of the arc. */
-export function TemperatureDial({
-  device,
-  disabled,
-  control,
-  open,
-  children,
-}: {
-  device: Device;
-  disabled: boolean;
-  control: (action: Action) => void;
-  open?: (() => void) | undefined;
-  children: ReactNode;
-}) {
-  const temperature = typeof device.state.temperature === 'number' ? device.state.temperature : undefined;
-  const unit = device.state.fahrenheit ? '°F' : '°';
-  const adjustable = device.capabilities.includes('temperature') && !device.state.fahrenheit;
-  const value =
-    adjustable &&
-    temperature !== undefined &&
-    Number.isInteger(temperature) &&
-    temperature >= coldest &&
-    temperature <= hottest
-      ? temperature
-      : undefined;
-  const reading = (
-    <>
-      <small dir="rtl">טמפרטורת יעד</small>
-      <bdi>
-        {temperature === undefined ? (
-          '—'
-        ) : (
-          <>
-            {temperature}
-            <span className="temperature-unit">{unit}</span>
-          </>
-        )}
-      </bdi>
-    </>
-  );
-  const step = (change: 1 | -1) =>
-    adjustable && (
-      <button
-        type="button"
-        className="temperature-step"
-        disabled={disabled || value === undefined || value === (change > 0 ? hottest : coldest)}
-        onClick={() => {
-          if (value !== undefined) control({ temperature: value + change });
-        }}
-        aria-label={change > 0 ? 'העלאת טמפרטורה' : 'הורדת טמפרטורה'}
-      >
-        {change > 0 ? <Plus size={22} /> : <Minus size={22} />}
-      </button>
-    );
-  return (
-    <div className="setpoint" role="group" dir="ltr" aria-label={`טמפרטורת יעד · ${device.name}`}>
-      {step(-1)}
-      <div className="temperature-dial">
-        <TemperatureArc value={value} />
-        {open ? (
-          <button type="button" className="temperature" onClick={open}>
-            {reading}
-          </button>
-        ) : (
-          <div className="temperature">{reading}</div>
-        )}
-        <div className="dial-status" dir="rtl">
-          {children}
-        </div>
-      </div>
-      {step(1)}
     </div>
   );
 }
@@ -361,7 +253,7 @@ export function DeviceCard({
           control={control}
         />
       </div>
-      <TemperatureDial device={d} disabled={disabled} control={control} open={show}>
+      <TemperatureDial device={d} disabled={disabled} pending={pending} control={control} open={show}>
         <DeviceStatus device={d} connected={connected} pending={pending} />
       </TemperatureDial>
       <ReadingDetails device={d}>

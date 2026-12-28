@@ -122,10 +122,19 @@ nav a:hover, nav a[aria-current] { color: var(--accent); background: var(--accen
 /* The dial: an arc from 16 to 30 degrees, the target inside it and the state in its opening. */
 .setpoint { display: grid; grid-template-columns: minmax(48px, 1fr) auto minmax(48px, 1fr); align-items: center; justify-items: center; min-width: 0; padding: 4px 8px 0; }
 .temperature-dial { grid-column: 2; position: relative; display: grid; justify-items: center; width: clamp(128px, 50cqi, 188px); aspect-ratio: 200 / 156; }
-.temperature-arc { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.temperature-arc { position: absolute; inset: 0; touch-action: pan-y pinch-zoom; pointer-events: none; }
+.temperature-arc svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .temperature-arc path { fill: none; stroke: var(--card-line); stroke-width: 9; stroke-linecap: round; }
 .temperature-arc .arc-value { stroke: var(--climate-ink); transition: stroke-dasharray .3s ease; }
-.temperature-arc circle { fill: light-dark(#fff, #14201d); stroke: var(--climate-ink); stroke-width: 5; }
+.temperature-arc circle { fill: light-dark(#fff, #14201d); stroke: var(--climate-ink); stroke-width: 5; transition: stroke-width .15s ease; }
+/* The arc is pulled from its grip, or pressed anywhere along it. Only the grip keeps a touch from scrolling the page. */
+.temperature-arc .arc-reach { stroke: transparent; stroke-width: 34; pointer-events: stroke; cursor: pointer; }
+.arc-grip { position: absolute; width: 46px; height: 46px; translate: -50% -50%; border-radius: 50%; pointer-events: auto; touch-action: none; cursor: grab; }
+.temperature-arc[data-movable="true"]:hover circle { stroke-width: 7; }
+.temperature-arc[data-pulling="true"] { cursor: grabbing; }
+.temperature-arc[data-pulling="true"] :is(.arc-grip, .arc-reach) { cursor: grabbing; }
+.temperature-arc[data-pulling="true"] circle { stroke-width: 9; }
+.temperature-arc[data-pulling="true"] .arc-value { transition: none; }
 [data-climate="off"] .temperature-arc :is(.arc-value, circle), [data-climate="offline"] .temperature-arc :is(.arc-value, circle) { opacity: .45; }
 .temperature { align-self: center; display: grid; justify-items: center; min-width: 44px; padding: 0 4px; border: 0; background: none; color: var(--climate-ink); border-radius: var(--radius-xl); }
 .temperature small { color: var(--card-soft); font-size: var(--text-xs); line-height: 1.4; }

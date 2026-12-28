@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { updateCommandWarning } from '../frontend/command-feedback.ts';
+import { pulledTarget, targetAt, targetPoint } from '../frontend/dial.ts';
 
 test('Manual command warnings resolve independently of other devices', () => {
   const empty = new Map();
@@ -915,4 +916,160 @@ test('Climate never offers to resend a command whose result is unknown', { timeo
   assert.equal(await report.count(), 0);
   assert.equal(replies.length, 0);
   assert.deepEqual(errors, []);
+});
+
+test('The arc gives every target its own place, and a pull does not leap over its opening', () => {
+  for (let target = 16; target <= 30; target++) {
+    const { x, y } = targetPoint(target);
+    assert.equal(targetAt(x, y), target);
+    // A pointer beside the arc, nearer or farther, means the same target.
+    assert.equal(targetAt(100 + (x - 100) * 0.6, 100 + (y - 100) * 0.6), target);
+  }
+  assert.deepEqual([targetAt(90, 190), targetAt(110, 190)], [16, 30], 'the opening belongs to its nearer end');
+  assert.deepEqual([pulledTarget(30, 16), pulledTarget(16, 30), pulledTarget(23, 24)], [30, 16, 24]);
+});
+
+test('The target is pulled along the arc of a card and of the full control, with a mouse and with a touch', async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const open = async options => {
+    const context = await browser.newContext({ colorScheme: 'light', ...options });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    const devices = [1, 2, 3].map(index => ({
+      id: String(index).padStart(12, '0'),
+      name: 'מזגן ' + index,
+      area: 'בית',
+      favorite: false,
+      online: index !== 3,
+      ip: '192.168.1.' + index,
+      version: 1,
+      firmware: 'fixture',
+      last_seen: 1700000000,
+      capabilities: ['power', 'mode', 'temperature'],
+      state: { power: 1, mode: 1, temperature: 22 },
+    }));
+    const overview = {
+      devices,
+      schedules: [],
+      groups: [],
+      history: [],
+      discovery: null,
+      health: null,
+      display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
+    };
+    const writes = [];
+    const answer = { hold: undefined };
+    await page.route('http://climate.test/**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/api/overview') return route.fulfill({ json: overview });
+      if (route.request().method() === 'PATCH') {
+        const device = devices.find(item => path.includes(item.id));
+        const action = route.request().postDataJSON();
+        writes.push([device.name, action]);
+        await answer.hold;
+        Object.assign(device.state, action);
+        return route.fulfill({ json: { device: device.id, status: 'verified' } });
+      }
+      return route.fulfill({ path: join(web, path === '/' ? 'index.html' : path) });
+    });
+    await page.routeWebSocket('**/api/events', socket => socket.send(JSON.stringify(overview)));
+    await page.goto('http://climate.test/');
+    const card = index => page.locator('.device-card').nth(index);
+    await card(0).waitFor();
+    /** Where a target stands on the arc inside `scope`, in the page. */
+    const place = async (scope, target) => {
+      const box = await scope.locator('.temperature-arc').boundingBox();
+      const point = targetPoint(target);
+      return [box.x + (point.x / 200) * box.width, box.y + (point.y / 156) * box.height];
+    };
+    const target = scope => scope.locator('.temperature bdi').innerText();
+    return { context, page, card, place, target, writes, answer };
+  };
+
+  await t.test('mouse', async () => {
+    const { page, card, place, target, writes, answer } = await open({ viewport: { width: 1200, height: 900 } });
+    const first = card(0);
+    await page.mouse.move(...(await place(first, 22)));
+    await page.mouse.down();
+    await page.mouse.move(...(await place(first, 24)), { steps: 4 });
+    await page.mouse.move(...(await place(first, 26)), { steps: 4 });
+    assert.match(await target(first), /^26/, 'the number follows the pointer');
+    assert.deepEqual(writes, [], 'nothing is sent while the arc is held');
+    const release = Promise.withResolvers();
+    answer.hold = release.promise;
+    await page.mouse.up();
+    await first.getByText('שולח פקודה…').waitFor();
+    assert.match(await target(first), /^26/, 'the number stays while the command is on its way');
+    assert.equal(await first.locator('.arc-grip').count(), 0, 'no second pull before the answer');
+    release.resolve();
+    await first.locator('.arc-grip').waitFor();
+    assert.match(await target(first), /^26/);
+    assert.deepEqual(writes, [['מזגן 1', { temperature: 26 }]]);
+    assert.equal(await page.locator('dialog[open]').count(), 0, 'a pull does not open the full control');
+
+    // A press on the grip changes nothing, and a press on the arc is one command.
+    const [x, y] = await place(first, 26);
+    await page.mouse.click(x + 14, y + 6);
+    await page.mouse.click(...(await place(first, 19)));
+    await first.getByText('19', { exact: false }).first().waitFor();
+    await first.locator('.arc-grip').waitFor();
+    assert.deepEqual(writes.slice(1), [['מזגן 1', { temperature: 19 }]]);
+    assert.equal(await page.locator('dialog[open]').count(), 0);
+
+    // Past the end of the arc the target stays at the end.
+    await page.mouse.move(...(await place(first, 19)));
+    await page.mouse.down();
+    await page.mouse.move(...(await place(first, 16)), { steps: 4 });
+    await page.mouse.move(...(await place(first, 30)), { steps: 1 });
+    assert.match(await target(first), /^16/);
+    await page.mouse.up();
+    await first.locator('.arc-grip').waitFor();
+    assert.deepEqual(writes.at(-1), ['מזגן 1', { temperature: 16 }]);
+
+    assert.equal(await card(2).locator('.arc-grip, .arc-reach').count(), 0, 'a unit that is away has no grip');
+    const count = writes.length;
+    await page.mouse.click(...(await place(card(2), 28)));
+    assert.equal(writes.length, count);
+
+    await card(1).getByRole('button', { name: 'שליטה מלאה' }).click();
+    const dialog = page.locator('dialog[open]');
+    await dialog.locator('.arc-grip').waitFor();
+    await page.mouse.move(...(await place(dialog, 22)));
+    await page.mouse.down();
+    await page.mouse.move(...(await place(dialog, 25)), { steps: 6 });
+    await page.mouse.up();
+    await dialog.locator('.arc-grip').waitFor();
+    assert.deepEqual(writes.slice(count), [['מזגן 2', { temperature: 25 }]]);
+  });
+
+  await t.test('touch', async () => {
+    const { context, page, card, place, target, writes } = await open({
+      viewport: { width: 390, height: 700 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    const session = await context.newCDPSession(page);
+    const touch = (type, point) =>
+      session.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [{ x: point[0], y: point[1] }] : [] });
+    const swipe = async (from, to) => {
+      await touch('touchStart', from);
+      for (let step = 1; step <= 8; step++)
+        await touch('touchMove', [from[0] + ((to[0] - from[0]) * step) / 8, from[1] + ((to[1] - from[1]) * step) / 8]);
+      await touch('touchEnd');
+    };
+    const first = card(0);
+    // The grip stands on the steep side of the arc. Pulling it down must not scroll the page instead.
+    await swipe(await place(first, 22), await place(first, 18));
+    await first.locator('.arc-grip').waitFor();
+    assert.deepEqual(writes, [['מזגן 1', { temperature: 18 }]]);
+    assert.equal(await page.evaluate(() => scrollY), 0);
+    // A swipe that only begins on the arc scrolls the page and changes nothing.
+    const [x, y] = await place(first, 27);
+    await swipe([x, y], [x, y - 160]);
+    await page.waitForFunction(() => scrollY > 40);
+    assert.match(await target(first), /^18/);
+    assert.equal(writes.length, 1);
+  });
 });

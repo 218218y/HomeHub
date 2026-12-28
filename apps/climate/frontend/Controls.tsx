@@ -20,7 +20,8 @@ import {
 import { fans, modes, horizontalSwing, verticalSwing, type Action, type Device } from './api';
 import { viewOnlyPage } from '../../../shared/ui/react/device-client';
 import { climateModes } from '../../../shared/ui/react/climate-mode.mts';
-import { deviceState, DeviceStatus, modeIcons, PowerButton, ReadingDetails, TemperatureDial } from './DeviceCard';
+import { deviceState, DeviceStatus, modeIcons, PowerButton, ReadingDetails } from './DeviceCard';
+import { TemperatureDial } from './TemperatureDial';
 
 export function Modal({
   title,
@@ -198,7 +199,7 @@ export function DeviceControl({
               </div>
               <PowerButton device={d} label="הפעלה או כיבוי" disabled={disabled} control={control} />
             </div>
-            <TemperatureDial device={d} disabled={disabled} control={control}>
+            <TemperatureDial device={d} disabled={disabled} pending={pending} control={control}>
               <DeviceStatus device={d} pending={pending} />
             </TemperatureDial>
           </div>
