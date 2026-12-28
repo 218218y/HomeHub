@@ -94,11 +94,11 @@ test(
     };
     registerHooks({ load(url, context, next) {
       if (url.endsWith('/device-inventory.mts')) return { format: 'module', shortCircuit: true, source:
-        'import { existsSync } from "node:fs"; const sources = new Map(Object.entries(' + JSON.stringify(inventory) + '));' +
-        'export const cameraInventory = async () => ({ sources, executable: true, revision: existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-catalog')))} + ') ? "reject-catalog-revision" : existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-archive')))} + ') ? "reject-archive-revision" : existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'new-revision')))} + ') ? "new-revision" : "fixture-revision" });' +
+        'import { existsSync } from "node:fs"; let read = 0; const sources = new Map(Object.entries(' + JSON.stringify(inventory) + '));' +
+        'export const cameraInventory = async ({ cachedOnly } = {}) => existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'account-changed')))} + ') && (cachedOnly || !++read) && !read ? { sources: new Map(), executable: true, issue: "inventoryUnavailable" } : ({ sources, executable: true, revision: existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-catalog')))} + ') ? "reject-catalog-revision" : existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-archive')))} + ') ? "reject-archive-revision" : existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'replaced')))} + ') ? "replaced-revision" : existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'replace')))} + ') ? "replace-revision" : existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'new-revision')))} + ') ? "new-revision" : "fixture-revision" });' +
         'export const configuredCameras = async () => sources;' };
       if (url.endsWith('/device-tool.mts')) return { format: 'module', shortCircuit: true, source:
-        'import { DeviceError } from "./device-protocol.mts"; import { existsSync } from "node:fs";' +
+        'import { DeviceError } from "./device-protocol.mts"; import { existsSync, writeFileSync } from "node:fs";' +
         'export const verifyBuild = async () => ({ verified: true, build: null });' +
         'export const activeWorkers = () => 0, stopWorkers = async () => {};' +
         'export const startTool = async () => { throw new DeviceError(existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-auth')))} + ') ? "profileSignIn" : "cameraUnavailable"); };' +
@@ -107,7 +107,7 @@ test(
         'if (operation === "cameraPower") { if (extra.powerLab.on !== undefined) on = extra.powerLab.on; return Buffer.from(JSON.stringify({ on })); }' +
         'if (operation === "cameraEvents") return Buffer.from(JSON.stringify({ events: [{ atMs: extra.eventWindow.beginMs+1000, kind: "person", ignored: "private", image: { fileId: "cloud-file", storeId: "cloud-store" } }], partial: false }));' +
         'if (operation === "cameraEventImage") { if (extra.eventImage.fileId !== "cloud-file" || extra.eventImage.storeId !== "cloud-store") throw Error("bad image reference"); return Buffer.from([255,216,255,217]); }' +
-        'if (operation === "catalog") { if (existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-catalog')))} + ')) throw new DeviceError("deviceAuthentication"); if (existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-archive')))} + ')) throw new DeviceError("archiveCardMissing"); return Buffer.from(JSON.stringify({ clips: [{ start: 1700000000, duration: 60, event: false }], partial: false })); }' +
+        'if (operation === "catalog") { if (existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-catalog')))} + ')) throw new DeviceError("deviceAuthentication"); if (existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'reject-archive')))} + ')) throw new DeviceError("archiveCardMissing"); if (existsSync(' + ${JSON.stringify(JSON.stringify(join(data, 'replace')))} + ')) writeFileSync(' + ${JSON.stringify(JSON.stringify(join(data, 'replaced')))} + ', ""); return Buffer.from(JSON.stringify({ clips: [{ start: 1700000000, duration: 60, event: false }], partial: false })); }' +
         'if (operation === "locate") return Buffer.from(JSON.stringify({ host: "not-a-private-address" }));' +
         'if (operation === "xiaomiStatus") return Buffer.from(JSON.stringify({ accounts: 0 }));' +
         'if (operation === "xiaomiDiscovery") return Buffer.from(JSON.stringify({ refreshedAccounts: 1, matchedChannels: 1 }));' +
@@ -420,6 +420,16 @@ test(
     assert.equal(skipped.status, 'deferred');
     assert.equal(skipped.addressChanged, false);
     assert.ok(skipped.retryInMs > 0 && skipped.retryInMs <= 60000);
+
+    // The account changed: once before the read, when the list of cameras is not known yet, and once during it.
+    await writeFile(join(data, 'account-changed'), '');
+    const unknown = await warm();
+    assert.deepEqual([unknown.status, unknown.failure], ['deferred', undefined]);
+    assert.ok(unknown.retryInMs > 0 && unknown.retryInMs <= 15000);
+    assert.equal((await warm()).status, 'fresh', 'the first answer had the list read again');
+    await writeFile(join(data, 'replace'), '');
+    const replaced = await warm();
+    assert.deepEqual([replaced.status, replaced.failure], ['deferred', undefined]);
 
     // The camera answered and its card did not: a result for this lens, which holds back no other connection.
     await writeFile(join(data, 'reject-archive'), '');
