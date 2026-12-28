@@ -1,7 +1,13 @@
 import { Icon } from '../../../shared/ui/react/Icon.tsx';
+import type { ReactNode } from 'react';
 import type { CameraObservations } from '../device-observations.mts';
 
-const recordingLabels = { continuous: 'רציפה', motion: 'לפי תנועה', off: 'כבויה לפי דיווח הדגם' };
+const recordingLabels = {
+  automatic: 'אוטומטית',
+  continuous: 'רציפה',
+  motion: 'לפי תנועה',
+  off: 'כבויה לפי דיווח הדגם',
+};
 const statusLabels = {
   ready: 'זמין',
   absent: 'לא הוכנס',
@@ -20,9 +26,18 @@ function clockLabel(value: string) {
   return value.endsWith(':00') && value.length === 8 ? value.slice(0, 5) : value;
 }
 
-export function ObservationCards({ report }: { report: CameraObservations }) {
+function capacity(kib: number) {
+  if (kib === 0) return '0 B';
+  const unit = kib >= 1048576 ? 'GiB' : kib >= 1024 ? 'MiB' : 'KiB';
+  const size = kib / (unit === 'GiB' ? 1048576 : unit === 'MiB' ? 1024 : 1);
+  return size.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ' + unit;
+}
+
+export function ObservationCards({ report, children }: { report: CameraObservations; children?: ReactNode }) {
   const { recordingMode, localStorage, sdStatus, sdFreePercent, surveillanceStart, surveillanceEnd } = report;
-  const storage = [recordingMode, localStorage, sdStatus, sdFreePercent].some(value => value !== undefined);
+  const storage =
+    Boolean(children) ||
+    [recordingMode, localStorage, sdStatus, sdFreePercent, report.sdStatusCode].some(value => value !== undefined);
   const time = surveillanceStart && surveillanceEnd;
   const types = [
     ['זיהוי אנשים', report.detectPeople],
@@ -52,6 +67,12 @@ export function ObservationCards({ report }: { report: CameraObservations }) {
                 <dd data-active={localStorage}>{localStorage ? 'מופעל' : 'מכובה'}</dd>
               </div>
             )}
+            {report.sdStatusCode !== undefined && report.sdStatusCode !== 0 && (
+              <div>
+                <dt>קוד מצב הכרטיס</dt>
+                <dd>{report.sdStatusCode}</dd>
+              </div>
+            )}
             {sdStatus && (
               <div>
                 <dt>כרטיס זיכרון</dt>
@@ -62,12 +83,27 @@ export function ObservationCards({ report }: { report: CameraObservations }) {
               <div className="camera-storage-free">
                 <dt>שטח פנוי בכרטיס</dt>
                 <dd>
-                  <span dir="ltr">{sdFreePercent}%</span>
+                  <span dir="ltr">
+                    {sdFreePercent > 0 && sdFreePercent < 0.01
+                      ? '<0.01'
+                      : sdFreePercent.toLocaleString('en-US', { maximumFractionDigits: 2 })}
+                    %
+                  </span>
                 </dd>
                 <meter min={0} max={100} value={sdFreePercent} aria-label="שטח פנוי בכרטיס" />
               </div>
             )}
           </dl>
+          {report.sdFreeKiB !== undefined && report.sdTotalKiB !== undefined && (
+            <p className="camera-card-detail">
+              <bdi dir="ltr">{capacity(report.sdFreeKiB)}</bdi> פנויים מתוך{' '}
+              <bdi dir="ltr">{capacity(report.sdTotalKiB)}</bdi> בקירוב
+            </p>
+          )}
+          {sdFreePercent === undefined && sdStatus !== 'absent' && sdStatus !== 'ejected' && (
+            <p className="camera-card-detail">נתוני הנפח לא התקבלו מהמצלמה.</p>
+          )}
+          {children}
         </section>
       )}
       {alerts && (

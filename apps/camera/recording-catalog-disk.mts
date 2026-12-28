@@ -74,7 +74,40 @@ export function recordingCatalogDisk(location: URL, now = Date.now) {
       .catch(() => {}));
   }
 
+  function persist() {
+    if (pending) return;
+    pending = true;
+    writes = writes
+      .then(async () => {
+        pending = false;
+        const ordered = [...snapshots.values()]
+          .filter(item => usable(item.checkedAt, item.partial))
+          .reverse()
+          .slice(0, capacity);
+        let bytes = 128;
+        const bounded = [];
+        for (const item of ordered) {
+          bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
+          if (bytes > fileLimit) break;
+          bounded.push(item);
+        }
+        snapshots.clear();
+        for (const item of bounded.reverse()) snapshots.set(item.key, item);
+        await writeAtomicJson(location, { version: 2, snapshots: bounded });
+      })
+      .catch(() => {});
+  }
+
   return {
+    async forget(keys: readonly string[]) {
+      await load();
+      for (const key of keys) {
+        snapshots.delete(key);
+        views.forget(key);
+      }
+      persist();
+      await writes;
+    },
     async get(key: string) {
       await load();
       const saved = snapshots.get(key);
@@ -92,27 +125,7 @@ export function recordingCatalogDisk(location: URL, now = Date.now) {
         snapshots.delete(key);
         snapshots.set(key, entry);
         if (snapshots.size > capacity) snapshots.delete(snapshots.keys().next().value!);
-        if (pending) return;
-        pending = true;
-        writes = writes
-          .then(async () => {
-            pending = false;
-            const ordered = [...snapshots.values()]
-              .filter(item => usable(item.checkedAt, item.partial))
-              .reverse()
-              .slice(0, capacity);
-            let bytes = 128;
-            const bounded = [];
-            for (const item of ordered) {
-              bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
-              if (bytes > fileLimit) break;
-              bounded.push(item);
-            }
-            snapshots.clear();
-            for (const item of bounded.reverse()) snapshots.set(item.key, item);
-            await writeAtomicJson(location, { version: 2, snapshots: bounded });
-          })
-          .catch(() => {});
+        persist();
       });
       return changed.then(() => writes);
     },

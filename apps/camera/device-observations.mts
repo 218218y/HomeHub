@@ -1,4 +1,4 @@
-const recordingModes = ['continuous', 'motion', 'off'] as const;
+const recordingModes = ['continuous', 'motion', 'off', 'automatic'] as const;
 const cardStatuses = [
   'ready',
   'absent',
@@ -19,6 +19,9 @@ export type CameraObservations = {
   sdStatus?: (typeof cardStatuses)[number];
   localStorage?: boolean;
   sdFreePercent?: number;
+  sdTotalKiB?: number;
+  sdFreeKiB?: number;
+  sdStatusCode?: number;
   surveillanceStart?: string;
   surveillanceEnd?: string;
   detectMotion?: boolean;
@@ -34,6 +37,17 @@ export function validCameraObservations(value: unknown): value is CameraObservat
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const { surveillanceStart, surveillanceEnd } = value as CameraObservations;
   if ((surveillanceStart === undefined) !== (surveillanceEnd === undefined)) return false;
+  const { sdTotalKiB, sdFreeKiB, sdFreePercent } = value as CameraObservations;
+  if (sdTotalKiB !== undefined || sdFreeKiB !== undefined) {
+    if (
+      !sdTotalKiB ||
+      sdFreeKiB === undefined ||
+      sdFreeKiB > sdTotalKiB ||
+      sdFreePercent === undefined ||
+      Math.abs(sdFreePercent - (sdFreeKiB * 100) / sdTotalKiB) > 1e-6
+    )
+      return false;
+  }
   return Object.entries(value).every(([key, item]) => {
     switch (key) {
       case 'recordingMode':
@@ -41,7 +55,12 @@ export function validCameraObservations(value: unknown): value is CameraObservat
       case 'sdStatus':
         return cardStatuses.includes(item);
       case 'sdFreePercent':
-        return isPercentage(item);
+        return typeof item === 'number' && Number.isFinite(item) && item >= 0 && item <= 100;
+      case 'sdTotalKiB':
+      case 'sdFreeKiB':
+        return typeof item === 'number' && Number.isSafeInteger(item) && item >= 0 && item <= 2 ** 31;
+      case 'sdStatusCode':
+        return typeof item === 'number' && Number.isInteger(item) && item >= 0 && item <= 100;
       case 'surveillanceStart':
       case 'surveillanceEnd':
         return typeof item === 'string' && clock.test(item);

@@ -3,6 +3,7 @@
 import { createRef, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import { isPercentage, validCameraObservations, type CameraObservations } from '../device-observations.mts';
+import { StorageControls, type StorageChange } from './storage-controls.tsx';
 import { ObservationCards } from './camera-observations.tsx';
 import { mountView } from './mounted-view.tsx';
 
@@ -53,13 +54,16 @@ export type DeviceReply = {
   writable?: string[];
   options?: Record<string, Option[]>;
   observations?: CameraObservations;
+  storageActions?: string[];
+  storageTicket?: string;
+  storageResult?: 'accepted' | 'verified';
 };
 type Change = { setting: string; expected: Value } & ({ on: boolean } | { value: number });
 type Field = { key: string; label: string; detail: string; value: Value; options: Option[]; writable: boolean };
 type Host<Camera> = {
   allowed: (camera: Camera) => boolean;
   /** The settings that the camera reports now, or its answer to a change. */
-  settings: (camera: Camera, signal: AbortSignal, change?: Change) => Promise<DeviceReply | undefined>;
+  settings: (camera: Camera, signal: AbortSignal, change?: Change | StorageChange) => Promise<DeviceReply | undefined>;
   hasPower: (camera: Camera) => boolean;
   /** Whether the camera is on. */
   power: (camera: Camera, signal: AbortSignal) => Promise<boolean>;
@@ -72,6 +76,7 @@ type View = {
   busy: boolean;
   fields: Field[];
   observations: CameraObservations;
+  storage: { storageActions?: string[]; storageTicket?: string };
   /** The switch of the camera, once it was read. It may have been read without an answer. */
   power: { on: boolean | undefined } | undefined;
 };
@@ -79,6 +84,7 @@ type Actions = {
   closed: () => void;
   refresh: () => void;
   change: (field: Field, value: Value) => void;
+  storage: (change: StorageChange) => void;
   switchPower: (on: boolean) => void;
 };
 
@@ -106,9 +112,10 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     },
     refresh: () => void load(current),
     change: (field, value) => void change(field, value),
+    storage: request => void updateStorage(request),
     switchPower: on => void switchPower(on),
   };
-  const blank: View = { name: '', status: '', busy: true, fields: [], observations: {}, power: undefined };
+  const blank: View = { name: '', status: '', busy: true, fields: [], observations: {}, storage: {}, power: undefined };
   const view = mountView(element, DeviceSettings, { ...blank, dialog, actions });
 
   const valid = (session: Session<Camera> | undefined): session is Session<Camera> =>
@@ -139,6 +146,7 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
       busy: false,
       fields,
       observations,
+      storage: { storageActions: reply?.storageActions ?? [], storageTicket: reply?.storageTicket ?? '' },
       status: fields.length || Object.keys(observations).length ? '' : problem,
       power: host.hasPower(camera) ? { on: session.power } : undefined,
     });
@@ -164,6 +172,34 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     if (problem) view.update({ status: problem });
     const part = (selector: string) => dialog.current?.querySelector<HTMLElement>(selector);
     (part(`[name="${setting}"]:enabled`) ?? part('#camera-device-settings-refresh'))?.focus({ preventScroll: true });
+  }
+
+  async function updateStorage(change: StorageChange) {
+    const session = current;
+    if (!valid(session) || session.busy) return;
+    hold(session, { status: 'שולח בקשה למצלמה…' });
+    let message: string;
+    try {
+      const reply = await host.settings(session.camera, session.lifetime.signal, change);
+      if (reply?.storageResult === 'accepted') {
+        message =
+          change.action === 'restart'
+            ? 'בקשת ההפעלה מחדש התקבלה. רעננו אחרי שהמצלמה תחזור לרשת.'
+            : 'בקשת הפרמוט התקבלה. השאירו את המצלמה מחוברת לחשמל ורעננו בהמשך כדי לבדוק את הכרטיס.';
+      } else if (reply?.storageResult === 'verified') {
+        message = 'המצלמה אישרה את שינוי ההגדרה.';
+      } else throw new Error('לא התקבל אישור מהמצלמה.');
+    } catch (error) {
+      message = (error as Error).message + ' בדקו את המצב לפני ניסיון נוסף.';
+    }
+    if (!valid(session)) return;
+    session.busy = false;
+    if (change.action === 'restart' || change.action === 'format') {
+      view.update({ ...blank, name: session.camera.name, status: message, busy: false });
+      return;
+    }
+    await load(session);
+    if (valid(session)) view.update({ status: message });
   }
 
   async function switchPower(on: boolean) {
@@ -221,6 +257,7 @@ function DeviceSettings({
   busy,
   fields,
   observations,
+  storage,
   power,
   actions,
 }: View & { dialog: RefObject<HTMLDialogElement | null>; actions: Actions }) {
@@ -242,7 +279,19 @@ function DeviceSettings({
       </p>
       <div className="camera-settings-scroll">
         {power && <PowerSwitch on={power.on} busy={busy} change={actions.switchPower} />}
-        <ObservationCards report={observations} />
+        <ObservationCards report={observations}>
+          {storage.storageTicket && storage.storageActions?.length ? (
+            <StorageControls
+              key={storage.storageTicket}
+              name={name}
+              disabled={busy}
+              report={observations}
+              actions={storage.storageActions}
+              ticket={storage.storageTicket}
+              send={actions.storage}
+            />
+          ) : null}
+        </ObservationCards>
         {speaker && (
           <SpeakerVolume
             key={String(speaker.value)}

@@ -553,6 +553,26 @@ test('catalogue publication distinguishes a retained complete snapshot from a pa
   assert.throws(() => service.publish(key, { clips: [], partial: false }, signal), { status: 503 });
 });
 
+test('format invalidation drops both lens indexes and preserves other cameras across restart', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'homehub-card-cache-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = pathToFileURL(join(dir, 'index.json'));
+  const service = createRecordingCatalogService(file);
+  const lens = (did, l) => recordingIndexKey({ did, model: 'model', lens: l }, 'revision');
+  const keys = [lens('device', '0'), lens('device', '1')];
+  const other = lens('different', '0');
+  const signal = new AbortController().signal;
+  const clip = { start: 1700000000, duration: 60 };
+  for (const key of [...keys, other]) service.publish(key, { clips: [clip], partial: false }, signal);
+  await service.forget(keys);
+  for (const key of keys) assert.equal(await service.current(key), undefined);
+  await service.close();
+  const restarted = createRecordingCatalogService(file);
+  for (const key of keys) assert.equal(await restarted.current(key), undefined);
+  assert.ok(await restarted.current(other));
+  await restarted.close();
+});
+
 test('bounded camera read pool grants FIFO slots, rejects overload and removes cancelled waiters', async () => {
   const pool = boundedCameraWork(1, 2);
   const hold = Promise.withResolvers();

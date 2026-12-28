@@ -42,7 +42,7 @@ func TestCameraObservationsAreScopedAndIndependent(t *testing.T) {
 	}}
 	read := func() map[string]any { return cameraObservations(t.Context(), f, "camera", "mxiang.camera.c301") }
 	values := read()
-	for key, expected := range map[string]any{"recordingMode": "continuous", "sdStatus": "ready", "sdFreePercent": int64(25), "surveillanceStart": "21:00:00", "surveillanceEnd": "07:30:00", "localStorage": true} {
+	for key, expected := range map[string]any{"recordingMode": "continuous", "sdStatus": "ready", "sdFreePercent": float64(25), "sdTotalKiB": int64(128000), "sdFreeKiB": int64(32000), "surveillanceStart": "21:00:00", "surveillanceEnd": "07:30:00", "localStorage": true} {
 		if values[key] != expected {
 			t.Fatalf("wrong %s: %v", key, values[key])
 		}

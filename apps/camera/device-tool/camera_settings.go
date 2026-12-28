@@ -22,10 +22,11 @@ var errSettingUnknown = errors.New("camera setting was not verified")
 var errSettingRejected = errors.New("camera declined the setting change")
 
 type cameraSettingsView struct {
-	Values       map[string]any            `json:"values"`
-	Writable     []string                  `json:"writable"`
-	Options      map[string][]cameraOption `json:"options,omitempty"`
-	Observations map[string]any            `json:"observations,omitempty"`
+	Values         map[string]any            `json:"values"`
+	Writable       []string                  `json:"writable"`
+	Options        map[string][]cameraOption `json:"options,omitempty"`
+	Observations   map[string]any            `json:"observations,omitempty"`
+	StorageActions []string                  `json:"storageActions,omitempty"`
 }
 
 type cameraOption struct {
@@ -90,6 +91,13 @@ func cameraSettingOptions(model, name string) []cameraOption {
 }
 
 func parseCameraSetting(model, name string, raw json.RawMessage) (any, bool) {
+	if name == "recordingMode" {
+		var value *int
+		if json.Unmarshal(raw, &value) != nil || value == nil {
+			return nil, false
+		}
+		return *value, *value >= 0 && *value <= 2 && len(recordingOptions(model)) > 0
+	}
 	if name == "speakerVolume" {
 		value, valid := observationInt(raw, 100)
 		return int(value), valid
@@ -225,6 +233,9 @@ func validCameraSettings(req request) bool {
 		return false
 	}
 	settings := cameraSettings(req.Model)
+	if req.Storage != nil {
+		return req.Settings == nil && validStorageChange(req.Model, req.Storage)
+	}
 	if req.Settings == nil {
 		return len(settings) > 0
 	}
@@ -308,9 +319,13 @@ func runCameraSettings(ctx context.Context, account powerProperties, did, model 
 	if !ok || !writableCameraSetting(model, change.Setting) || !valid {
 		return nil, errSettingUnknown
 	}
-	selected := map[string]cloud.MiotProp{change.Setting: property}
+	return writeVerifiedProperty(ctx, account, did, model, change.Setting, property, expected, desired)
+}
+
+func writeVerifiedProperty(ctx context.Context, account powerProperties, did, model, setting string, property cloud.MiotProp, expected, desired any) (map[string]any, error) {
+	selected := map[string]cloud.MiotProp{setting: property}
 	before, err := readCameraSettings(ctx, account, did, model, selected)
-	value, known := before[change.Setting]
+	value, known := before[setting]
 	if err != nil || !known || value != expected {
 		return nil, errSettingUnknown
 	}
@@ -336,7 +351,7 @@ func runCameraSettings(ctx context.Context, account powerProperties, did, model 
 		case <-time.After(delay):
 		}
 		after, err := readCameraSettings(ctx, account, did, model, selected)
-		if observed, known := after[change.Setting]; err == nil && known && observed == desired {
+		if observed, known := after[setting]; err == nil && known && observed == desired {
 			return after, nil
 		}
 	}

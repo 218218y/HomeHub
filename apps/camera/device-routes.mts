@@ -212,6 +212,31 @@ export function createDeviceRoutes({
         json(canSwitchPower(target) ? report : { ...report, writable: [] });
       } else if (req.method === 'POST') {
         const request = await input(req);
+        if (request && typeof request === 'object' && Object.hasOwn(request, 'action')) {
+          abort.signal.throwIfAborted();
+          const result = await settings.storage(target, request, async execute => {
+            await preparePowerChange(target, call.configured, { on: false }, abort.signal);
+            const lifetime = AbortSignal.timeout(30000);
+            return exclusive(target, lifetime, async () => {
+              const admission = AbortSignal.any([abort.signal, lifetime]);
+              await waitCamera(target.did, call.configured, admission);
+              admission.throwIfAborted();
+              try {
+                return await execute();
+              } finally {
+                // Even a lost acknowledgement may mean the card was formatted.
+                if (request.action === 'format')
+                  await catalogs.forget(
+                    [...new Set([target.lens, '0', '1'])].map(lens =>
+                      recordingIndexKey({ ...target, lens }, call.revision),
+                    ),
+                  );
+              }
+            });
+          });
+          json(result);
+          return;
+        }
         if (!validSettingChange(request)) throw new DeviceError('invalidRequest', 400);
         abort.signal.throwIfAborted();
         json(await settings.write(target, request));

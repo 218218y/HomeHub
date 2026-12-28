@@ -86,33 +86,35 @@ camera's detectors. Tracking and physical movement are separate.
 
 ### Recording and monitoring report
 
-The camera reports local recording policy at 2.7 (HLC7, HLC9A, SE+, C500 Pro)
-or 2.11 (C301, CW300, C500 Dual). Code 0 means continuous on the Isa and
-SE+ profiles and off on the other profiles. It is a policy value, so it
-does not confirm that a specific recording exists or that recording is
-underway. The SD service is 4 on the older profiles and 3 on the newer
-mxiang profiles. Card status text requires documented codes, and free
-percentage requires consistent total and free readings in the same
-response. No capacity unit is assumed.
+Card capacity and free space come from a single reply (properties 2 and 3 of the
+card service). Keep the raw counts. Present approximate binary sizes and two
+decimals of percentage, including small positive values. Unknown capacity is
+distinct from zero free space. No automatic reformat is triggered by a low reading.
 
-The storage section also shows the local-storage switch reported at 2.12 on
-C301, C500 Dual and CW300. The monitoring report shows the observed 5.4/5.5
-time window. Older service replies can still show detector status in the
-monitoring report.
+The recording policy and card switch are independent. C301, CW300, C500 Dual
+and C500 Pro define 0/1/2 as off/motion/continuous. C301 and C500 Pro
+accepted reversible policy writes. Other profiles with ambiguous mappings
+stay read-only for policy. The C301 local-storage switch (2.12) was verified
+against the actual recording index by disabling and restoring it on one camera.
+Its clips resumed even with policy 0. Do not infer active recording solely from
+a policy readback. The switch is also declared on C500 Dual and CW300.
+SE+ exposes a distinct 2.9 switch, shown as a report only.
 
-Both the C500 Pro and C301 accepted temporary transitions from mode 0 to
-motion (1) and continuous (2), and returned to 0 after each test. Fresh card
-catalogues still gained recordings when the mode was back at 0. The C301
-reported its separate local-storage switch enabled. A mode readback alone
-cannot confirm starting or stopping card recording. Recording and storage
-are shown read-only.
+Only named operations are accepted. A current settings response offers a
+short-lived, single-use confirmation bound to the target. Before a change,
+the worker checks the model, service, state and capacity again. A policy or
+switch write requires a matching previous value and verified readback.
+Restart (2.2 on C301/C500 Dual/CW300, 6.1 on HLC7) is distinct from PTZ
+calibration. Card format (3.1 or 4.1) erases the entire card. Require a
+recognized card status, capacity comparison, typed confirmation and an idle
+viewer. Mappings are based on the profiles below. Format and restart are
+tested with simulated accounts only. Acknowledgement means accepted, not
+complete. Check the camera after it reconnects. Never replay on lost response.
+Both lenses share a card. The inspected profiles offer no deletion by date
+or clip. HomeHub does not emulate it with a format.
 
-The MIoT memory-card service describes Format and, on some models, Pop Up
-(eject). Formatting deletes recordings and ejecting interrupts card access.
-These actions were inspected in the specifications; no live card was
-formatted or ejected. Xiaomi documents the storage tools in Xiaomi Home.
-[Format a C500 Dual card](https://www.mi.com/global/support/faq/details/KA-509023/) ·
-[Format a C301 card](https://www.mi.com/uk/support/faq/details/KA-217000/)
+[Xiaomi C500 Dual storage](https://www.mi.com/global/support/faq/details/KA-509023/) ·
+[Xiaomi C301 storage](https://www.mi.com/uk/support/faq/details/KA-217000/)
 
 An unavailable supplementary service does not block the existing controls.
 

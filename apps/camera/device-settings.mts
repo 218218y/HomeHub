@@ -1,4 +1,6 @@
 // Settings of the camera itself: which exist, which values they take, and one write at a time for each camera.
+import { recordingIndexKey } from './recording-catalog-service.mts';
+import { randomUUID } from 'node:crypto';
 import type { CameraTarget } from './device-inventory.mts';
 import { isPercentage, validCameraObservations } from './device-observations.mts';
 import { DeviceError } from './device-protocol.mts';
@@ -99,7 +101,97 @@ export function validSettingsReply(result: Record<string, unknown> | null | unde
   );
 }
 
+const storageActions = ['format', 'restart', 'recordingMode', 'localStorage'] as const;
+type StorageAction = (typeof storageActions)[number];
+type StorageGrant = {
+  actions: StorageAction[];
+  ticket: string;
+  ends: number;
+  group: string;
+  total?: number | undefined;
+  source: string;
+};
+
+export function storageRequest(request: unknown, grant: StorageGrant | undefined, target: CameraTarget, now: number) {
+  if (
+    !isRecord(request) ||
+    !grant ||
+    grant.source !== recordingIndexKey(target, undefined) ||
+    grant.group !== target.group ||
+    grant.ends <= now ||
+    request.ticket !== grant.ticket ||
+    !grant.actions.includes(request.action as StorageAction)
+  )
+    return;
+  const { action, expected, value, confirmation } = request;
+  const count = Object.keys(request).length;
+  if (action === 'format' && count === 3 && confirmation === 'פרמוט' && grant.total)
+    return { action, capacity: grant.total };
+  if (action === 'restart' && count === 3 && confirmation === 'restart') return { action };
+  if (count !== 4 || expected === value) return;
+  if (action === 'recordingMode' && [expected, value].every(x => x === 0 || x === 1 || x === 2))
+    return { action, expected, value };
+  if (action === 'localStorage' && typeof expected === 'boolean' && typeof value === 'boolean')
+    return { action, expected, value };
+}
+
 export function createCameraSettings() {
+  const grants = new Map<string, StorageGrant>();
+
+  async function read(target: CameraTarget, signal: AbortSignal) {
+    const report = await run(target, undefined, signal);
+    const actions = report.storageActions;
+    if (
+      !Array.isArray(actions) ||
+      !actions.length ||
+      !actions.every(a => storageActions.includes(a)) ||
+      !validCameraObservations(report.observations) ||
+      hasReadOnlyCameraSettings(target)
+    )
+      return report;
+
+    const ticket = randomUUID();
+    const now = Date.now();
+    for (const [id, g] of grants) if (g.ends <= now) grants.delete(id);
+    if (grants.size >= 1024) grants.delete(grants.keys().next().value!);
+    grants.set(ticket, {
+      actions,
+      ticket,
+      ends: now + 120000,
+      group: target.group,
+      source: recordingIndexKey(target, undefined),
+      total: report.observations.sdTotalKiB,
+    });
+    return { ...report, storageTicket: ticket, storageActions: actions };
+  }
+
+  async function storage(
+    target: CameraTarget,
+    request: Record<string, unknown>,
+    maintain: <T>(work: () => Promise<T>) => Promise<T>,
+  ) {
+    const token = request.ticket;
+    if (typeof token !== 'string') throw new DeviceError('invalidRequest', 400);
+    const grant = grants.get(token);
+    const command = storageRequest(request, grant, target, Date.now());
+    if (!command || !grant) throw new DeviceError('cameraStorageConfirmationExpired', 409);
+    // Consume before any await. A lost answer cannot replay an action.
+    grants.delete(token);
+    for (const [key, other] of grants) if (other.group === target.group) grants.delete(key);
+    return changeSetting(target, async () => {
+      const maintenance = command.action === 'format' || command.action === 'restart';
+      const execute = async () => {
+        if (Date.now() >= grant.ends) throw new DeviceError('cameraStorageConfirmationExpired', 409);
+        const body = await runTool(target, 'cameraSettings', { storage: command }, AbortSignal.timeout(26000));
+        const result = JSON.parse(body.toString());
+        if (result?.storageResult !== (maintenance ? 'accepted' : 'verified'))
+          throw new DeviceError('cameraSettingsUnverified', 502);
+        return { storageResult: result.storageResult };
+      };
+      return maintenance ? maintain(execute) : execute();
+    });
+  }
+
   const settingWrites = new Set<string>();
 
   // Also taken by a power change: both write to the same camera.
@@ -126,7 +218,8 @@ export function createCameraSettings() {
 
   return {
     changeSetting,
-    read: (target: CameraTarget, signal: AbortSignal) => run(target, undefined, signal),
+    read,
+    storage,
     // Once the write begins, complete readback even if the browser closes.
     write: (target: CameraTarget, change: object) =>
       changeSetting(target, () => run(target, change, AbortSignal.timeout(26000))),

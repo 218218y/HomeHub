@@ -31,6 +31,8 @@ func cameraObservationProperties(model string) (map[string]cloud.MiotProp, map[s
 	switch model {
 	case "mxiang.camera.c301", "mxiang.camera.c500os", "mxiang.camera.moc006":
 		storage["localStorage"] = cloud.MiotProp{Siid: 2, Piid: 12}
+	case "chuangmi.camera.046c04":
+		storage["localStorage"] = cloud.MiotProp{Siid: 2, Piid: 9}
 	}
 	return storage, detection
 }
@@ -62,18 +64,31 @@ func observationTime(raw json.RawMessage) (string, bool) {
 	return clock.Format(layout), true
 }
 
-// The older Isa and SE+ profiles reverse codes 0 and 2 compared with C500/C301/CW300.
+// Only models with an unambiguous mapping may use this list for writes.
+func recordingOptions(model string) []cameraOption {
+	switch model {
+	case "chuangmi.camera.061a03", "mxiang.camera.c301", "mxiang.camera.c500os", "mxiang.camera.moc006":
+		return []cameraOption{{0, "off"}, {1, "motion"}, {2, "continuous"}}
+	}
+	return nil
+}
 func recordingMode(model string, raw json.RawMessage) string {
 	code, ok := observationInt(raw, 2)
 	if !ok {
 		return ""
 	}
 	switch model {
-	case "isa.camera.hlc7", "isa.camera.hlc9a", "chuangmi.camera.046c04":
+	case "chuangmi.camera.046c04":
+		return [...]string{"automatic", "off", "off"}[code]
+	case "isa.camera.hlc7", "isa.camera.hlc9a":
 		return [...]string{"continuous", "motion", "off"}[code]
-	default:
-		return [...]string{"off", "motion", "continuous"}[code]
 	}
+	for _, option := range recordingOptions(model) {
+		if option.Value == int(code) {
+			return option.Label
+		}
+	}
+	return ""
 }
 
 func memoryCardStatus(model string, raw json.RawMessage) string {
@@ -90,6 +105,12 @@ func memoryCardStatus(model string, raw json.RawMessage) string {
 			return ""
 		}
 	case "chuangmi.camera.046c04":
+		if code == 6 {
+			return "ejecting"
+		}
+		if code == 7 {
+			return "formatting"
+		}
 		if code > 7 {
 			return ""
 		}
@@ -103,26 +124,9 @@ func cameraObservations(ctx context.Context, account powerProperties, did, model
 		return nil
 	}
 	result := map[string]any{}
-	// These supplementary reads are independent of the settings editor.
-	// An unavailable SD card or service must not make the existing controls unusable.
+	// An unavailable SD service must not hide independent detection settings.
 	if found, err := readCameraProperties(ctx, account, did, storage); err == nil {
-		if mode := recordingMode(model, found["recordingMode"]); mode != "" {
-			result["recordingMode"] = mode
-		}
-		var enabled *bool
-		if json.Unmarshal(found["localStorage"], &enabled) == nil && enabled != nil {
-			result["localStorage"] = *enabled
-		}
-		state := memoryCardStatus(model, found["sdStatus"])
-		if state != "" {
-			result["sdStatus"] = state
-		}
-		total, totalKnown := observationInt(found["sdTotal"], 1<<31)
-		free, freeKnown := observationInt(found["sdFree"], 1<<31)
-		if (state == "" || state == "ready" || state == "full" || state == "lowSpace") &&
-			totalKnown && freeKnown && total > 0 && free <= total {
-			result["sdFreePercent"] = (free*100 + total/2) / total
-		}
+		result = storageReport(model, found)
 	}
 	if found, err := readCameraProperties(ctx, account, did, detection); err == nil {
 		start, startKnown := observationTime(found["surveillanceStart"])
@@ -131,6 +135,35 @@ func cameraObservations(ctx context.Context, account powerProperties, did, model
 			result["surveillanceStart"] = start
 			result["surveillanceEnd"] = end
 		}
+	}
+	return result
+}
+
+func storageReport(model string, found map[string]json.RawMessage) map[string]any {
+	result := map[string]any{}
+	if mode := recordingMode(model, found["recordingMode"]); mode != "" {
+		result["recordingMode"] = mode
+	}
+	var enabled *bool
+	if json.Unmarshal(found["localStorage"], &enabled) == nil && enabled != nil {
+		result["localStorage"] = *enabled
+	}
+	state := memoryCardStatus(model, found["sdStatus"])
+	if model == "mxiang.camera.c500os" || model == "mxiang.camera.moc006" {
+		if code, known := observationInt(found["sdStatus"], 100); known {
+			result["sdStatusCode"] = code
+		}
+	}
+	if state != "" {
+		result["sdStatus"] = state
+	}
+	total, totalKnown := observationInt(found["sdTotal"], 1<<31)
+	free, freeKnown := observationInt(found["sdFree"], 1<<31)
+	if (state == "" || state == "ready" || state == "full" || state == "lowSpace") &&
+		totalKnown && freeKnown && total > 0 && free <= total {
+		result["sdTotalKiB"] = total
+		result["sdFreeKiB"] = free
+		result["sdFreePercent"] = float64(free) * 100 / float64(total)
 	}
 	return result
 }

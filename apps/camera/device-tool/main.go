@@ -38,6 +38,7 @@ type request struct {
 	Enrollment    *enrollmentInput     `json:"enrollment,omitempty"`
 	PowerLab      *powerLabOptions     `json:"powerLab,omitempty"`
 	Settings      *cameraSettingChange `json:"settings,omitempty"`
+	Storage       *storageChange       `json:"storage,omitempty"`
 	QualityLab    *qualityLabOptions   `json:"qualityLab,omitempty"`
 	EventImage    *cameraEventImage    `json:"eventImage,omitempty"`
 	EventWindow   *cameraEventWindow   `json:"eventWindow,omitempty"`
@@ -275,7 +276,7 @@ func main() {
 	} else if req.PowerLab != nil {
 		stop("invalidRequest")
 	}
-	if (req.Operation == "cameraSettings" && !validCameraSettings(req)) || (req.Operation != "cameraSettings" && req.Settings != nil) {
+	if (req.Operation == "cameraSettings" && !validCameraSettings(req)) || (req.Operation != "cameraSettings" && (req.Settings != nil || req.Storage != nil)) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "qualityLab" {
@@ -453,6 +454,18 @@ func main() {
 		return
 	}
 	if req.Operation == "cameraSettings" {
+		if req.Storage != nil {
+
+			outcome, err := executeStorage(opening, account, req.DID, req.Model, *req.Storage)
+			if errors.Is(err, errSettingRejected) {
+				stop("cameraSettingRejected")
+			}
+			if err != nil {
+				stop(openingIssue(opening, err, "cameraSettingsUnverified"))
+			}
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"storageResult": outcome})
+			return
+		}
 		settings, err := runCameraSettings(opening, account, req.DID, req.Model, req.Settings)
 		if errors.Is(err, errSettingRejected) {
 			stop("cameraSettingRejected")
@@ -463,6 +476,7 @@ func main() {
 		view := cameraSettingsResponse(req.Model, settings)
 		if req.Settings == nil {
 			view.Observations = cameraObservations(opening, account, req.DID, req.Model)
+			view.StorageActions = storageActions(req.Model, view.Observations)
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(view)
 		return

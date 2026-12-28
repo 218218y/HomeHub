@@ -1325,11 +1325,22 @@ async function exerciseRecordingControl(browser, mount = '') {
     let nightShot = 2;
     let detectPeople = true;
     const settingCommands = [];
+    const storagePosts = [];
+    let cardOn = true;
     await page.route('**/api/devices/' + id + '/settings', route => {
       assert.equal(new URL(route.request().url()).pathname, mount + '/api/devices/' + id + '/settings');
       if (route.request().method() === 'POST') {
         assert.equal(route.request().headers()['x-camera-action'], 'settings');
         const change = route.request().postDataJSON();
+        if (change.action) {
+          storagePosts.push(change);
+          if (change.action === 'localStorage') cardOn = change.value;
+          return route.fulfill({
+            json: {
+              storageResult: change.action === 'restart' || change.action === 'format' ? 'accepted' : 'verified',
+            },
+          });
+        }
         if (change.setting === 'speakerVolume') {
           assert.deepEqual(change, { setting: 'speakerVolume', expected: speakerVolume, value: 75 });
           speakerVolume = change.value;
@@ -1371,11 +1382,15 @@ async function exerciseRecordingControl(browser, mount = '') {
                 'alarmInterval',
                 'speakerVolume',
               ],
+          storageTicket: 'fixture-ticket',
+          storageActions: settingsOnly ? [] : ['recordingMode', 'localStorage', 'format', 'restart'],
           observations: {
             recordingMode: 'motion',
-            localStorage: true,
+            localStorage: cardOn,
             sdStatus: 'ready',
-            sdFreePercent: 0,
+            sdTotalKiB: 250000000,
+            sdFreeKiB: 175000,
+            sdFreePercent: 0.07,
             surveillanceStart: '20:00:00',
             surveillanceEnd: '06:30:00',
             detectMotion: false,
@@ -1556,8 +1571,30 @@ async function exerciseRecordingControl(browser, mount = '') {
     const peopleSwitch = deviceSettings.getByRole('switch', { name: 'זיהוי אנשים', exact: true });
     assert.equal(await peopleSwitch.isChecked(), true);
     const storage = deviceSettings.getByRole('region', { name: 'הקלטה ואחסון' });
-    await storage.getByText('לפי תנועה', { exact: true }).waitFor();
-    assert.equal(await storage.getByRole('meter').getAttribute('value'), '0');
+    await storage
+      .locator('dd')
+      .filter({ hasText: /^לפי תנועה$/ })
+      .waitFor();
+    assert.equal(await storage.getByRole('meter').getAttribute('value'), '0.07');
+    await storage.getByText('0.07%', { exact: true }).waitFor();
+    await storage.getByRole('button', { name: 'פרמוט כרטיס הזיכרון' }).click();
+    const erase = storage.getByRole('button', { name: 'מחיקה ופרמוט' });
+    assert.equal(await erase.isDisabled(), true);
+    await storage.getByRole('textbox').fill('פרמוט');
+    assert.equal(await erase.isEnabled(), true);
+    await storage.getByRole('button', { name: 'ביטול', exact: true }).click();
+    await storage.getByRole('button', { name: 'הפעלה מחדש של המצלמה' }).click();
+    await storage.getByRole('button', { name: 'ביטול', exact: true }).click();
+    assert.deepEqual(storagePosts, []);
+    await storage.getByRole('combobox', { name: 'מצב הקלטה' }).selectOption('2');
+    await storage.getByRole('button', { name: 'ביטול', exact: true }).click();
+    assert.equal(await storage.getByRole('combobox', { name: 'מצב הקלטה' }).inputValue(), '1');
+    await storage.getByRole('button', { name: 'עצירת ההקלטה לכרטיס' }).click();
+    await storage.getByRole('button', { name: 'אישור שינוי' }).click();
+    await storage.getByRole('button', { name: 'הפעלת ההקלטה לכרטיס' }).waitFor();
+    assert.deepEqual(storagePosts, [
+      { action: 'localStorage', ticket: 'fixture-ticket', expected: true, value: false },
+    ]);
     await storage.getByText('אחסון בכרטיס', { exact: true }).waitFor();
     assert.equal(await storage.getByRole('switch').count(), 0);
     const report = deviceSettings.getByRole('region', { name: 'מצב הניטור' });

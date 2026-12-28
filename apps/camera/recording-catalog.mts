@@ -149,6 +149,9 @@ export function recordingCatalog({
       }
       return index;
     },
+    forget(key: string) {
+      indexes.delete(key);
+    },
     clear() {
       indexes.clear();
     },

@@ -111,6 +111,10 @@ export function createRecordingCatalogService(location: URL, now = Date.now) {
     get: indexes.get,
     touch: indexes.touch,
     stale: indexes.stale,
+    async forget(keys: readonly string[]) {
+      for (const key of keys) indexes.forget(key);
+      await disk.forget(keys);
+    },
     needsRefresh: indexes.needsRefresh,
     current,
     publish,
