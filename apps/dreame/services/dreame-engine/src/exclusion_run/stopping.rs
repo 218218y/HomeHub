@@ -277,12 +277,7 @@ pub(crate) async fn stop_coordinated(
         publish_lock(&app, device);
         return Ok(Json(json!({"resolved": true})));
     }
-    let drying = {
-        let live = app.live.read().intact();
-        live.snapshot["stationStatus"] == "stationDrying"
-            && live.snapshot["charging"] == true
-            && live.snapshot["cleaningJob"] == false
-    };
+    let drying = release::parked_drying(&app.live.read().intact().snapshot);
     if drying {
         // The recovery-only permit will verify that the robot is parked and
         // restore the restriction without stopping the dock's drying cycle.

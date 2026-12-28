@@ -67,9 +67,9 @@ export function ZoneNotes({ model }: { model: PlanZonesModel }) {
           type="button"
           className="secondary-button"
           disabled={!canStop || busy}
-          onClick={() => void verifyShortcutStop(snapshot.sharedRun!.id)}
+          onClick={() => void verifyShortcutStop.ask(snapshot.sharedRun!.id)}
         >
-          {t('verifyShortcutStop')}
+          {t(verifyShortcutStop.label)}
         </button>
       )}
       {!sharedHold && runState && runState.phase !== 'idle' && (

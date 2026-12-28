@@ -13,9 +13,7 @@ pub(crate) async fn readiness(
         .is_some_and(|id| id == floor.to_string())
         || live.snapshot["activeMap"].as_i64() == Some(floor);
     let local = load(&app.data_dir, device).map_err(|_| StatusCode::CONFLICT)?;
-    let station_drying = live.snapshot["stationStatus"] == "stationDrying"
-        && live.snapshot["charging"] == true
-        && live.snapshot["cleaningJob"] == false;
+    let station_drying = release::parked_drying(&live.snapshot);
     let available = local.as_ref().map_or_else(
         || live.snapshot["workActive"] == false,
         |record| {

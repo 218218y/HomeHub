@@ -951,7 +951,7 @@ fn shortcut_released(
                 // HomeHub; the fresh idle and exact map checks of the caller
                 // still apply before the restriction is removed.
                 && (guard.admitted.is_none() || guard.stopped.is_some()
-                    || (Activity::of(&live.snapshot) == Activity::Quiet
+                    || (Activity::under_hold(&live.snapshot) == Activity::Quiet
                         && app.run.release_watch.lock().intact().allows(
                             run,
                             guard,

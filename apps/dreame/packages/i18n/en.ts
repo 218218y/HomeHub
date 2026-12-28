@@ -150,7 +150,7 @@ export const en: Record<keyof typeof he, string> = {
   customizedCleaningEnabled:
     'Customized room cleaning is enabled on the robot. Turn it off before a coordinated start.',
   shortcutReview:
-    'The temporary zone is retained pending evidence. Check the command journal, cleaning history and the map in Dreame. A removal request also waits for verification.',
+    'The temporary no-go is removed once the robot history confirms that every stage of the shortcut ended, and not before five quiet minutes. If it stays, check in Dreame that the cleaning ended and confirm here.',
   nativeStart: 'Start shortcut',
   nativeStartUnsupported:
     'Start this shortcut in Dreamehome. HomeHub supports known room shortcuts on compatible devices.',
@@ -215,6 +215,9 @@ export const en: Record<keyof typeof he, string> = {
   mapHoldNative: 'The temporary no-go is active. You can clean around it and stop cleaning while it remains in place.',
   stopNativeCleaning: 'Stop cleaning',
   verifyShortcutStop: 'Verify Stop and restore map',
+  verifyShortcutEnd: 'Cleaning ended, remove the no-go',
+  verifyShortcutEndConfirm:
+    'The robot is idle. Confirm that the shortcut ended and remove the temporary no-go? The robot and the map are checked again first.',
   verifyShortcutStopConfirm:
     'Stop the current Dreame shortcut and restore the temporary area once the robot and map have been verified?',
   mapHoldConflict: 'This action is unavailable under the temporary no-go. Check the map or request removal.',

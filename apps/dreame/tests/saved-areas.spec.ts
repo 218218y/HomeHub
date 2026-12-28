@@ -253,8 +253,8 @@ test('a verified map hold separates native Start and Stop from removal', async (
     shortcutReview: true,
     sharedRun: { ...held.sharedRun!, state: 'cancel_review', mapHold: 'removing' },
   });
-  await page.getByRole('button', { name: 'Verify Stop and restore map' }).click();
-  await answerQuestion(page, 'Stop the current Dreame shortcut', 'Confirm');
+  await page.getByRole('button', { name: 'Cleaning ended, remove the no-go' }).click();
+  await answerQuestion(page, 'Confirm that the shortcut ended', 'Confirm');
   await expect.poll(() => recoveryTargets).toEqual(['shared-hold']);
   expect(sent[4]).toEqual({ kind: 'stop' });
 });

@@ -1,5 +1,6 @@
 import type { Command, MapData, Receipt, SavedLivingKitchen, Snapshot } from '../../../../packages/api-contracts';
 import type { TextKey } from '../../../../packages/i18n';
+import type { Work } from '../robot/useWork';
 
 export type PlanZonesProps = {
   device: string;
@@ -22,5 +23,5 @@ export type PlanZonesProps = {
   canChooseArea: boolean;
   selectedArea?: SavedLivingKitchen;
   chooseArea: (entry?: SavedLivingKitchen) => void;
-  verifyShortcutStop?: (run: string) => Promise<void>;
+  verifyShortcutStop?: Work['verifyShortcutStop'];
 };

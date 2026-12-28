@@ -106,16 +106,27 @@ export function useWork(input: Input) {
     if (receipt?.status === 'verified' && visit() === asked) draft.selectScope(confirmation.value);
   }
   // The page goes on while a question is open, so the newest render decides what the answer may do.
-  const canVerifyStop = (run: string) =>
-    snapshot.shortcutReview === true && sharedRun?.id === run && robot.heldNativeStop && !plan.stopDisabled;
+  const canVerifyStop = (run: string, ended: boolean) =>
+    snapshot.shortcutReview === true &&
+    sharedRun?.id === run &&
+    robot.heldNativeStop &&
+    robot.inactive === ended &&
+    !plan.stopDisabled;
   const newest = useRef({ canVerifyStop, command });
   newest.current = { canVerifyStop, command };
-  async function verifyShortcutStop(run: string) {
+  async function askAndVerifyStop(run: string) {
     const asked = visit();
-    if (!canVerifyStop(run) || !(await input.ask('verifyShortcutStopConfirm')) || visit() !== asked) return;
-    if (newest.current.canVerifyStop(run)) await newest.current.command({ kind: 'stop' }, false, undefined, run);
+    const ended = robot.inactive;
+    const question = ended ? 'verifyShortcutEndConfirm' : 'verifyShortcutStopConfirm';
+    if (!canVerifyStop(run, ended) || !(await input.ask(question)) || visit() !== asked) return;
+    if (newest.current.canVerifyStop(run, ended)) await newest.current.command({ kind: 'stop' }, false, undefined, run);
     else setNotice('runChanged');
   }
+  // The same command checks a robot that already stands idle, where there is nothing left to stop.
+  const verifyShortcutStop: { label: TextKey; ask: (run: string) => Promise<void> } = {
+    label: robot.inactive ? 'verifyShortcutEnd' : 'verifyShortcutStop',
+    ask: askAndVerifyStop,
+  };
   return {
     requestChange,
     controlJob,

@@ -35,6 +35,22 @@ impl Activity {
             _ => Self::Unclear,
         }
     }
+
+    /// The same for a shared hold. Its map may be restored while the dock dries the mops, which
+    /// takes hours and follows the last stage; the history still has to hold every stage.
+    pub(super) fn under_hold(snapshot: &Value) -> Self {
+        match Self::of(snapshot) {
+            Self::Working if parked_drying(snapshot) => Self::Quiet,
+            activity => activity,
+        }
+    }
+}
+
+/// The robot stands on its dock, which dries the mops, and has no cleaning left to do.
+pub(super) fn parked_drying(snapshot: &Value) -> bool {
+    snapshot["stationStatus"] == "stationDrying"
+        && snapshot["charging"] == true
+        && snapshot["cleaningJob"] == false
 }
 
 /// A removal that may be requested once fresh evidence confirms it. `expected` says a
@@ -252,11 +268,10 @@ fn completed_sequence(
     }
     // A first completed stage cannot end a multi-stage shortcut. If firmware
     // aggregates the stages into fewer records we keep the hold for review.
+    // How long after the admission the first stage began says nothing: the robot
+    // washes its mops, empties or charges before it leaves the station.
     candidates.sort_unstable();
-    if candidates.len() != guard.stages
-        || candidates.windows(2).any(|w| w[0].0 == w[1].0)
-        || candidates.first()?.0 > (guard.admitted? / 1000) as i64 + 50
-    {
+    if candidates.len() != guard.stages || candidates.windows(2).any(|w| w[0].0 == w[1].0) {
         return None;
     }
     Some(candidates.last()?.1)
@@ -340,7 +355,7 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
         (
             live.shortcut_hold,
             if fresh {
-                Activity::of(&live.snapshot)
+                Activity::under_hold(&live.snapshot)
             } else {
                 Activity::Unclear
             },
@@ -373,13 +388,16 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
     let app = app.clone();
     let robot = robot.clone();
     tokio::spawn(async move {
-        // The cached reading can lag. Only fresh readings may ask.
-        let quiet = tokio::time::timeout(
-            Duration::from_secs(15),
-            commands::sequence_observation(&robot, false),
-        )
-        .await;
-        let mut ok = matches!(&quiet, Ok(Ok(observation)) if observation.idle && observation.scope.is_none());
+        // The cached reading can lag. Only a fresh reading may ask, the one that the
+        // restoration of the map itself requires.
+        let mut ok = matches!(
+            tokio::time::timeout(
+                Duration::from_secs(15),
+                commands::recovered_map_observation(&robot),
+            )
+            .await,
+            Ok(Ok(_))
+        );
         // The vendor's own list of shortcuts must show none running. It proves nothing by
         // itself about the end of a multi-stage run, but it can only withhold the request.
         ok = ok
@@ -412,7 +430,7 @@ pub(crate) fn release_if_finished(app: &App, device: Uuid, epoch: u64, robot: &A
             if !ok
                 || !coordination_bound(&app.data_dir, device)
                 || live.snapshot["coordinationUnknown"] == true
-                || Activity::of(&live.snapshot) != Activity::Quiet
+                || Activity::under_hold(&live.snapshot) != Activity::Quiet
             {
                 watch.declined();
                 return;
@@ -544,6 +562,38 @@ mod tests {
         assert_eq!(accepted(&[job(1_700_000_099, 1), last.clone()]), None);
         assert_eq!(accepted(&[first.clone(), job(1_700_002_000, 2)]), None);
         assert_eq!(accepted(&[last, first]), Some(0));
+    }
+
+    /// The times of a real two-stage shortcut on an L20 Ultra (2026-12-27): the robot prepared
+    /// in its station for almost four minutes before it began to clean.
+    #[test]
+    fn preparation_in_the_station_before_the_first_stage_does_not_hide_the_end() {
+        let guard = ShortcutHold {
+            held: Some(1_798_402_290_000),
+            admitted: Some(1_798_402_304_824),
+            ..admitted()
+        };
+        let job = |start: i64, minutes: i64, outcome: i64| {
+            history::job_from_entry(&json!({
+                "time": start + minutes * 60, "arguments": [
+                    {"piid":1,"value":18},{"piid":8,"value":start},{"piid":13,"value":outcome}
+                ]
+            }))
+            .unwrap()
+        };
+        let (vacuum, mop) = (job(1_798_402_529, 34, 1), job(1_798_404_923, 117, 1));
+        let accepted = |jobs: &[history::Job]| {
+            completed_sequence(
+                jobs,
+                guard.held.unwrap(),
+                guard,
+                &std::sync::atomic::AtomicBool::new(false),
+            )
+        };
+        assert_eq!(accepted(&[mop.clone(), vacuum.clone()]), Some(0));
+        // The second stage is still missing, or it was cut short.
+        assert_eq!(accepted(std::slice::from_ref(&vacuum)), None);
+        assert_eq!(accepted(&[job(1_798_404_923, 20, 2), vacuum]), None);
     }
 
     #[test]
@@ -779,6 +829,28 @@ mod tests {
         let mut offline = base("docked", json!(false));
         offline["connection"] = json!("stale");
         assert_eq!(Activity::of(&offline), Activity::Unclear);
+    }
+
+    #[test]
+    fn only_drying_on_the_dock_after_the_cleaning_is_quiet_under_a_shared_hold() {
+        // As the robot reports the hours after its last stage.
+        let drying = json!({"connection":"online","freshness":{"robot":"fresh"},"phase":"stationBusy",
+            "workActive":true,"stationStatus":"stationDrying","charging":true,"cleaningJob":false});
+        assert_eq!(Activity::of(&drying), Activity::Working);
+        assert_eq!(Activity::under_hold(&drying), Activity::Quiet);
+        for (field, value) in [
+            ("stationStatus", json!("stationWashing")),
+            ("charging", json!(false)),
+            ("cleaningJob", json!(true)),
+            ("cleaningJob", Value::Null),
+        ] {
+            let mut other = drying.clone();
+            other[field] = value;
+            assert_eq!(Activity::under_hold(&other), Activity::Working, "{field}");
+        }
+        let mut stale = drying.clone();
+        stale["freshness"]["robot"] = json!("stale");
+        assert_eq!(Activity::under_hold(&stale), Activity::Unclear);
     }
 
     #[test]

@@ -207,7 +207,7 @@ The panel edits the saved areas and adds or removes the chosen one. Adding it ch
 - Before the write, the added rectangle, a digest of the original restrictions and the customization flag are stored encrypted. The map itself is never uploaded.
 - **Remove temporary no-go** works from any approved computer. It queues the restoration without stopping the work and blocks new motion. The area is removed only when the robot is idle, and only that rectangle on that floor.
 - A changed map or conflicting restrictions stay in review and are never overwritten.
-- A native shortcut can apply the area for its own cleaning only. If its outcome stays uncertain, **Verify Stop and restore map** closes that exact hold.
+- A native shortcut can apply the area for its own cleaning only. It is removed once the robot's history holds every stage of the shortcut, also while the mops still dry. If its outcome stays uncertain, **Cleaning ended, remove the no-go** (or **Verify Stop and restore map** while the robot works) closes that exact hold.
 - **Include in next coordinated cleaning** applies and restores the area at each stage. Release a manually held area first.
 
 ### Run on the home computer during a coordinator outage

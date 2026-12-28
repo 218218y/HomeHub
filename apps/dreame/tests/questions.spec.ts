@@ -116,8 +116,15 @@ const actions = {
     question: 'Stop the current cleaning job',
     sent: { kind: 'stop' },
   },
-  'verifying the stop of a shortcut': {
+  'verifying the end of a shortcut': {
     state: heldRun('shared-hold'),
+    open: async () => {},
+    button: 'Cleaning ended, remove the no-go',
+    question: 'The robot is idle. Confirm that the shortcut ended',
+    sent: { kind: 'stop', expectedHold: 'shared-hold' },
+  },
+  'verifying the stop of a shortcut': {
+    state: { ...heldRun('shared-hold'), phase: 'cleaning', cleaningJob: true, workActive: true },
     open: async () => {},
     button: 'Verify Stop and restore map',
     question: 'Stop the current Dreame shortcut',
@@ -189,9 +196,21 @@ test('a verified stop is not sent for a run that replaced the one in the questio
   const sent = await robot(page, heldRun('shared-hold'));
   await page.goto('/');
   const view = page.mainFrame();
-  await view.getByRole('button', { name: 'Verify Stop and restore map' }).click();
+  await view.getByRole('button', { name: 'Cleaning ended, remove the no-go' }).click();
   await publish(view, heldRun('another'));
-  await answerQuestion(view, 'Stop the current Dreame shortcut', 'Confirm');
+  await answerQuestion(view, 'The robot is idle.', 'Confirm');
+  await expect(page.getByText('The selected run ended or changed.', { exact: false })).toBeVisible();
+  expect(sent).toEqual([]);
+});
+
+test('a robot that began to work is not stopped by the answer that its cleaning ended', async ({ page }) => {
+  const sent = await robot(page, heldRun('shared-hold'));
+  await page.goto('/');
+  const view = page.mainFrame();
+  await view.getByRole('button', { name: 'Cleaning ended, remove the no-go' }).click();
+  await publish(view, { ...heldRun('shared-hold'), phase: 'cleaning', cleaningJob: true, workActive: true });
+  await expect(view.getByRole('button', { name: 'Verify Stop and restore map' })).toBeAttached();
+  await answerQuestion(view, 'The robot is idle.', 'Confirm');
   await expect(page.getByText('The selected run ended or changed.', { exact: false })).toBeVisible();
   expect(sent).toEqual([]);
 });
