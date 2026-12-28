@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.3
+          node-version: 24.24.0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14.10'
@@ -137,7 +137,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.3
+          node-version: 24.24.0
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -215,7 +215,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: ['22.16.0', '24.11.1', '24.22.3']
+        node: ['22.16.0', '24.11.1', '24.24.0']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -248,7 +248,7 @@ jobs:
           set -euo pipefail
           node --experimental-strip-types --test apps/dreame/contract-tests/*.test.mjs | tee -a "$RUNNER_TEMP/homehub-streams.log"
       - name: Python dependency lock generator contracts
-        if: matrix.node == '24.22.3'
+        if: matrix.node == '24.24.0'
         shell: bash
         run: |
           set -euo pipefail
@@ -256,7 +256,7 @@ jobs:
           python3 scripts/test-prepare-python-build.py 2>&1 | tee -a "$RUNNER_TEMP/homehub-streams.log"
           python3 scripts/Prepare-PythonBuild.py --check 2>&1 | tee -a "$RUNNER_TEMP/homehub-streams.log"
       - name: Reconstruct the pinned Xiaomi bridge source
-        if: matrix.node == '24.22.3'
+        if: matrix.node == '24.24.0'
         shell: bash
         run: |
           set -euo pipefail
@@ -281,7 +281,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.3
+          node-version: 24.24.0
           cache: npm
           cache-dependency-path: package-lock.json
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -324,7 +324,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.3
+          node-version: 24.24.0
           cache: npm
           cache-dependency-path: package-lock.json
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -425,7 +425,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.3
+          node-version: 24.24.0
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Install the browser test driver
@@ -474,7 +474,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.3
+          node-version: 24.24.0
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Dreame frontend, API contracts and browser regression
@@ -547,7 +547,7 @@ jobs:
           cache-dependency-path: apps/${{ matrix.component }}/python-build.lock
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24.22.3
+          node-version: 24.24.0
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Shared Python storage, dispatch and task lifecycle
