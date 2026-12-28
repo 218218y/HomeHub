@@ -78,6 +78,24 @@ html[data-presentation="dreame"][data-theme="dark"] {
   --text: #e5eee8; --muted: #aebfb6;
   --accent: #a3e5bd; --accent-soft: #294a3b; --warn: #f7d79e;
 }
+/* What an air conditioner does, in Climate and on its Home shortcut (climate-mode.mts): the tint of the
+   surface behind it and the ink of what stands on that surface. The tint is registered, so that a card
+   passes from one mode to another without a jump. Off, offline and unknown share the quiet pair. */
+@property --climate-tint { syntax: '<color>'; inherits: true; initial-value: #8b98a3; }
+html {
+  --climate-quiet-ink: #3d4c58; --climate-auto-ink: #0f5038; --climate-cool-ink: #0c4475;
+  --climate-dry-ink: #403487; --climate-fan-ink: #084f57; --climate-heat-ink: #7f2611;
+}
+html[data-theme="dark"] {
+  --climate-quiet-ink: #d0dae2; --climate-auto-ink: #a0e6c2; --climate-cool-ink: #a9dbff;
+  --climate-dry-ink: #cfc8ff; --climate-fan-ink: #9ce8ea; --climate-heat-ink: #ffbba4;
+}
+[data-climate], .home-shortcut:has(> [data-climate]) { --climate-tint: #8b98a3; --climate-ink: var(--climate-quiet-ink); }
+[data-climate="auto"], .home-shortcut:has(> [data-climate="auto"]) { --climate-tint: #4ea681; --climate-ink: var(--climate-auto-ink); }
+[data-climate="cool"], .home-shortcut:has(> [data-climate="cool"]) { --climate-tint: #4a9fe3; --climate-ink: var(--climate-cool-ink); }
+[data-climate="dry"], .home-shortcut:has(> [data-climate="dry"]) { --climate-tint: #8d82d9; --climate-ink: var(--climate-dry-ink); }
+[data-climate="fan"], .home-shortcut:has(> [data-climate="fan"]) { --climate-tint: #37a5ae; --climate-ink: var(--climate-fan-ink); }
+[data-climate="heat"], .home-shortcut:has(> [data-climate="heat"]) { --climate-tint: #e9694a; --climate-ink: var(--climate-heat-ink); }
 /* The sizes of every application. A font size below 28px, a weight above 400 and a corner take a
    step from here; only fluid sizes (clamp, em), circles and drawings keep a value of their own.
    Text steps are 10, 11, 12, 13, 14, 16, 18, 20, 22 and 24px at the default browser text size. */

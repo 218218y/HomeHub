@@ -232,7 +232,11 @@
   background:linear-gradient(200deg,var(--shortcut-bottom),var(--shortcut-top) 130%);
   box-shadow:0 8px 24px #0000002b;
 }
-.home-shortcut[data-app="climate"] { --shortcut-dark:#a0e6c2; --shortcut-light:#176649; }
+/* The card of an air conditioner takes the colour of what the device does now. */
+.home-shortcut[data-app="climate"] {
+  --app-tint:var(--climate-tint); --shortcut-dark:var(--climate-ink,var(--climate-quiet-ink)); --shortcut-light:var(--climate-ink,var(--climate-quiet-ink));
+  transition:--climate-tint .6s ease;
+}
 .home-shortcut[data-app="aircare"] { --shortcut-dark:#86eddb; --shortcut-light:#096c62; }
 .home-shortcut[data-app="lighting"] { --shortcut-dark:#ffd295; --shortcut-light:#8e4a18; }
 .home-shortcut[data-app="switcher"] { --shortcut-dark:#c8f29a; --shortcut-light:#3f6229; }
@@ -318,7 +322,20 @@
 .shortcut-illustration .aircare-body { height:92%; }
 .shortcut-illustration .switcher-body { height:94%; }
 .shortcut-illustration .lighting-body { width:80%; }
-.shortcut-illustration .climate-body { width:86%; }
+.shortcut-illustration .climate-body {
+  width:86%; border-color:#ffffff8c;
+  background:linear-gradient(159deg,#fbfcfb 8%,color-mix(in srgb,var(--app-tint) 30%,#cfd8d8) 67%,color-mix(in srgb,var(--app-tint) 45%,#84908f));
+  box-shadow:6px 12px 24px #10202a4d,inset -3px -6px 13px color-mix(in srgb,var(--app-tint) 40%,transparent);
+}
+.shortcut-illustration .climate-body i { background:linear-gradient(#22303a,color-mix(in srgb,var(--app-tint) 45%,#46545c)); }
+.shortcut-illustration .climate-body b { background:color-mix(in srgb,var(--app-tint) 45%,#fff); box-shadow:0 0 9px var(--app-tint); }
+/* The air that leaves the device, while it works. */
+.shortcut-illustration .climate-body::after {
+  content:''; position:absolute; inset:92% -4% auto; height:190%; opacity:0; transition:opacity .4s ease;
+  background:repeating-linear-gradient(90deg,transparent 0 7%,color-mix(in srgb,var(--app-tint) 70%,#fff) 10% 12%,transparent 15% 18%);
+  clip-path:polygon(9% 0,91% 0,100% 100%,0 100%); mask-image:linear-gradient(#000,transparent 92%); filter:blur(1.5px);
+}
+.native-shortcut[data-active="true"]:not([data-climate="offline"]) .climate-body::after { opacity:.75; }
 .native-shortcut[data-active="false"] .app-art > div { filter:saturate(.45) brightness(.86); }
 .native-shortcut[data-active="false"] .lighting-body { box-shadow:0 6px #a98a7c,0 12px 22px #2b1c1c40; }
 .shortcut-facts { position:relative; margin-block-start:5px; min-height:20px; margin-inline-end:-13%; align-self:stretch; }
@@ -387,7 +404,7 @@ input.shortcut-slider:disabled { opacity:.6; cursor:default; }
 .shortcut-slider::-moz-range-progress { height:8px; border-radius:var(--radius-pill); background:var(--shortcut-color); }
 .shortcut-slider::-webkit-slider-thumb { appearance:none; width:20px; height:20px; margin-top:-6px; border:3px solid var(--shortcut-color); border-radius:50%; background:#fffdf9; box-shadow:0 1px 5px #0000004d; }
 .shortcut-slider::-moz-range-thumb { width:14px; height:14px; border:3px solid var(--shortcut-color); border-radius:50%; background:#fffdf9; box-shadow:0 1px 5px #0000004d; }
-@media (prefers-reduced-motion:reduce) { .home-shortcut::before,.shortcut-illustration .app-art > div,.native-shortcut button { transition:none; } }
+@media (prefers-reduced-motion:reduce) { .home-shortcut,.home-shortcut::before,.shortcut-illustration .app-art > div,.shortcut-illustration .climate-body::after,.native-shortcut button { transition:none; } }
 
 .camera-shortcut { margin:0 10px 10px; min-width:0; }
 .camera-shortcut-stage {

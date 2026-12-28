@@ -13,6 +13,7 @@ import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { request } from './shortcut-request.mts';
 import { pageRole, refusedRequest, subscribePageRole } from '../../shared/ui/react/device-client.ts';
 import { airQuality, airQualityLabels } from '../../shared/ui/react/air-quality.mts';
+import { climateTone } from '../../shared/ui/react/climate-mode.mts';
 import { LightChannel } from './shortcut-light-channel.tsx';
 import { useHeldPress, usePageVisible, useSeenReading } from './shortcut-reading.ts';
 import {
@@ -227,7 +228,12 @@ export function NativeShortcut({
                 : 'לא זמין / מידע ישן'
         }
       />
-      <section className="native-shortcut" data-active={card.active} aria-label={card.name}>
+      <section
+        className="native-shortcut"
+        data-active={card.active}
+        data-climate={app === 'climate' ? climateTone(card.online, card.active, card.mode) : undefined}
+        aria-label={card.name}
+      >
         <ShortcutReading
           art={app}
           {...card.reading}
