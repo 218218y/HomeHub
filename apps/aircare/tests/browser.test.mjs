@@ -560,7 +560,7 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
       );
     }
     await stop();
-    await wizard.getByText('הדפדפן ממתין לחיבור מחדש לשירות AirCare במחשב הזה.').waitFor();
+    await wizard.getByText('הדפדפן ממתין לחיבור מחדש לשירות AirCare במחשב הבית.').waitFor();
     await start();
     await wizard.getByText('ניסיון ההתחברות הסתיים כשהשירות חזר לפעול. התחברו מחדש.').waitFor();
     await getQr.waitFor();
