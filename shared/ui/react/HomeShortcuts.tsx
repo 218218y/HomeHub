@@ -1,11 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import {
   localShortcutSettings,
   readShortcuts,
   setShortcut,
   shortcutLimit,
   validShortcutId,
-  observeShortcutSize,
 } from '../home-shortcuts.js';
 import './home-shortcuts.css';
 
@@ -78,58 +77,5 @@ function HomeShortcutIcon() {
       <rect x="3" y="14" width="7" height="7" rx="2" />
       <path d="M17.5 14v7M14 17.5h7" />
     </svg>
-  );
-}
-
-export function ShortcutSurface({ children, className = '' }: { children: ReactNode; className?: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    document.documentElement.dataset.homeShortcut = 'true';
-    const cleanup = ref.current ? observeShortcutSize(ref.current) : undefined;
-    return () => {
-      cleanup?.();
-      delete document.documentElement.dataset.homeShortcut;
-    };
-  }, []);
-  return (
-    <div ref={ref} className={`shortcut-surface ${className}`}>
-      {children}
-    </div>
-  );
-}
-
-export function ShortcutCard({
-  name,
-  state,
-  children,
-  notice,
-  icon,
-  className = '',
-}: {
-  name: string;
-  state: string;
-  children?: ReactNode;
-  notice?: ReactNode;
-  icon?: ReactNode;
-  className?: string;
-}) {
-  return (
-    <ShortcutSurface>
-      <main className={`shortcut-card-inner ${className}`} aria-label={name}>
-        <div className="shortcut-card-title">
-          {icon && <span className="shortcut-card-icon">{icon}</span>}
-          <div className="shortcut-card-copy">
-            <h2 dir="auto">{name}</h2>
-            <span role="status">{state}</span>
-          </div>
-        </div>
-        {children && <div className="shortcut-card-controls">{children}</div>}
-        {notice && (
-          <p className="shortcut-card-notice" role="status">
-            {notice}
-          </p>
-        )}
-      </main>
-    </ShortcutSurface>
   );
 }

@@ -124,9 +124,7 @@ export async function startComponent(
     "base-uri 'none'",
     "frame-ancestors 'none'",
     "form-action 'self'",
-    ...(c.id === 'hub' && shortcutComponents.length
-      ? ['frame-src ' + shortcutComponents.map(app => app.origin).join(' ')]
-      : []),
+    ...(c.id === 'hub' && selected.includes('camera') ? ['frame-src ' + componentOf(map, 'camera').origin] : []),
   ].join('; ');
   function withViteCss(html: string, page: string) {
     return html.replace(/href="((?:\/|(?:\.\.\/)+)assets\/[^"]+\.css)"/g, (match, href: string) => {
@@ -231,7 +229,7 @@ export async function startComponent(
           const ids = url.searchParams.getAll('homeShortcut');
           const [chosen = ''] = ids;
           if (
-            c.id !== 'hub' &&
+            c.id === 'camera' &&
             path === c.page &&
             req.method === 'GET' &&
             req.headers['sec-fetch-dest'] === 'iframe' &&

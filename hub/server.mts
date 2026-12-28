@@ -42,7 +42,6 @@ const shortcutPorts = Object.fromEntries(
     .map(id => [id, Number(id === 'camera' ? new URL(cameraOrigin).port : appPorts[id])] as const)
     .filter(([, value]) => Number.isInteger(value) && value >= 1024 && value <= 65535 && value !== port),
 );
-const shortcutOrigins = Object.values(shortcutPorts).map(value => 'http://127.0.0.1:' + value);
 const manageable = (id: string | undefined) => !!id && id !== 'hub' && Object.hasOwn(registry.apps, id);
 const pageRequests = new Set(['/', '/manage/', '/cameras', '/cameras/', '/cameras/recordings', '/cameras/recordings/']);
 const csp =
@@ -143,9 +142,7 @@ async function serveFile(req: IncomingMessage, res: ServerResponse, path: string
   });
   res.writeHead(200, {
     ...headers,
-    ...(path === '/' && shortcutOrigins.length
-      ? { 'Content-Security-Policy': csp + "'none'; frame-src " + shortcutOrigins.join(' ') }
-      : {}),
+    ...(path === '/' ? { 'Content-Security-Policy': csp + "'none'; frame-src " + cameraOrigin } : {}),
     ...(type.startsWith('font/') && { 'Cache-Control': 'max-age=604800' }),
     'Content-Type': /^(?:font|image)\//.test(type) ? type : type + '; charset=utf-8',
   });

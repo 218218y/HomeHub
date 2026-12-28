@@ -1,5 +1,4 @@
 //! The session of a page and the stream of snapshots it follows.
-use crate::access::ShortcutQuery;
 use crate::bridge::empty;
 use crate::fault::Intact;
 use crate::{App, default_device, exclusion_run};
@@ -14,6 +13,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use uuid::Uuid;
+
+/// The robot that a card of the home page asks about.
+#[derive(serde::Deserialize)]
+struct ShortcutQuery {
+    #[serde(rename = "homeShortcut")]
+    id: String,
+}
 
 pub(super) async fn session(State(app): State<App>, uri: axum::http::Uri) -> Response {
     let shortcut_device = Query::<ShortcutQuery>::try_from_uri(&uri)

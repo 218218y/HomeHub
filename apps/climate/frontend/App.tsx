@@ -1,5 +1,3 @@
-import { ShortcutCard, ShortcutSurface } from '../../../shared/ui/react/HomeShortcuts';
-import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import type { Dispatch, SetStateAction } from 'react';
 import type { ResolvedTheme } from '../../../shared/ui/react/presentation';
 import type { Reading } from '../../../shared/ui/react/usePolling';
@@ -13,7 +11,6 @@ import {
   mount,
   status,
   type Action,
-  type Device,
   type Display,
   type Group,
   type Overview,
@@ -23,7 +20,7 @@ import { jsonObject, viewOnlyPage } from '../../../shared/ui/react/device-client
 import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote';
 import { usePageRole } from '../../../shared/ui/react/usePageRole';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice';
-import { DeviceCard, DeviceControl, Modal } from './Controls';
+import { DeviceControl, Modal } from './Controls';
 import { Devices, useDeviceSearch } from './Devices';
 import { GroupEditor, Groups } from './Groups';
 import { ScheduleEditor, Schedules } from './Schedules';
@@ -81,7 +78,6 @@ function runsToReview(history: NonNullable<Overview['history']>) {
 }
 
 export function App() {
-  const shortcut = shortcutMode();
   usePageRole();
   const [activeDevice, setActiveDevice] = useState<string | null>(null);
   const [scheduleDevice, setScheduleDevice] = useState('');
@@ -139,12 +135,6 @@ export function App() {
   }
 
   const needsReview = runsToReview(data.history ?? []);
-  if (shortcut) {
-    const device = data.devices.find(item => item.id === shortcut);
-    if (!device) return <ShortcutCard name="מזגן" state={snapshot ? 'המכשיר אינו זמין' : 'טוען…'} />;
-    const notice = commandWarnings.get(device.id) || failure || message;
-    return <ShortcutDevice device={device} connected={connected} pending={pending} command={command} notice={notice} />;
-  }
   return (
     <>
       <Header theme={theme} changeDisplay={changeDisplay} page={page} navigate={navigate} />
@@ -315,39 +305,6 @@ export function App() {
         dismissWarning={dismissWarning}
       />
     </>
-  );
-}
-
-function ShortcutDevice({
-  device,
-  connected,
-  pending,
-  command,
-  notice,
-}: {
-  device: Device;
-  connected: boolean;
-  pending: string[];
-  command: (id: string, action: Action) => Promise<void>;
-  notice: string;
-}) {
-  return (
-    <ShortcutSurface>
-      <DeviceCard
-        device={device}
-        list={false}
-        shortcut
-        connected={connected}
-        pending={pending.includes(device.id)}
-        control={action => void command(device.id, action)}
-        scheduling={[]}
-      />
-      {notice && (
-        <p className="shortcut-card-notice" role="status">
-          {notice}
-        </p>
-      )}
-    </ShortcutSurface>
   );
 }
 

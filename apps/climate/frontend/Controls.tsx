@@ -243,7 +243,6 @@ export function DeviceCard({
   favorite,
   scheduling,
   move,
-  shortcut = false,
 }: {
   device: Device;
   list: boolean;
@@ -254,7 +253,6 @@ export function DeviceCard({
   showSchedules?: () => void;
   favorite?: () => void;
   scheduling: Schedule[];
-  shortcut?: boolean;
   move?: (direction: number) => void;
 }) {
   const active = d.state.power === 1;
@@ -263,7 +261,7 @@ export function DeviceCard({
   const disabled = viewOnlyPage() || !connected || !d.online || pending;
   return (
     <article
-      className={`device-card${list ? ' compact' : ''}${shortcut ? ' climate-shortcut-card' : ''}`}
+      className={`device-card${list ? ' compact' : ''}`}
       data-tone={tone}
       data-id={d.id}
       aria-busy={pending}
@@ -324,11 +322,7 @@ export function DeviceCard({
               aria-label={`${active ? 'כיבוי' : 'הפעלה'} ${d.name}`}
               aria-pressed={connected && d.online && (d.state.power === 0 || d.state.power === 1) ? active : undefined}
               onClick={() => control({ power: active ? 0 : 1 })}
-              disabled={
-                disabled ||
-                !d.capabilities.includes('power') ||
-                (shortcut && d.state.power !== 0 && d.state.power !== 1)
-              }
+              disabled={disabled || !d.capabilities.includes('power')}
             >
               <Power size={20} aria-hidden="true" />
             </button>
@@ -360,20 +354,18 @@ export function DeviceCard({
           )}
         </div>
       </div>
-      {!shortcut && (
-        <div className="device-bottom">
-          <button className="schedule-link" onClick={showSchedules}>
-            <Clock3 size={16} />
-            <span className="schedule-label">
-              {next && next.next ? `${actionLabel(next.next_action)} · ${clock(next.next)}` : 'תזמונים מקומיים'}
-            </span>
-            <span className="count">{scheduling.filter(s => s.enabled && s.next).length}</span>
-          </button>
-          <button className="detail-link" onClick={show}>
-            שליטה מלאה <ArrowUpLeft size={17} aria-hidden="true" />
-          </button>
-        </div>
-      )}
+      <div className="device-bottom">
+        <button className="schedule-link" onClick={showSchedules}>
+          <Clock3 size={16} />
+          <span className="schedule-label">
+            {next && next.next ? `${actionLabel(next.next_action)} · ${clock(next.next)}` : 'תזמונים מקומיים'}
+          </span>
+          <span className="count">{scheduling.filter(s => s.enabled && s.next).length}</span>
+        </button>
+        <button className="detail-link" onClick={show}>
+          שליטה מלאה <ArrowUpLeft size={17} aria-hidden="true" />
+        </button>
+      </div>
     </article>
   );
 }

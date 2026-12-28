@@ -1,4 +1,3 @@
-import type { useOperation } from '../../../shared/ui/react/device-ui.tsx';
 import { dateTime, labels, type Device } from './contracts.ts';
 import { heading, showState } from './format.ts';
 
@@ -6,69 +5,6 @@ function stateText(device: Device, online: boolean) {
   if (!online) return 'לא זמין';
   if (device.busy) return 'פעולה בתהליך';
   return device.auth_required ? 'נדרש מפתח Switcher' : showState(device.state);
-}
-
-/** The card of a switch on the home page. */
-export function SwitchShortcut({
-  device,
-  connected,
-  viewOnly,
-  operation,
-  power,
-}: {
-  device: Device;
-  connected: boolean;
-  viewOnly: boolean;
-  operation: ReturnType<typeof useOperation>;
-  power: (on: boolean) => void;
-}) {
-  const online = connected && device.online;
-  const disabled = !online || device.busy || operation.busy;
-  return (
-    <article
-      className="device switcher-shortcut"
-      data-state={online ? (device.state ?? 'unknown') : 'offline'}
-      aria-label={heading(device)}
-    >
-      <div className="shortcut-switcher-head">
-        <span className="socket" aria-hidden="true">
-          <i />
-        </span>
-        <div className="identity">
-          <h2 dir="auto">{heading(device)}</h2>
-          <p dir="auto">{[device.room, device.model].filter(Boolean).join(' · ')}</p>
-        </div>
-      </div>
-      <div className="reading">
-        <span className="state">{stateText(device, online)}</span>
-        {online && typeof device.watts === 'number' && (
-          <span className="reading-value" dir="ltr">
-            {device.watts} W
-          </span>
-        )}
-        {online && device.state === 'on' && device.remaining && device.remaining !== '00:00:00' && (
-          <span>נותרו {device.remaining}</span>
-        )}
-      </div>
-      {device.power && (
-        <div className="actions">
-          <button
-            className="primary"
-            disabled={viewOnly || disabled || (device.state !== 'on' && device.state !== 'off')}
-            aria-pressed={device.state === 'on'}
-            onClick={() => power(device.state !== 'on')}
-          >
-            {device.state === 'on' ? '⏻ כיבוי' : '⏻ הפעלה'}
-          </button>
-        </div>
-      )}
-      {(operation.busy || operation.notice) && (
-        <p className="shortcut-card-notice" role="status">
-          {operation.busy ? 'מבצע…' : operation.notice}
-        </p>
-      )}
-    </article>
-  );
 }
 
 export function DeviceCard({

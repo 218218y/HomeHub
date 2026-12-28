@@ -1,4 +1,4 @@
-import { cloudFramePolicy } from './cloud-origin.mts';
+import { cloudFramePolicy, isCameraCard } from './cloud-origin.mts';
 import { request } from 'node:http';
 import { pipeline } from 'node:stream/promises';
 import { cookieValue, sessionDevice } from './gateway-access.mts';
@@ -193,15 +193,7 @@ export async function forwardHttp(
         if (headers['set-cookie']) res.appendHeader('Set-Cookie', headers['set-cookie']);
         delete headers['set-cookie'];
         const html = /^text\/html\b/i.test(headers['content-type'] || '');
-        const query = new URLSearchParams(target.search);
-        const compact =
-          html &&
-          req.headers['sec-fetch-dest'] === 'iframe' &&
-          req.headers['sec-fetch-site'] === 'same-origin' &&
-          query.getAll('homeShortcut').length === 1 &&
-          /^[A-Za-z0-9_:-]{1,96}$/.test(query.get('homeShortcut') || '') &&
-          query.getAll('shortcutParent').length === 1 &&
-          query.get('shortcutParent') === settings.origin;
+        const compact = html && isCameraCard(target, req.headers, settings.origin);
         if (html && (settings.cloudOrigin || compact)) {
           delete headers['x-frame-options'];
           if (headers['content-security-policy'])

@@ -6,7 +6,6 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from control import DeviceError
-from local_home.navigation import shortcut_frame_ancestor
 from local_home.web_assets import cache_control
 
 
@@ -48,7 +47,7 @@ def register_boundary(app, port, *, preflight):
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         response.headers["Content-Security-Policy"] = (
-            f"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors {shortcut_frame_ancestor(request)}; form-action 'self'"
+            "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
         )
         return response
 

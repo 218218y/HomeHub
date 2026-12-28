@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { airQuality, airQualityLabels } from '../../../shared/ui/react/air-quality.mts';
 import { bool, num } from '../../../shared/ui/react/device-client.ts';
 import { freshnessLabel } from '../../../shared/ui/react/device-ui.tsx';
@@ -147,50 +146,6 @@ function ModeButtons({ panel: { device, disabled, command } }: { panel: Panel })
 }
 
 /** The card of the purifier on the home page. */
-export function AirShortcut({ panel, children }: { panel: Panel; children: ReactNode }) {
-  const { device, stream, online } = panel;
-  const { values } = device;
-  const quality = panelQuality(values, online);
-  return (
-    <section className="panel air aircare-shortcut" data-air-quality={quality} aria-label={device.name}>
-      <div className="section-head">
-        <div>
-          <h2 dir="auto">{device.name}</h2>
-          <span className="muted">
-            {online
-              ? values.power === true
-                ? 'פועל'
-                : values.power === false
-                  ? 'כבוי'
-                  : 'מחובר'
-              : stream.freshness === 'refreshing'
-                ? freshnessLabel(stream)
-                : 'לא זמין / מידע ישן'}
-          </span>
-        </div>
-        <PowerButton panel={panel} />
-      </div>
-      <AirGauge values={values} quality={quality} />
-      <div className="metrics">
-        <div>
-          <b dir="ltr">{measure(values, 'temperature', '°C', 1)}</b>
-          <span>טמפרטורה</span>
-        </div>
-        <div>
-          <b dir="ltr">{measure(values, 'humidity', '%')}</b>
-          <span>לחות</span>
-        </div>
-        <div>
-          <b dir="ltr">{num(values.filterRemaining) ? `${values.filterRemaining}%` : '—'}</b>
-          <span>מסנן</span>
-        </div>
-      </div>
-      <ModeButtons panel={panel} />
-      {children}
-    </section>
-  );
-}
-
 export function AirPanel({
   panel,
   control,

@@ -1,5 +1,3 @@
-import { ShortcutCard, ShortcutSurface } from '../../../shared/ui/react/HomeShortcuts.tsx';
-import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useEffect, useState } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { jsonObject, viewOnlyPage } from '../../../shared/ui/react/device-client.ts';
@@ -14,7 +12,7 @@ import {
 } from '../../../shared/ui/react/device-ui.tsx';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
 import { api, connect, mount, result, snapshot, type Device } from './contracts.ts';
-import { DeviceCard, SwitchShortcut } from './DeviceCard.tsx';
+import { DeviceCard } from './DeviceCard.tsx';
 import { endpoint, resultText, showState } from './format.ts';
 import { PanelDialog, type Panel } from './PanelDialog.tsx';
 import { useDeviceDetails } from './useDeviceDetails.ts';
@@ -27,7 +25,6 @@ const filterOk = (value: unknown): value is Filter => typeof value === 'string' 
 const noDevices: never[] = [];
 
 export function App() {
-  const shortcut = shortcutMode();
   const feed = useDeviceFeed(connect, snapshot, 16000);
   const connected = feed.freshness === 'current';
   const devices = feed.value?.devices ?? noDevices;
@@ -47,15 +44,14 @@ export function App() {
   const readonly = Boolean(mount);
   usePageRole();
   const viewOnly = viewOnlyPage();
-  const summaryFailed = useDeviceDetails(devices, connected, !shortcut);
+  const summaryFailed = useDeviceDetails(devices, connected);
   useEffect(() => {
-    if (!shortcut)
-      try {
-        localStorage.setItem('switcher-filter', filter);
-      } catch {
-        /* The choice still applies in this page. */
-      }
-  }, [filter, shortcut]);
+    try {
+      localStorage.setItem('switcher-filter', filter);
+    } catch {
+      /* The choice still applies in this page. */
+    }
+  }, [filter]);
   const available = connected ? devices.filter(device => device.online) : [];
   const measured = available.filter(device => device.watts !== null);
   const term = query.trim().toLocaleLowerCase('he-IL');
@@ -77,21 +73,6 @@ export function App() {
     void operation.perform(
       () => api(`devices/${id}/state`, jsonObject),
       value => 'מצב שנקרא מהמכשיר · ' + showState(value.state),
-    );
-  }
-  if (shortcut) {
-    const device = devices.find(item => item.id === shortcut);
-    if (!device) return <ShortcutCard name="Switcher" state={feed.value ? 'המכשיר אינו זמין' : 'טוען…'} />;
-    return (
-      <ShortcutSurface>
-        <SwitchShortcut
-          device={device}
-          connected={connected}
-          viewOnly={viewOnly}
-          operation={operation}
-          power={on => void power(device, on)}
-        />
-      </ShortcutSurface>
     );
   }
   return (

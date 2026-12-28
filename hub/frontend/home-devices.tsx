@@ -59,7 +59,8 @@ function currentItems(ports: ShortcutPorts, gateway: boolean, fallback: string[]
   return orderShortcuts(entries(ports, gateway), storedOrder() ?? fallback);
 }
 
-function DeviceFrame({ url, item, label }: { url: URL; item: Entry; label: string }) {
+/** The camera page itself inside the card, for a browser that cannot play the stream here. */
+function CameraFrame({ url, item, label }: { url: URL; item: Entry; label: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number>();
   useLayoutEffect(() => {
@@ -99,7 +100,7 @@ function CameraTile({
   groups: ReturnType<typeof createCameraGroups>;
 }) {
   const [useFrame, setUseFrame] = useState(false);
-  if (useFrame) return <DeviceFrame url={url} item={item} label={label} />;
+  if (useFrame) return <CameraFrame url={url} item={item} label={label} />;
   const legacy = !cameraShortcutIdentity(item.id);
   if (legacy || !cameraMediaSource())
     return (
@@ -355,18 +356,15 @@ export function HomeDevices({
                   </>
                 ) : item.app === 'dreame' ? (
                   <DreameShortcut frame={frame} id={item.id} gateway={gateway} control={control} />
-                ) : nativeApp(item.app) ? (
-                  <NativeShortcut
-                    frame={frame}
-                    target={{ app: item.app, id: item.id }}
-                    gateway={gateway}
-                    control={control}
-                  />
                 ) : (
-                  <>
-                    <ShortcutHeading frame={frame} />
-                    <DeviceFrame url={url} item={item} label={app.label} />
-                  </>
+                  nativeApp(item.app) && (
+                    <NativeShortcut
+                      frame={frame}
+                      target={{ app: item.app, id: item.id }}
+                      gateway={gateway}
+                      control={control}
+                    />
+                  )
                 )
               ) : (
                 <ShortcutUnavailable frame={frame}>

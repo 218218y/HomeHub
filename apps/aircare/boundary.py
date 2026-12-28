@@ -8,7 +8,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 
 from devices import DeviceError
-from local_home.navigation import shortcut_frame_ancestor
 from local_home.web_assets import cache_control
 from xiaomi_cloud import CloudError
 
@@ -59,7 +58,7 @@ def register_boundary(app, port, cookie, session, *, preflight):
                 "X-Content-Type-Options": "nosniff",
                 "Referrer-Policy": "no-referrer",
                 "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
-                f"img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors {shortcut_frame_ancestor(request)}; form-action 'self'",
+                "img-src 'self' blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
             }
         )
         return reply

@@ -9,7 +9,6 @@ import type { RobotView } from './useRobotView';
 type Input = {
   snapshot: Snapshot;
   demoMaps?: Record<string, MapData>;
-  shortcut: boolean;
   /** The service answers and its live updates arrive. */
   connected: boolean;
   clock: number;
@@ -17,7 +16,7 @@ type Input = {
 };
 
 /** The floor on the dashboard, the floor for driving, and how old each of them is. */
-export function useDashboardMaps({ snapshot, demoMaps, shortcut, connected, clock, robotView }: Input) {
+export function useDashboardMaps({ snapshot, demoMaps, connected, clock, robotView }: Input) {
   const demo = demoMaps !== undefined;
   const { view } = robotView;
   const deviceId = snapshot.device?.id;
@@ -27,14 +26,14 @@ export function useDashboardMaps({ snapshot, demoMaps, shortcut, connected, cloc
   const selected = selectMaps(snapshot, floor);
   const id = selected.dashboard?.id ?? '';
   const revision = selected.dashboard?.revision ?? '';
-  const resource = useLiveMap(repository, demo || shortcut ? undefined : deviceId, id, revision);
+  const resource = useLiveMap(repository, demo ? undefined : deviceId, id, revision);
   const current = demo || resource.current;
   const drive = useDriveMap({
     repository,
     selected,
     resource,
     snapshot,
-    deviceId: demo || shortcut ? undefined : deviceId,
+    deviceId: demo ? undefined : deviceId,
   });
   const planFloor = usePlanFloor(view, selected.active?.id) ?? selected.dashboard?.id;
 

@@ -8,8 +8,8 @@ import { readPreference, savePreference } from './preferences';
 const initialDemo = readPreference('dreame.mode') === 'demo';
 
 /** The demonstration home: a vacuum that exists only in this page. */
-export function useDemoHome(allowed: boolean) {
-  const [demo, setDemo] = useState(() => allowed && initialDemo);
+export function useDemoHome() {
+  const [demo, setDemo] = useState(initialDemo);
   const [snapshot, setSnapshot] = useState(demoSnapshot);
   const [maps, setMaps] = useState(demoMaps);
   useEffect(() => {

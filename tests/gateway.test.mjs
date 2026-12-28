@@ -24,7 +24,7 @@ import {
 } from '../platform/gateway-access.mts';
 import { deviceName } from '../platform/gateway-device.mts';
 import { gatewayHost } from '../platform/gateway-host.mts';
-import { cloudOrigins, cloudFramePolicy } from '../platform/cloud-origin.mts';
+import { cloudOrigins, cloudFramePolicy, isCameraCard } from '../platform/cloud-origin.mts';
 import { buildCloudWeb } from '../scripts/build-cloud-web.mts';
 import { withoutManifest } from '../platform/gateway-proxy.mts';
 import { listenGateway } from '../platform/gateway.mts';
@@ -1148,6 +1148,19 @@ test('Cloud framing is opt-in, bound to one sibling origin and does not authoriz
     cloudFramePolicy("default-src 'self'; frame-ancestors 'none'", cloudOrigin),
     "default-src 'self'; frame-ancestors 'self' " + cloudOrigin,
   );
+  const origin = 'https://lan.example.test:38739';
+  const frame = { 'sec-fetch-dest': 'iframe', 'sec-fetch-site': 'same-origin' };
+  const card = '?homeShortcut=front&shortcutParent=' + encodeURIComponent(origin);
+  assert.equal(isCameraCard({ id: 'camera', search: card }, frame, origin), true);
+  for (const [id, search, headers] of [
+    ['aircare', card, frame],
+    ['camera', '', frame],
+    ['camera', card + '&homeShortcut=back', frame],
+    ['camera', card.replace('lan', 'other'), frame],
+    ['camera', card, { ...frame, 'sec-fetch-dest': 'document' }],
+    ['camera', card, { ...frame, 'sec-fetch-site': 'cross-site' }],
+  ])
+    assert.equal(isCameraCard({ id, search }, headers, origin), false, id + search);
   let gateway, access, upstream;
   const dir = await testWorkspace(t, 'cloud-gateway', () => {
     access?.shutdown();

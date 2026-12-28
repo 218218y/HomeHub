@@ -277,10 +277,7 @@
 .shortcut-tools :is(a,button):hover { background:var(--shortcut-key); color:var(--text); }
 .shortcut-tools :is(a,button):focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .shortcut-tools svg { width:16px; height:16px; stroke-width:1.8; }
-.home-shortcut iframe { display:block; width:100%; height:310px; border:0; background:transparent; }
-.home-shortcut[data-app="aircare"] iframe { height:365px; }
-.home-shortcut[data-app="camera"] iframe { height:auto; aspect-ratio:16/10; }
-.home-shortcut[data-app="dreame"] iframe { height:190px; }
+.home-shortcut iframe { display:block; width:100%; aspect-ratio:16/10; border:0; background:transparent; }
 .home-shortcut-unavailable { display:grid; place-content:center; justify-items:center; flex:1; margin:0; padding:24px 12px; min-height:90px; text-align:center; color:var(--shortcut-soft); }
 /* Normal device controls remain interactive. Capture starts only on a held
    card header / exposed card surface, never inside an independent frame. */

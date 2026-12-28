@@ -19,7 +19,6 @@ import { useRobotView } from './useRobotView';
 import { useWork } from './useWork';
 
 type Input = {
-  shortcut: boolean;
   lang: Language;
   t: (key: TextKey) => string;
   openPage: (page: 'control' | 'settings') => void;
@@ -29,9 +28,9 @@ type Input = {
  * One robot, as every page of the application sees it. Each part has one owner: the session, the
  * demonstration, the maps, the choice for the next cleaning, and the commands. This only connects them.
  */
-export function useDashboard({ shortcut, lang, t, openPage }: Input) {
+export function useDashboard({ lang, t, openPage }: Input) {
   const session = useDreameSession();
-  const demoHome = useDemoHome(!shortcut);
+  const demoHome = useDemoHome();
   const clock = useClock();
   const { demo } = demoHome;
   const { csrf, available, streamLost, refreshSession } = session;
@@ -46,7 +45,6 @@ export function useDashboard({ shortcut, lang, t, openPage }: Input) {
   const maps = useDashboardMaps({
     snapshot,
     demoMaps: demo ? demoHome.maps : undefined,
-    shortcut,
     connected: available && !streamLost,
     clock,
     robotView,

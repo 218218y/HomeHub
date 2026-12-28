@@ -1,5 +1,3 @@
-import { ShortcutCard, ShortcutSurface } from '../../../shared/ui/react/HomeShortcuts.tsx';
-import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useCallback, useEffect, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type { Reading } from '../../../shared/ui/react/usePolling.ts';
@@ -13,7 +11,7 @@ import { api, availability, mount, outcome, overview, single, type Device } from
 import { DeviceSettings } from './DeviceSettings.tsx';
 import { Enrollment } from './Enrollment.tsx';
 import { History } from './History.tsx';
-import { AirPanel, AirShortcut, ControlPanel, FilterPanel, QuickSettings } from './Panels.tsx';
+import { AirPanel, ControlPanel, FilterPanel, QuickSettings } from './Panels.tsx';
 import { Schedules } from './Schedules.tsx';
 import { XiaomiWizard } from './xiaomi-wizard.tsx';
 import '../../../shared/ui/floating-notice.css';
@@ -58,11 +56,10 @@ const result = (reply: { outcome: CommandOutcome }): Feedback => ({
 export function App() {
   const mountedRole = usePageRole();
   const mountedControl = !mount || mountedRole === 'control';
-  const shortcut = shortcutMode();
   const { theme, setTheme } = useTheme();
   const [epoch, setEpoch] = useState(0);
   const reload = () => setEpoch(value => value + 1);
-  const [selection, setSelection] = useState(() => shortcut ?? savedSelection());
+  const [selection, setSelection] = useState(savedSelection);
   const select = useCallback((id: string | null) => {
     setSelection(id);
     try {
@@ -109,21 +106,14 @@ export function App() {
   );
   const stream = usePolling(load, 2500);
   const devices = stream.value?.devices ?? [];
-  const device = shortcut
-    ? devices.find(item => item.id === shortcut)
-    : (devices.find(item => item.id === selection) ?? devices[0]);
+  const device = devices.find(item => item.id === selection) ?? devices[0];
   const id = device?.id;
   useEffect(() => {
     // Only a successful response for the current selection can replace it.
-    if (
-      !shortcut &&
-      stream.freshness === 'current' &&
-      stream.value.selection === selection &&
-      (id ?? null) !== selection
-    ) {
+    if (stream.freshness === 'current' && stream.value.selection === selection && (id ?? null) !== selection) {
       select(id ?? null);
     }
-  }, [id, select, selection, shortcut, stream]);
+  }, [id, select, selection, stream]);
   useEffect(() => {
     setSettings(false);
   }, [id]);
@@ -147,20 +137,6 @@ export function App() {
   }
   const disabled = (field: string) => operation.busy || !controllable(field);
   const panel = device && { device, stream, online, disabled, command };
-  if (shortcut) {
-    if (!panel) return <ShortcutCard name="מטהר אוויר" state={stream.value ? 'המכשיר אינו זמין' : 'טוען…'} />;
-    return (
-      <ShortcutSurface>
-        <AirShortcut panel={panel}>
-          {(operation.busy || operation.notice) && (
-            <p className="shortcut-card-notice" role="status">
-              {operation.busy ? 'מבצע…' : operation.notice}
-            </p>
-          )}
-        </AirShortcut>
-      </ShortcutSurface>
-    );
-  }
   return (
     <>
       <AppHeader

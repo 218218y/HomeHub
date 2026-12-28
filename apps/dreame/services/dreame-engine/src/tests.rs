@@ -1,5 +1,4 @@
 use super::*;
-use crate::access::valid_shortcut_query;
 use crate::account::switch_device;
 use crate::command_api::{CommandRequest, execute};
 use crate::device_runtime::update_freshness;
@@ -450,113 +449,43 @@ async fn regular_pass_presets_save_and_replicate_without_a_robot() {
 }
 
 #[tokio::test]
-async fn shortcut_navigation_only_allows_the_configured_home_origin() {
+async fn no_page_may_frame_the_application() {
     let address = "127.0.0.1:38731";
-    let dir = std::env::temp_dir().join(format!("dreame-shortcut-test-{}", Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("dreame-frame-test-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
         dir.join("index.html"),
         "<!doctype html><title>Dreame</title>",
     )
     .unwrap();
-    let app = Bridge::new(address.into(), dir.clone(), dir.clone());
-    let service = routes(app);
-    let port = std::env::var("HOMEHUB_HOME_PORT")
-        .ok()
-        .and_then(|value| value.parse::<u16>().ok())
-        .filter(|port| *port >= 1024)
-        .unwrap_or(38732);
-    let expected = format!("frame-ancestors http://127.0.0.1:{port};");
-    let cases = [
-        (
-            "/?homeShortcut=robot-123&shortcutParent=http%3A%2F%2F127.0.0.1%3A38732",
-            "iframe",
-            "same-site",
-            true,
-        ),
-        (
-            "/?shortcutParent=http%3A%2F%2F127.0.0.1%3A38732&homeShortcut=robot%3A123",
-            "iframe",
-            "same-site",
-            true,
-        ),
-        ("/?homeShortcut=robot-123", "iframe", "same-site", true),
-        (
-            "/?homeShortcut=robot-123&shortcutParent=https%3A%2F%2Fevil.example",
-            "iframe",
-            "same-site",
-            true,
-        ),
-        (
-            "/?homeShortcut=one&homeShortcut=two",
-            "iframe",
-            "same-site",
-            false,
-        ),
-        (
-            "/?homeShortcut=one&%68omeShortcut=two",
-            "iframe",
-            "same-site",
-            false,
-        ),
-        ("/?homeShortcut=", "iframe", "same-site", false),
-        ("/?homeShortcut=robot%26other", "iframe", "same-site", false),
-        ("/?homeShortcut=robot+123", "iframe", "same-site", false),
-        ("/?homeShortcut=robot%ZZ", "iframe", "same-site", false),
-        (
-            "/?shortcutParent=http%3A%2F%2F127.0.0.1%3A38732",
-            "iframe",
-            "same-site",
-            false,
-        ),
-        ("/?homeShortcut=robot-123", "document", "same-site", false),
-        ("/?homeShortcut=robot-123", "iframe", "same-origin", false),
-        (
-            "/index.html?homeShortcut=robot-123",
-            "iframe",
-            "same-site",
-            false,
-        ),
-        ("/?homeShortcut=robot-123", "iframe", "cross-site", false),
-    ];
-    for (path, dest, site, allowed) in cases {
+    let service = routes(Bridge::new(address.into(), dir.clone(), dir.clone()));
+    for (path, site, status) in [
+        ("/", "same-site", StatusCode::OK),
+        ("/?homeShortcut=robot-123", "same-site", StatusCode::OK),
+        ("/", "cross-site", StatusCode::FORBIDDEN),
+    ] {
         let response = service
             .clone()
             .oneshot(
                 Request::builder()
                     .uri(path)
                     .header(header::HOST, address)
-                    .header("sec-fetch-dest", dest)
+                    .header("sec-fetch-dest", "iframe")
                     .header("sec-fetch-site", site)
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
-        if site == "cross-site" {
-            assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        assert_eq!(response.status(), status, "{path} {site}");
+        if status != StatusCode::OK {
             continue;
         }
-        assert_eq!(response.status(), StatusCode::OK, "{path}");
         let headers = response.headers();
         let csp = headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
-        assert!(
-            csp.contains(if allowed {
-                expected.as_str()
-            } else {
-                "frame-ancestors 'none';"
-            }),
-            "{path}: {csp}"
-        );
-        assert!(!csp.contains("evil.example"), "{path}");
-        if allowed {
-            assert!(!headers.contains_key(header::X_FRAME_OPTIONS), "{path}");
-        } else {
-            assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY", "{path}");
-        }
+        assert!(csp.contains("frame-ancestors 'none';"), "{path}: {csp}");
+        assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY", "{path}");
     }
-    let long_id = format!("/?homeShortcut={}", "a".repeat(97));
-    assert!(!valid_shortcut_query(&long_id.parse().unwrap()));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { shortcutMode } from '../../../../../shared/ui/home-shortcuts.js';
 import { subscribePresentation } from '../../../../../shared/ui/react/presentation';
 import { decodePhotos, decodeSchedules } from '../../../packages/api-contracts/decode';
 import type { TextKey } from '../../../packages/i18n';
@@ -17,7 +16,6 @@ import { CancelButton } from './shell/JobButtons';
 import { MobileHeader, Sidebar, type Page } from './shell/Navigation';
 import { Notices } from './shell/Notices';
 import { RunBanners } from './shell/RunBanners';
-import { ShortcutView } from './shell/ShortcutView';
 import { documentLanguage, useTranslations } from './useTranslations';
 
 // Not part of the control dashboard: each loads when its screen is opened.
@@ -32,13 +30,10 @@ function useText() {
   return { lang, t };
 }
 
-/** The home page's card for one robot, or the whole application. */
 export function App() {
   const { lang, t } = useText();
   const [page, setPage] = useState<Page>('control');
-  const shortcut = shortcutMode();
-  const dashboard = useDashboard({ shortcut: Boolean(shortcut), lang, t, openPage: setPage });
-  if (shortcut) return <ShortcutView dashboard={dashboard} device={shortcut} />;
+  const dashboard = useDashboard({ lang, t, openPage: setPage });
   return <Application dashboard={dashboard} page={page} setPage={setPage} />;
 }
 

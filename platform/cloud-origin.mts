@@ -24,6 +24,28 @@ export function cloudOrigins(cloud: unknown, gateway: unknown) {
     throw new Error('Use distinct HTTPS sibling hostnames under your own domain');
   return { cloudOrigin: site.origin, gatewayOrigin: local.origin };
 }
+/**
+ * Whether the home page asks for the camera page inside one of its cards, as it does in a browser
+ * without MediaSource. No other application opens inside a page of this origin.
+ */
+export function isCameraCard(
+  target: { id: string; search: string },
+  headers: Record<string, string | string[] | undefined>,
+  origin: string,
+) {
+  const query = new URLSearchParams(target.search);
+  const [shortcut = '', ...others] = query.getAll('homeShortcut');
+  const parents = query.getAll('shortcutParent');
+  return (
+    target.id === 'camera' &&
+    headers['sec-fetch-dest'] === 'iframe' &&
+    headers['sec-fetch-site'] === 'same-origin' &&
+    !others.length &&
+    /^[A-Za-z0-9_:-]{1,96}$/.test(shortcut) &&
+    parents.length === 1 &&
+    parents[0] === origin
+  );
+}
 export function cloudFramePolicy(policy: string, cloudOrigin: string | null | undefined, sameOriginFrame = false) {
   if (!cloudOrigin && !sameOriginFrame) return policy;
   // The gateway is authoritative for embedding; retain every other upstream CSP directive.

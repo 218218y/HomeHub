@@ -1,5 +1,3 @@
-import { ShortcutCard } from '../../../shared/ui/react/HomeShortcuts.tsx';
-import { shortcutMode } from '../../../shared/ui/home-shortcuts.js';
 import { useState } from 'react';
 import type { Reading } from '../../../shared/ui/react/usePolling.ts';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
@@ -17,7 +15,6 @@ import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNo
 import { Channels } from './Channels.tsx';
 import { api, clock, connect, mount, overview, result } from './contracts.ts';
 import type { Action, Overview, Profile, Rule, Schedule } from './contracts.ts';
-import { LampShortcut } from './LampShortcut.tsx';
 import { Profiles, icon } from './Profiles.tsx';
 import { Schedules } from './Schedules.tsx';
 import { Settings } from './Settings.tsx';
@@ -130,21 +127,7 @@ export function App() {
     </div>
   );
   const activeProfile = data?.profiles.find(item => item.id === data.active_profile)?.name;
-  const shortcut = shortcutMode();
   const customName = data?.name && data.name !== 'המנורה שלי' ? data.name : undefined;
-  if (shortcut) {
-    if (!data?.device || data.device.id !== shortcut)
-      return <ShortcutCard name="תאורה" state={data ? 'המכשיר אינו זמין' : 'טוען…'} />;
-    return (
-      <LampShortcut
-        data={data}
-        viewOnly={viewOnly}
-        unavailable={liveUnavailable}
-        operation={operation}
-        apply={applyLight}
-      />
-    );
-  }
   return (
     <>
       <AppHeader

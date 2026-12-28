@@ -5,7 +5,7 @@ import { api, result, type Device } from './contracts.ts';
  * Asks the service to read the schedules and the automatic shutdown of devices whose details are missing or old,
  * once in 30 seconds while the page is shown. Returns whether the last reading failed.
  */
-export function useDeviceDetails(devices: Device[], connected: boolean, enabled: boolean) {
+export function useDeviceDetails(devices: Device[], connected: boolean) {
   const summaryAt = useRef(-Infinity);
   const fetchingSummary = useRef(false);
   const [summaryFailed, setSummaryFailed] = useState(false);
@@ -18,7 +18,7 @@ export function useDeviceDetails(devices: Device[], connected: boolean, enabled:
           (device.schedules && (!device.schedule_summary || device.schedule_summary.stale))),
     );
     if (!missing && connected) setSummaryFailed(false);
-    if (!enabled || !connected || !missing) return;
+    if (!connected || !missing) return;
     let next: number;
     function refresh() {
       window.clearTimeout(next);
@@ -46,6 +46,6 @@ export function useDeviceDetails(devices: Device[], connected: boolean, enabled:
       window.clearTimeout(next);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [connected, devices, enabled]);
+  }, [connected, devices]);
   return summaryFailed;
 }

@@ -1,30 +1,9 @@
 //! Which page may talk to the engine, and the mark of a refusal that sent nothing.
 use crate::{App, runtime_router};
-use axum::extract::{Query, Request, State};
+use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-
-#[derive(serde::Deserialize)]
-pub(super) struct ShortcutQuery {
-    #[serde(rename = "homeShortcut")]
-    pub(super) id: String,
-}
-
-pub(super) fn valid_shortcut_query(uri: &axum::http::Uri) -> bool {
-    // Parse form-encoded query parameters independently, just like URLSearchParams
-    // in the Hub. Serde rejects missing or duplicate homeShortcut fields.
-    // Other fields (including shortcutParent for resize messages) never grant
-    // framing permission: frame-ancestors is derived only from server configuration.
-    Query::<ShortcutQuery>::try_from_uri(uri).is_ok_and(|Query(query)| {
-        let id = query.id;
-        !id.is_empty()
-            && id.len() <= 96
-            && id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':'))
-    })
-}
 
 /// An answer that proves nothing was sent to a device: it is given before any handler ran.
 /// A page may say "not sent" only when the answer carries this mark. See
@@ -107,47 +86,23 @@ pub(super) async fn protected(State(app): State<App>, req: Request, next: Next) 
         );
         return response;
     }
-    // Only the exact local Hub can embed a dedicated shortcut navigation.
-    let shortcut = req.method() == Method::GET
-        && req.uri().path() == "/"
-        && site == Some("same-site")
-        && header_str(
-            headers,
-            axum::http::HeaderName::from_static("sec-fetch-dest"),
-        ) == Some("iframe")
-        && valid_shortcut_query(req.uri());
     let mut response = next.run(req).await;
     let headers = response.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    if !shortcut {
-        headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    }
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
     );
-    let ancestor = if shortcut {
-        let port = std::env::var("HOMEHUB_HOME_PORT")
-            .ok()
-            .and_then(|value| value.parse::<u16>().ok())
-            .filter(|port| *port >= 1024)
-            .unwrap_or(38732);
-        format!("http://127.0.0.1:{port}")
-    } else {
-        "'none'".to_owned()
-    };
-    let policy = format!(
-        "default-src 'self'; base-uri 'none'; frame-ancestors {ancestor}; form-action 'self'; object-src 'none'; style-src 'self'"
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(
+            "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'; object-src 'none'; style-src 'self'",
+        ),
     );
-    #[expect(
-        clippy::expect_used,
-        reason = "the only variable part is a port number"
-    )]
-    let policy = HeaderValue::from_str(&policy).expect("validated local frame policy");
-    headers.insert(header::CONTENT_SECURITY_POLICY, policy);
     headers
         .entry(header::CACHE_CONTROL)
         .or_insert(HeaderValue::from_static("no-store"));
