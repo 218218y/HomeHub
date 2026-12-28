@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { jsonObject, viewOnlyPage } from '../../../shared/ui/react/device-client.ts';
-import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote.tsx';
-import { usePageRole } from '../../../shared/ui/react/usePageRole.ts';
 import {
+  DeviceDialog,
   freshnessLabel,
   freshnessWarning,
   useDeviceFeed,
@@ -11,25 +10,28 @@ import {
   useTheme,
 } from '../../../shared/ui/react/device-ui.tsx';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
-import { api, connect, mount, result, snapshot, type Device } from './contracts.ts';
-import { DeviceCard } from './DeviceCard.tsx';
-import { endpoint, resultText, showState } from './format.ts';
-import { PanelDialog, type Panel } from './PanelDialog.tsx';
+import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
+import { usePageRole } from '../../../shared/ui/react/usePageRole.ts';
+import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote.tsx';
+import { AutoShutdown, RunTime } from './AutoShutdown.tsx';
+import { api, connect, mount, result, snapshot } from './contracts.ts';
+import type { Device } from './contracts.ts';
+import { Devices, filters, type Filter } from './Devices.tsx';
+import { endpoint, heading, resultText, showState } from './format.ts';
+import { Icon } from './icons.tsx';
+import { Log } from './Log.tsx';
+import { Schedules } from './Schedules.tsx';
+import { Settings } from './Settings.tsx';
 import { useDeviceDetails } from './useDeviceDetails.ts';
 import '../../../shared/ui/floating-notice.css';
 import './style.css';
 
-const filters = { all: 'הכול', on: 'פעילים', favorite: 'מועדפים' };
-type Filter = keyof typeof filters;
-const filterOk = (value: unknown): value is Filter => typeof value === 'string' && Object.hasOwn(filters, value);
+const tabs = { devices: 'מכשירים', schedules: 'תזמונים', log: 'יומן', settings: 'הגדרות' };
+type Tab = keyof typeof tabs;
 const noDevices: never[] = [];
+const filterOk = (value: unknown): value is Filter => typeof value === 'string' && Object.hasOwn(filters, value);
 
-export function App() {
-  const feed = useDeviceFeed(connect, snapshot, 16000);
-  const connected = feed.freshness === 'current';
-  const devices = feed.value?.devices ?? noDevices;
-  const alerts = feed.value?.alerts ?? [];
-  const operation = useOperation();
+function useFilter() {
   const [filter, setFilter] = useState<Filter>(() => {
     try {
       const saved = localStorage.getItem('switcher-filter');
@@ -38,12 +40,6 @@ export function App() {
       return 'all';
     }
   });
-  const [query, setQuery] = useState('');
-  const [panel, setPanel] = useState<Panel>();
-  const { theme, setTheme } = useTheme();
-  usePageRole();
-  const viewOnly = viewOnlyPage();
-  const summaryFailed = useDeviceDetails(devices, connected);
   useEffect(() => {
     try {
       localStorage.setItem('switcher-filter', filter);
@@ -51,22 +47,38 @@ export function App() {
       /* The choice still applies in this page. */
     }
   }, [filter]);
-  const available = connected ? devices.filter(device => device.online) : [];
-  const measured = available.filter(device => device.watts !== null);
-  const term = query.trim().toLocaleLowerCase('he-IL');
-  const shown = devices.filter(
-    device =>
-      [device.alias, device.name, device.room].some(item => item.toLocaleLowerCase('he-IL').includes(term)) &&
-      (filter === 'all' ||
-        (filter === 'on' && connected && device.online && device.state === 'on') ||
-        (filter === 'favorite' && device.favorite)),
-  );
-  function power(device: Device, on: boolean, minutes?: number) {
-    return operation.perform(
+  return { filter, setFilter };
+}
+
+export function App() {
+  const feed = useDeviceFeed(connect, snapshot, 16000);
+  const [tab, setTab] = useState<Tab>('devices');
+  /** The device that a card sent to the schedules or to the settings. */
+  const [chosen, choose] = useState<string>();
+  const [dialog, setDialog] = useState<{ kind: 'timer' | 'auto'; id: string }>();
+  const [asked, setAsked] = useState<{ id: string; on: boolean }>();
+  const operation = useOperation();
+  const { theme, setTheme } = useTheme();
+  const { filter, setFilter } = useFilter();
+  usePageRole();
+  const viewOnly = viewOnlyPage();
+  const devices = feed.value?.devices ?? noDevices;
+  const alerts = feed.value?.alerts ?? [];
+  const connected = feed.freshness === 'current';
+  const summaryFailed = useDeviceDetails(devices, connected);
+
+  function show(next: Tab, device?: string) {
+    choose(device);
+    setTab(next);
+  }
+  async function power(device: Device, on: boolean, minutes?: number) {
+    setAsked({ id: device.id, on });
+    await operation.perform(
       () => api(endpoint(device, 'power'), result, 'POST', { on, minutes }),
       resultText,
       reply => (reply.outcome?.state ?? reply.result) !== 'verified',
     );
+    setAsked(undefined);
   }
   function refresh(id: string) {
     void operation.perform(
@@ -74,6 +86,7 @@ export function App() {
       value => 'מצב שנקרא מהמכשיר · ' + showState(value.state),
     );
   }
+  const discovering = connected && feed.value?.discovery !== 'listening';
   return (
     <>
       <AppHeader
@@ -82,123 +95,97 @@ export function App() {
         theme={theme}
         toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
         subtitle={
-          <p className="service" data-connected={connected} role="status">
-            {connected && feed.value?.discovery !== 'listening' ? 'ממתין לגילוי' : freshnessLabel(feed)}
-          </p>
+          <span className="connection" data-online={connected} role="status">
+            {discovering ? 'ממתין לגילוי' : freshnessLabel(feed)}
+          </span>
         }
       >
-        <div className="header-tools" role="group" aria-label="חיפוש ופעולות מכשירים">
-          <label className="header-search">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="11" cy="11" r="7" />
-              <path d="m16 16 5 5" />
-            </svg>
-            <input
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              type="search"
-              aria-label="חיפוש מכשיר או חדר"
-              placeholder="חיפוש מכשיר או חדר"
-            />
-          </label>
-          <button type="button" onClick={() => setPanel({ kind: 'calendar' })}>
-            לוח תזמוני מכשירים
-          </button>
-          <button type="button" onClick={() => setPanel({ kind: 'alerts' })}>
-            התראות{alerts.length ? ' (' + alerts.length + ')' : ''}
-          </button>
-        </div>
+        <nav className="app-header-tabs" aria-label="מסכי Switcher">
+          {(Object.keys(tabs) as Tab[]).map(id => (
+            <button type="button" key={id} aria-pressed={tab === id} onClick={() => show(id)}>
+              <Icon name={id} />
+              {tabs[id]}
+              {id === 'log' && alerts.length > 0 && (
+                <span className="waiting" aria-label={`${alerts.length} ממתינות לבדיקה`}>
+                  {alerts.length}
+                </span>
+              )}
+            </button>
+          ))}
+        </nav>
       </AppHeader>
-      <main className="frame">
+      <main data-busy={connected && operation.busy}>
         <ViewOnlyNote />
-        <div className="device-summary">
-          <dl className="metrics">
-            <div>
-              <dt>מכשירים</dt>
-              <dd>{connected ? devices.length : '—'}</dd>
-            </div>
-            <div>
-              <dt>פעילים</dt>
-              <dd>{connected ? available.filter(device => device.state === 'on').length : '—'}</dd>
-            </div>
-            <div>
-              <dt>לא זמינים</dt>
-              <dd>{connected ? devices.length - available.length : '—'}</dd>
-            </div>
-            <div>
-              <dt>הספק מדווח</dt>
-              <dd dir="ltr">
-                {measured.length ? measured.reduce((sum, device) => sum + (device.watts ?? 0), 0) + ' W' : '—'}
-              </dd>
-            </div>
-          </dl>
-          <div className="filters" role="group" aria-label="סינון מכשירים">
-            {(Object.keys(filters) as Filter[]).map(id => (
-              <button type="button" key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>
-                {filters[id]}
-              </button>
-            ))}
-          </div>
-        </div>
-        {summaryFailed && <p role="status">רענון פרטי המכשירים נכשל. ייתכן שנתוני התזמונים והכיבוי האוטומטי ישנים.</p>}
-        <section className="work" aria-label="מכשירים">
-          <div className="grid">
-            {shown.map(device => (
-              <DeviceCard
-                key={device.id}
-                device={device}
-                connected={connected}
-                busy={operation.busy}
-                viewOnly={viewOnly}
-                alert={alerts.some(event => event.device_id === device.id)}
-                power={on => void power(device, on)}
-                refresh={() => refresh(device.id)}
-                favorite={() =>
-                  void operation.perform(() =>
-                    api(endpoint(device, 'preferences'), result, 'PATCH', { favorite: !device.favorite }),
-                  )
-                }
-                open={kind => setPanel({ kind, id: device.id })}
-              />
-            ))}
-          </div>
-          {!shown.length && (
-            <div className="empty">
-              <h2>
-                {!connected ? freshnessLabel(feed) : devices.length ? 'אין מכשירים בתצוגה זו' : 'ממתין לגילוי מכשירים'}
-              </h2>
-            </div>
-          )}
-        </section>
-        <footer className="footer">
-          <button onClick={() => setPanel({ kind: 'history' })}>יומן פעולות</button>
-          <button disabled={viewOnly} onClick={() => setPanel({ kind: 'diagnostics' })}>
-            אבחון חיבור
-          </button>
-          <button disabled={viewOnly} onClick={() => setPanel({ kind: 'backup' })}>
-            גיבוי ושחזור
-          </button>
-        </footer>
+        {summaryFailed && (
+          <p className="old-details" role="status">
+            רענון פרטי המכשירים נכשל. ייתכן שנתוני התזמונים והכיבוי האוטומטי ישנים.
+          </p>
+        )}
+        {tab === 'devices' && (
+          <Devices
+            devices={devices}
+            alerts={alerts}
+            connected={connected}
+            waiting={connected ? 'ממתין לגילוי מכשירים ברשת הביתית…' : freshnessLabel(feed)}
+            busy={operation.busy}
+            viewOnly={viewOnly}
+            asked={asked}
+            filter={filter}
+            setFilter={setFilter}
+            actions={{
+              power: (device, on, minutes) => void power(device, on, minutes),
+              refresh,
+              favorite: device =>
+                void operation.perform(() =>
+                  api(endpoint(device, 'preferences'), result, 'PATCH', { favorite: !device.favorite }),
+                ),
+              open: (kind, id) => (kind === 'timer' || kind === 'auto' ? setDialog({ kind, id }) : show(kind, id)),
+            }}
+          />
+        )}
+        {tab === 'schedules' && (
+          <Schedules
+            devices={devices}
+            shown={chosen}
+            show={choose}
+            connected={connected}
+            viewOnly={viewOnly}
+            operation={operation}
+          />
+        )}
+        {tab === 'log' && (
+          <Log alerts={alerts} connected={connected} viewOnly={viewOnly} operation={operation} refresh={refresh} />
+        )}
+        {tab === 'settings' && (
+          <Settings
+            devices={devices}
+            named={chosen}
+            connected={connected}
+            viewOnly={viewOnly}
+            operation={operation}
+            display={{ filter, theme }}
+            restoreDisplay={display => {
+              if (display.theme === 'light' || display.theme === 'dark') setTheme(display.theme);
+              if (filterOk(display.filter)) setFilter(display.filter);
+            }}
+          />
+        )}
       </main>
-      {panel && (
-        <PanelDialog
-          panel={panel}
-          show={setPanel}
-          devices={devices}
-          alerts={alerts}
+      {dialog && (
+        <TimeDialog
+          kind={dialog.kind}
+          device={devices.find(device => device.id === dialog.id)}
           connected={connected}
           viewOnly={viewOnly}
           operation={operation}
-          power={power}
-          refresh={refresh}
-          display={{ filter, theme }}
-          restoreDisplay={display => {
-            if (display.theme === 'light' || display.theme === 'dark') setTheme(display.theme);
-            if (filterOk(display.filter)) setFilter(display.filter);
+          start={async (device, minutes) => {
+            setDialog(undefined);
+            await power(device, true, minutes);
           }}
+          close={() => setDialog(undefined)}
         />
       )}
-      <NoticeStack dialog={Boolean(panel)}>
+      <NoticeStack dialog={Boolean(dialog)}>
         <FloatingNotice kind="warning" message={freshnessWarning(feed)} />
         <FloatingNotice kind="warning" message={feed.value?.storage_error ? 'נרשמה תקלה באחסון המקומי.' : undefined} />
         <FloatingNotice
@@ -208,5 +195,61 @@ export function App() {
         />
       </NoticeStack>
     </>
+  );
+}
+
+/** How long a device works: once, for a boiler that is turned on now, or after every start of a plug. */
+function TimeDialog({
+  kind,
+  device,
+  connected,
+  viewOnly,
+  operation,
+  start,
+  close,
+}: {
+  kind: 'timer' | 'auto';
+  device: Device | undefined;
+  connected: boolean;
+  viewOnly: boolean;
+  operation: ReturnType<typeof useOperation>;
+  start: (device: Device, minutes: number) => Promise<void>;
+  close: () => void;
+}) {
+  const { ask, confirmation } = useConfirmation();
+  const [minutes, setMinutes] = useState(30);
+  if (!device) return null;
+  const reachable = connected && device.online;
+  return (
+    <DeviceDialog
+      title={(kind === 'auto' ? 'כיבוי אוטומטי' : 'הפעלה עם טיימר') + ' · ' + heading(device)}
+      close={close}
+    >
+      {kind === 'auto' ? (
+        <AutoShutdown device={device} connected={reachable} writable={!viewOnly} operation={operation} ask={ask} />
+      ) : (
+        <form
+          className="run-time"
+          onSubmit={event => {
+            event.preventDefault();
+            void start(device, minutes);
+          }}
+        >
+          <p>המכשיר יופעל עכשיו, וייכבה בעצמו בסוף הזמן.</p>
+          <RunTime
+            name="משך ההפעלה בדקות"
+            max={180}
+            choices={[30, 60, 120, 180]}
+            minutes={minutes}
+            setMinutes={setMinutes}
+            disabled={!reachable || viewOnly}
+          />
+          <button className="primary" disabled={viewOnly || !reachable || device.busy || operation.busy}>
+            הפעלה עם טיימר
+          </button>
+        </form>
+      )}
+      {confirmation}
+    </DeviceDialog>
   );
 }

@@ -1,127 +1,190 @@
-import { dateTime, labels, type Device } from './contracts.ts';
+import { nearTime } from '../../../shared/ui/react/near-time.ts';
+import { labels, type Device } from './contracts.ts';
+import { DevicePicture, PowerMeter } from './DevicePicture.tsx';
 import { heading, showState } from './format.ts';
+import { lengthText, remainingText, wattsText } from './words.ts';
+import { Icon, type IconName } from './icons.tsx';
 
-function stateText(device: Device, online: boolean) {
-  if (!online) return 'לא זמין';
-  if (device.busy) return 'פעולה בתהליך';
-  return device.auth_required ? 'נדרש מפתח Switcher' : showState(device.state);
-}
-
-export function DeviceCard({
-  device,
-  connected,
-  busy,
-  viewOnly,
-  alert,
-  power,
-  refresh,
-  favorite,
-  open,
-}: {
+type Open = (kind: 'timer' | 'auto' | 'schedules' | 'settings' | 'log') => void;
+type Props = {
   device: Device;
   connected: boolean;
+  /** Another command is on its way. This page sends one at a time. */
   busy: boolean;
   viewOnly: boolean;
   alert: boolean;
-  power: (on: boolean) => void;
+  /** What this device was just told to do, until the device confirms it. */
+  asked: boolean | undefined;
+  power: (on: boolean, minutes?: number) => void;
   refresh: () => void;
   favorite: () => void;
-  open: (kind: 'settings' | 'timer' | 'auto' | 'schedule') => void;
-}) {
+  open: Open;
+};
+
+export function DeviceCard(props: Props) {
+  const { device, connected, busy, viewOnly, alert, asked, open } = props;
   const online = connected && device.online;
-  const disabled = !online || device.busy || busy;
-  const summary = device.schedule_summary;
+  const on = online && device.state === 'on';
+  const state = !online ? 'offline' : (device.state ?? 'unknown');
   return (
-    <article className="device" data-state={online ? (device.state ?? 'unknown') : 'offline'}>
-      <div className="device-top">
-        <span className="socket" aria-hidden="true">
-          <i />
-        </span>
+    <article className="device" data-state={state} data-busy={online && (busy || device.busy)}>
+      <header className="device-head">
+        <div>
+          <h2 dir="auto">{heading(device)}</h2>
+          <p>{[online ? undefined : 'לא זמין', device.room || device.model].filter(Boolean).join(' · ')}</p>
+        </div>
         <button
-          className="favorite"
+          className="key"
           aria-label="מועדף"
+          title="מועדף"
           aria-pressed={Boolean(device.favorite)}
           disabled={!connected || viewOnly || busy}
-          onClick={favorite}
+          onClick={props.favorite}
         >
-          {device.favorite ? '★' : '☆'}
+          <Icon name="star" />
         </button>
-      </div>
-      <div className="identity">
-        <h2 dir="auto">{heading(device)}</h2>
-        <p dir="auto">{[device.room, device.model].filter(Boolean).join(' · ')}</p>
-      </div>
-      <div className="reading">
-        <span className="state">{stateText(device, online)}</span>
-        {online && device.watts !== null && (
-          <span className="reading-value" dir="ltr">
-            {device.watts} W
-          </span>
-        )}
-        {online && device.state === 'on' && device.remaining && device.remaining !== '00:00:00' && (
-          <span>נותרו {device.remaining} לפי העדכון האחרון</span>
-        )}
-      </div>
-      <div className="device-details">
-        {online && device.reading_age !== null && (
-          <span>
-            {device.source === 'tcp' ? 'קריאת TCP' : device.source === 'udp' ? 'עדכון מהמכשיר' : 'ממתין לקריאה'} · לפני{' '}
-            {device.reading_age} שנ׳
-            {device.tcp === false && ' · קריאת TCP נכשלה'}
-          </span>
-        )}
-        {device.auto_shutdown && (
-          <button className="quick-auto" disabled={disabled} onClick={() => open('auto')}>
-            כיבוי אוטומטי
-            {online && device.auto_seconds !== null
-              ? device.auto_seconds
-                ? ' · ' + Math.ceil(device.auto_seconds / 60) + ' דק׳'
-                : ' · ללא הגבלה'
-              : ''}
-          </button>
-        )}
-        {summary && (
-          <span>
-            {summary.stale || !connected
-              ? 'נתוני התזמונים דורשים רענון'
-              : summary.active +
-                ' תזמונים פעילים' +
-                (summary.next
-                  ? ' · הבא ' + dateTime.format(summary.next.at * 1000) + ' · ' + (labels[summary.next.action] ?? '')
-                  : '')}
-          </span>
-        )}
-        {alert && <span className="device-alert">פעולה ממתינה לבדיקה</span>}
-      </div>
-      <div className="actions">
-        {device.power && (
-          <>
-            <button
-              className="primary"
-              disabled={viewOnly || disabled || !['on', 'off'].includes(device.state ?? '')}
-              onClick={() => power(device.state !== 'on')}
-            >
-              {device.state === 'on' ? '⏻ כיבוי' : '⏻ הפעלה'}
-            </button>
-            <button disabled={disabled} onClick={refresh}>
-              בדוק מצב
-            </button>
-          </>
-        )}
-        {device.timer && (
-          <button disabled={viewOnly || disabled} onClick={() => open('timer')}>
-            טיימר
-          </button>
-        )}
-        {device.schedules && (
-          <button disabled={disabled} onClick={() => open('schedule')}>
-            תזמונים
-          </button>
-        )}
-        <button disabled={!connected} onClick={() => open('settings')}>
-          הגדרות
+        <button className="key" aria-label="שם וחדר" title="שם וחדר" onClick={() => open('settings')}>
+          <Icon name="edit" />
         </button>
+      </header>
+      <div className="device-stage" data-asked={asked !== undefined}>
+        <PowerMeter watts={on ? device.watts : null} reading={<StageReading device={device} online={online} />}>
+          <DevicePicture device={device} />
+        </PowerMeter>
+      </div>
+      <div className="device-controls">
+        {alert && (
+          <button className="device-alert" onClick={() => open('log')}>
+            <Icon name="warning" />
+            פעולה ממתינה לבדיקה
+          </button>
+        )}
+        {device.auth_required && online && (
+          <p className="device-note">הדגם הזה מקבל פקודות רק עם מפתח Switcher. אפשר לראות את מצבו כאן.</p>
+        )}
+        <PowerControls {...props} online={online} />
+        <Facts {...props} online={online} />
+        <ReadingLine {...props} online={online} />
       </div>
     </article>
+  );
+}
+
+function StageReading({ device, online }: { device: Device; online: boolean }) {
+  const on = online && device.state === 'on';
+  const left = on ? remainingText(device.remaining) : undefined;
+  return (
+    <>
+      <strong className="state">
+        {!online ? '—' : on && device.watts !== null ? <bdi>{wattsText(device.watts)}</bdi> : showState(device.state)}
+      </strong>
+      <small>{!online ? 'לא זמין' : left ? 'נותרו ' + left : on ? 'פעיל עכשיו' : ' '}</small>
+    </>
+  );
+}
+
+function PowerControls({ device, online, busy, viewOnly, asked, power, open }: Props & { online: boolean }) {
+  if (!device.power && online) return null;
+  const on = device.state === 'on';
+  const disabled = viewOnly || !online || device.busy || busy;
+  return (
+    <>
+      <button
+        className={on && online ? 'power-key' : 'power-key primary'}
+        disabled={disabled || !['on', 'off'].includes(device.state ?? '')}
+        onClick={() => power(!on)}
+      >
+        <Icon name="power" />
+        {asked === undefined ? (on && online ? 'כיבוי' : 'הפעלה') : asked ? 'מפעיל…' : 'מכבה…'}
+      </button>
+      {device.timer && (
+        <div className="timers" role="group" aria-label="הפעלה עם טיימר">
+          {[15, 30, 60, 90].map(minutes => (
+            <button
+              key={minutes}
+              disabled={disabled}
+              aria-label={`הפעלה ל־${minutes} דק׳`}
+              onClick={() => power(true, minutes)}
+            >
+              {minutes + ' '}
+              <small>דק׳</small>
+            </button>
+          ))}
+          <button disabled={disabled} aria-label="הפעלה לזמן אחר" title="זמן אחר" onClick={() => open('timer')}>
+            <Icon name="timer" />
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+const Fact = ({
+  icon,
+  label,
+  value,
+  disabled,
+  press,
+}: {
+  icon: IconName;
+  label: string;
+  value: string;
+  disabled: boolean;
+  press: () => void;
+}) => (
+  <button className="fact" disabled={disabled} onClick={press}>
+    <Icon name={icon} />
+    <span>
+      <small>{label}</small>
+      <span>{value}</span>
+    </span>
+    <Icon name="back" />
+  </button>
+);
+
+function Facts({ device, connected, online, open }: Props & { online: boolean }) {
+  const { auto_seconds: seconds, schedule_summary: summary } = device;
+  if (!device.auto_shutdown && !device.schedules) return null;
+  const auto = !online || seconds === null ? 'טרם נקרא' : seconds ? lengthText(Math.ceil(seconds / 60)) : 'ללא הגבלה';
+  const schedules =
+    !summary || summary.stale || !connected
+      ? 'דורש רענון'
+      : summary.next
+        ? `${labels[summary.next.action] ?? ''} ${nearTime(summary.next.at * 1000)}`
+        : 'אין תזמון קרוב';
+  return (
+    <div className="facts">
+      {device.schedules && (
+        <Fact
+          icon="schedules"
+          label={
+            summary?.active === 1 ? 'תזמון פעיל אחד' : summary?.active ? summary.active + ' תזמונים פעילים' : 'תזמונים'
+          }
+          value={schedules}
+          disabled={!connected}
+          press={() => open('schedules')}
+        />
+      )}
+      {device.auto_shutdown && (
+        <Fact icon="timer" label="כיבוי אוטומטי" value={auto} disabled={!online} press={() => open('auto')} />
+      )}
+    </div>
+  );
+}
+
+function ReadingLine({ device, online, busy, refresh }: Props & { online: boolean }) {
+  if (!online) return null;
+  const age = device.reading_age;
+  return (
+    <footer className="device-foot">
+      <p>
+        {age === null || device.source === null ? 'ממתין לקריאה' : age < 10 ? 'עודכן עכשיו' : `עודכן לפני ${age} שנ׳`}
+        {device.tcp === false && ' · קריאה ישירה נכשלה'}
+      </p>
+      <button disabled={device.auth_required || device.busy || busy} onClick={refresh}>
+        <Icon name="refresh" />
+        בדוק מצב
+      </button>
+    </footer>
   );
 }

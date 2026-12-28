@@ -1,391 +1,267 @@
-import { WeekdayPicker } from '../../../shared/ui/react/WeekdayPicker.tsx';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { CardActions, DayMarks } from '../../../shared/ui/react/device-screens.tsx';
 import type { useOperation } from '../../../shared/ui/react/device-ui.tsx';
-import type { Ask } from '../../../shared/ui/react/useConfirmation.tsx';
-import { api, dateTime, plan, result, results, weekdays } from './contracts.ts';
-import type { Device, Plan, Slot } from './contracts.ts';
+import { nearTime } from '../../../shared/ui/react/near-time.ts';
+import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
+import type { Device, Slot } from './contracts.ts';
 import { heading } from './format.ts';
+import { lengthText } from './words.ts';
+import { Icon } from './icons.tsx';
+import { emptyDraft, ScheduleEditor, type Editing } from './ScheduleEditor.tsx';
+import { lengthOf, overlaps } from './schedule-plan.ts';
+import { ScheduleWeek, type WeekItem } from './ScheduleWeek.tsx';
+import { old, useSchedules, type Reading } from './useSchedules.ts';
 
-type Draft = Pick<Slot, 'start' | 'end' | 'days'>;
-const initial: Draft = { start: '', end: '', days: [] };
-function details(item: Slot) {
-  if (item.start_at && item.end_at)
-    return (
-      'חד־פעמי · ' +
-      dateTime.format(new Date(item.start_at)) +
-      ' עד ' +
-      dateTime.format(new Date(item.end_at)) +
-      (Date.parse(item.end_at) < Date.now() ? ' · חלף' : '')
-    );
-  return (
-    weekdays
-      .filter(([id]) => item.days.includes(id))
-      .map(([, day]) => day)
-      .join(' · ') + (item.end < item.start ? ' · כיבוי ביום הבא' : '')
-  );
-}
-function scheduleQuestion(values: Draft, items: Slot[], id?: string) {
-  const minute = (text: string) => Number(text.slice(0, 2)) * 60 + Number(text.slice(3));
-  const windows = (item: Draft) =>
-    item.days.map(day => ({
-      start: day * 1440 + minute(item.start),
-      end: day * 1440 + minute(item.end) + (item.end < item.start ? 1440 : 0),
-    }));
-  const requested = windows(values);
-  const overlap = items.some(
-    item =>
-      item.id !== id &&
-      item.enabled &&
-      windows(item).some(existing =>
-        requested.some(range =>
-          [-10080, 0, 10080].some(week => range.start + week < existing.end && range.end + week > existing.start),
-        ),
-      ),
-  );
-  const days = weekdays
-    .filter(([day]) => values.days.includes(day))
-    .map(([, name]) => name)
-    .join(' · ');
-  return (
-    `לשמור הפעלה ב־${values.start} וכיבוי ב־${values.end}${values.end < values.start ? ' ביום הבא' : ''} בימים ${days}?` +
-    (overlap ? '\nחלון הפעולה חופף לתזמון שבועי פעיל אחר במכשיר.' : '')
-  );
-}
+type Row = Reading & { device: Device; tone: number };
+
+/** The page of the schedules of every device. The editor of the one that is open takes its place. */
 export function Schedules({
-  device,
-  connected,
-  writable,
-  operation,
-  ask,
-}: {
-  device: Device;
-  connected: boolean;
-  writable: boolean;
-  operation: ReturnType<typeof useOperation>;
-  ask: Ask;
-}) {
-  const endpoint = `devices/${device.id}/schedules`;
-  const [schedule, setSchedule] = useState<Plan>();
-  const [draft, setDraft] = useState<Draft>(initial);
-  const [edit, setEdit] = useState<string>();
-  const [error, setError] = useState('');
-  const [editOpen, setEditOpen] = useState(false);
-  const { setNotice } = operation;
-  useEffect(() => {
-    const stop = new AbortController();
-    setError('');
-    if (connected)
-      void api(endpoint, plan, 'GET', undefined, stop.signal)
-        .then(value => {
-          if (!stop.signal.aborted) setSchedule(value);
-        })
-        .catch((cause: Error) => {
-          if (!stop.signal.aborted) {
-            setError(cause.message);
-            setNotice(cause.message, true);
-          }
-        });
-    return () => stop.abort();
-  }, [endpoint, connected, setNotice]);
-  const readonly = !writable || !connected || !device.online || Boolean(error) || operation.busy;
-  function mutate(suffix: string, method: string, body: unknown, after?: () => void) {
-    void operation.perform(
-      async () => {
-        setSchedule(undefined);
-        const reply = await api(endpoint + suffix, result, method, body);
-        if (reply.result === 'verified') after?.();
-        setSchedule(await api(endpoint, plan));
-        return reply;
-      },
-      reply => results[reply.result] ?? reply.result,
-      reply => reply.result !== 'verified',
-    );
-  }
-  return (
-    <>
-      <p>התזמונים נשמרים ומופעלים במכשיר.</p>
-      <button
-        disabled={!connected || operation.busy}
-        onClick={() =>
-          void operation.perform(async () => {
-            setSchedule(undefined);
-            setError('');
-            setSchedule(await api(endpoint, plan));
-          })
-        }
-      >
-        רענון מהמכשיר
-      </button>
-      {schedule ? (
-        <>
-          <p>קריאה אחרונה · {dateTime.format(schedule.read_at * 1000)}</p>
-          <ul className="schedule-list">
-            {schedule.items.map(item => (
-              <li key={item.id}>
-                <div>
-                  <strong dir="ltr">
-                    {item.start} – {item.end}
-                  </strong>
-                  <small>{details(item)}</small>
-                </div>
-                <div className="schedule-actions">
-                  <button
-                    role="switch"
-                    aria-label={`תזמון ${item.start} עד ${item.end}`}
-                    aria-checked={item.enabled}
-                    disabled={readonly || Number(item.id) > 15}
-                    onClick={async () => {
-                      if (
-                        item.enabled ||
-                        !item.days.length ||
-                        (await ask(scheduleQuestion(item, schedule.items, item.id)))
-                      )
-                        mutate('/' + item.id, 'PATCH', { revision: schedule.revision, enabled: !item.enabled });
-                    }}
-                  >
-                    {item.enabled ? 'פעיל' : 'מושבת'}
-                  </button>
-                  {item.editable && (
-                    <button
-                      disabled={readonly}
-                      onClick={() => {
-                        setEdit(item.id);
-                        setDraft(item);
-                        setEditOpen(true);
-                      }}
-                    >
-                      ערוך
-                    </button>
-                  )}
-                  <button
-                    disabled={readonly || Number(item.id) > 15}
-                    onClick={async () => {
-                      if (await ask(`למחוק את התזמון ${item.start}–${item.end} מהמכשיר?`))
-                        mutate('/' + item.id, 'DELETE', { revision: schedule.revision });
-                    }}
-                  >
-                    מחק
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-          {!schedule.items.length && <p>אין תזמונים במכשיר.</p>}
-          {writable && (
-            <details open={editOpen} onToggle={e => setEditOpen(e.currentTarget.open)}>
-              <summary>{edit ? 'עריכת תזמון באותו חריץ' : 'תזמון שבועי חדש'}</summary>
-              <form
-                className="fields"
-                onSubmit={async e => {
-                  e.preventDefault();
-                  if (!draft.days.length || draft.start === draft.end) {
-                    setNotice('בחרו ימים ושעות הפעלה וכיבוי שונות.', true);
-                    return;
-                  }
-                  if (!(await ask(scheduleQuestion(draft, schedule.items, edit)))) return;
-                  const { start, end, days } = draft;
-                  mutate(
-                    edit ? '/' + edit : '',
-                    edit ? 'PUT' : 'POST',
-                    { start, end, days, revision: schedule.revision },
-                    () => {
-                      setEdit(undefined);
-                      setDraft(initial);
-                    },
-                  );
-                }}
-              >
-                <fieldset className="fields" disabled={readonly}>
-                  <div className="time-fields">
-                    <label>
-                      שעת הפעלה
-                      <input
-                        type="time"
-                        required
-                        value={draft.start}
-                        onChange={e => setDraft({ ...draft, start: e.target.value })}
-                      />
-                    </label>
-                    <label>
-                      שעת כיבוי
-                      <input
-                        type="time"
-                        required
-                        value={draft.end}
-                        onChange={e => setDraft({ ...draft, end: e.target.value })}
-                      />
-                    </label>
-                  </div>
-                  <fieldset className="days">
-                    <legend>ימים</legend>
-                    <WeekdayPicker
-                      chosen={day => draft.days.includes(day)}
-                      toggle={day =>
-                        setDraft({
-                          ...draft,
-                          days: draft.days.includes(day)
-                            ? draft.days.filter(value => value !== day)
-                            : [...draft.days, day],
-                        })
-                      }
-                    />
-                  </fieldset>
-                  <div className="schedule-actions">
-                    <button type="button" onClick={() => setDraft({ ...draft, days: [0, 1, 2, 3, 4, 5, 6] })}>
-                      כל השבוע
-                    </button>
-                    <button type="button" onClick={() => setDraft({ ...draft, days: [6, 0, 1, 2, 3] })}>
-                      א׳–ה׳
-                    </button>
-                    <button className="primary">שמירה במכשיר</button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEdit(undefined);
-                        setDraft(initial);
-                      }}
-                    >
-                      תזמון חדש
-                    </button>
-                  </div>
-                </fieldset>
-              </form>
-            </details>
-          )}
-        </>
-      ) : (
-        <p>רשימת התזמונים טרם נקראה.</p>
-      )}
-    </>
-  );
-}
-
-export function Calendar({
   devices,
+  shown,
+  show,
   connected,
-  open,
+  viewOnly,
+  operation,
 }: {
   devices: Device[];
+  /** The one device whose schedules are in sight, or all of them. */
+  shown: string | undefined;
+  show: (device: string | undefined) => void;
   connected: boolean;
-  open: (id: string) => void;
+  viewOnly: boolean;
+  operation: ReturnType<typeof useOperation>;
 }) {
-  const [groups, setGroups] = useState<{ id: string; plan?: Plan; error?: string }[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refresh, setRefresh] = useState(0);
-  const [view, setView] = useState('list');
-  const [device, setDevice] = useState('');
-  const [enabled, setEnabled] = useState(false);
-  const ids = devices
-    .filter(item => item.schedules)
-    .map(item => item.id)
-    .join(',');
-  useEffect(() => {
-    const stop = new AbortController();
-    async function read() {
-      setLoading(true);
-      const groups = [];
-      for (const id of ids.split(',').filter(Boolean)) {
-        if (stop.signal.aborted) return;
-        try {
-          groups.push({
-            id,
-            plan: await api(`devices/${id}/schedules?cached=${!refresh}`, plan, 'GET', undefined, stop.signal),
-          });
-        } catch (error) {
-          groups.push({ id, error: error instanceof Error ? error.message : 'קריאת התזמונים נכשלה.' });
-        }
-      }
-      if (!stop.signal.aborted) {
-        setGroups(groups);
-        setLoading(false);
-      }
-    }
-    if (connected) void read();
-    return () => stop.abort();
-  }, [ids, refresh, connected]);
-  const rows = groups.flatMap(group => {
-    const target = devices.find(item => item.id === group.id);
-    return target && (!device || device === group.id)
-      ? [{ ...group, device: target, items: group.plan?.items.filter(item => !enabled || item.enabled) ?? [] }]
-      : [];
-  });
+  const { ask, confirmation } = useConfirmation();
+  const [editing, setEditing] = useState<Editing>();
+  const keepers = devices.filter(device => device.schedules);
+  const { readings, reading, refresh, change } = useSchedules(keepers, connected, operation);
+  // The colour belongs to the device, whatever the order in which the devices are shown.
+  const tones = keepers.map(device => device.id).sort();
+  const toneOf = (id: string) => tones.indexOf(id) % 6;
+  const only = keepers.some(device => device.id === shown) ? shown : undefined;
+  const rows = keepers
+    .filter(device => !only || device.id === only)
+    .map((device): Row => ({ device, tone: toneOf(device.id), ...readings[device.id] }));
+  const writable = (device: Device) =>
+    connected && device.online && !viewOnly && !operation.busy && readings[device.id]?.plan !== undefined;
+
+  if (editing) {
+    const device = keepers.find(item => item.id === editing.device);
+    const plan = readings[editing.device]?.plan;
+    return (
+      <>
+        <ScheduleEditor
+          editing={editing}
+          devices={keepers}
+          tone={toneOf(editing.device)}
+          plan={plan}
+          choose={id => setEditing({ ...editing, device: id })}
+          disabled={!device || !writable(device)}
+          close={() => setEditing(undefined)}
+          save={async draft => {
+            if (!device || !plan) return;
+            const slot = editing.id === undefined ? '' : '/' + editing.id;
+            const body = { ...draft, revision: plan.revision };
+            if (await change(device, slot, slot ? 'PUT' : 'POST', body)) setEditing(undefined);
+          }}
+        />
+        {confirmation}
+      </>
+    );
+  }
+  const first = rows.find(row => writable(row.device))?.device;
   return (
-    <>
-      <div className="toolbar">
-        <select aria-label="בחירת מכשיר" value={device} onChange={e => setDevice(e.target.value)}>
-          <option value="">כל המכשירים</option>
-          {devices
-            .filter(item => item.schedules)
-            .map(item => (
-              <option key={item.id} value={item.id}>
-                {heading(item)}
-              </option>
-            ))}
-        </select>
-        <select aria-label="תצוגת תזמונים" value={view} onChange={e => setView(e.target.value)}>
-          <option value="list">רשימה</option>
-          <option value="week">לוח שבועי</option>
-        </select>
-        <label className="check">
-          <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />
-          פעילים בלבד
-        </label>
-        <button disabled={!connected || loading} onClick={() => setRefresh(refresh + 1)}>
-          רענון מהמכשירים
-        </button>
-      </div>
-      {loading && connected && <p role="status">טוען תזמונים…</p>}
-      {view === 'week' && (
-        <>
-          <div className="week">
-            {weekdays.map(([day, name]) => (
-              <section key={day} className="week-day">
-                <strong>{name}</strong>
-                {rows
-                  .flatMap(row => row.items.filter(item => item.days.includes(day)).map(item => ({ row, item })))
-                  .sort((a, b) => a.item.start.localeCompare(b.item.start))
-                  .map(({ row, item }) => (
-                    <button
-                      key={row.id + '/' + item.id}
-                      className="calendar-entry"
-                      data-inactive={!item.enabled}
-                      disabled={!connected || !row.device.online}
-                      onClick={() => open(row.id)}
-                    >
-                      {item.start}–{item.end} · {heading(row.device)}
-                    </button>
-                  ))}
-              </section>
-            ))}
-          </div>
-          <small>תזמונים חד־פעמיים מוצגים ברשימה.</small>
-        </>
-      )}
-      {rows.map(row => (
-        <section key={row.id}>
-          <h3>{heading(row.device)}</h3>
-          <p>
-            {row.error ??
-              (row.plan
-                ? 'קריאה מהמכשיר · ' +
-                  dateTime.format(row.plan.read_at * 1000) +
-                  (!connected || Date.now() - row.plan.read_at * 1000 > 180000 ? ' · נדרש רענון' : '')
-                : '')}
-          </p>
-          {view === 'list' && (
-            <ul className="schedule-list">
-              {row.items.map(item => (
-                <li key={item.id}>
-                  <button disabled={!connected || !row.device.online} onClick={() => open(row.id)}>
-                    {item.start}–{item.end}
-                  </button>
-                  <small>{details(item)}</small>
-                </li>
-              ))}
-            </ul>
+    <section className="screen">
+      <header className="screen-head">
+        <div>
+          <h2 data-page-entry>תזמונים</h2>
+          <p>התזמונים נשמרים ומופעלים במכשיר עצמו, גם כשהמחשב כבוי. השעות לפי שעון ישראל.</p>
+        </div>
+        <div className="actions">
+          <button disabled={!connected || reading || operation.busy} onClick={refresh}>
+            <Icon name="refresh" />
+            רענון מהמכשירים
+          </button>
+          {!viewOnly && (
+            <button
+              className="primary"
+              disabled={!first}
+              onClick={() => first && setEditing({ device: first.id, draft: emptyDraft })}
+            >
+              <Icon name="add" />
+              תזמון חדש
+            </button>
           )}
-        </section>
+        </div>
+      </header>
+      {keepers.length > 1 && (
+        <div className="device-choice" role="group" aria-label="בחירת מכשיר">
+          <button aria-pressed={!only} onClick={() => show(undefined)}>
+            כל המכשירים
+          </button>
+          {keepers.map(device => (
+            <button key={device.id} aria-pressed={only === device.id} onClick={() => show(device.id)}>
+              <i className="tone" data-tone={toneOf(device.id)} />
+              <bdi>{heading(device)}</bdi>
+            </button>
+          ))}
+        </div>
+      )}
+      <Week
+        rows={rows}
+        edit={(row, item) => setEditing({ device: row.device.id, id: item.id, draft: item })}
+        viewOnly={viewOnly}
+      />
+      {rows.map(row => (
+        <DeviceSlots
+          key={row.device.id}
+          row={row}
+          titled={keepers.length > 1}
+          loading={reading}
+          disabled={!writable(row.device)}
+          edit={(draft, id) => setEditing({ device: row.device.id, draft, ...(id !== undefined && { id }) })}
+          toggle={async item => {
+            const crowded = !item.enabled && item.days.length > 0 && overlaps(item, row.plan?.items ?? [], item.id);
+            if (crowded && !(await ask(`להפעיל את התזמון ${item.start}–${item.end}? הוא חופף לתזמון פעיל אחר במכשיר.`)))
+              return;
+            void change(row.device, '/' + item.id, 'PATCH', { revision: row.plan?.revision, enabled: !item.enabled });
+          }}
+          remove={async item => {
+            if (await ask(`למחוק את התזמון ${item.start}–${item.end} מהמכשיר?`))
+              void change(row.device, '/' + item.id, 'DELETE', { revision: row.plan?.revision });
+          }}
+        />
       ))}
-    </>
+      {!keepers.length && <p className="empty">אין מכשירים מחוברים ששומרים תזמונים.</p>}
+      {confirmation}
+    </section>
+  );
+}
+
+function Week({ rows, edit, viewOnly }: { rows: Row[]; edit: (row: Row, item: Slot) => void; viewOnly: boolean }) {
+  const items = rows.flatMap(row =>
+    (row.plan?.items ?? [])
+      .filter(item => item.days.length > 0)
+      .map((item): WeekItem => ({
+        ...item,
+        key: row.device.id + '/' + item.id,
+        name: heading(row.device),
+        tone: row.tone,
+        open: item.editable && !viewOnly && row.device.online ? () => edit(row, item) : undefined,
+      })),
+  );
+  if (!items.length) return null;
+  return (
+    <section className="panel" aria-label="השבוע">
+      <ScheduleWeek items={items} label="התזמונים בשבוע" />
+    </section>
+  );
+}
+
+/** When the device was read, for a list that is old or could not be read again. */
+function readingNote({ error, plan }: Row, loading: boolean) {
+  const readAt = plan && nearTime(plan.read_at * 1000);
+  if (error) return error + (readAt ? ' מוצגת הרשימה שנקראה ' + readAt + '.' : '');
+  if (!readAt) return loading ? 'קורא את התזמונים מהמכשיר…' : 'רשימת התזמונים טרם נקראה.';
+  return 'נקרא מהמכשיר ' + readAt;
+}
+
+function DeviceSlots({
+  row,
+  titled,
+  loading,
+  disabled,
+  edit,
+  toggle,
+  remove,
+}: {
+  row: Row;
+  titled: boolean;
+  loading: boolean;
+  disabled: boolean;
+  edit: (draft: Slot, id?: string) => void;
+  toggle: (item: Slot) => void;
+  remove: (item: Slot) => void;
+}) {
+  const { plan, error } = row;
+  return (
+    <section className="device-slots" aria-label={'התזמונים של ' + heading(row.device)}>
+      <header>
+        {titled && (
+          <h3>
+            <i className="tone" data-tone={row.tone} />
+            <bdi>{heading(row.device)}</bdi>
+          </h3>
+        )}
+        <p role="status" data-old={Boolean(error || (plan && old(plan)))}>
+          {readingNote(row, loading)}
+        </p>
+      </header>
+      {plan?.items.length === 0 && <p className="empty">אין תזמונים במכשיר.</p>}
+      <div className="slot-grid">
+        {plan?.items.map(item => (
+          <SlotCard
+            key={item.id}
+            item={item}
+            disabled={disabled}
+            toggle={() => toggle(item)}
+            edit={item.editable ? () => edit(item, item.id) : undefined}
+            copy={item.days.length ? () => edit(item) : undefined}
+            remove={() => remove(item)}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function SlotCard({
+  item,
+  disabled,
+  toggle,
+  edit,
+  copy,
+  remove,
+}: {
+  item: Slot;
+  disabled: boolean;
+  toggle: () => void;
+  edit: (() => void) | undefined;
+  copy: (() => void) | undefined;
+  remove: () => void;
+}) {
+  // The device has sixteen places for schedules. What stands beyond them can only be shown.
+  const fixed = disabled || Number(item.id) > 15;
+  const past = item.end_at !== null && Date.parse(item.end_at) < Date.now();
+  const notes = [
+    item.start_at && item.end_at
+      ? past
+        ? 'חלף'
+        : 'חד־פעמי · ' + nearTime(Date.parse(item.start_at))
+      : 'פועל ' + lengthText(lengthOf(item)),
+    !item.start_at && item.end < item.start && 'נכבה למחרת',
+    !item.enabled && 'מושבת',
+  ];
+  return (
+    <article className="slot" aria-label={`תזמון ${item.start} עד ${item.end}`} data-enabled={item.enabled && !past}>
+      <div className="slot-when">
+        <strong dir="ltr">
+          {item.start}–{item.end}
+        </strong>
+        {item.days.length > 0 && <DayMarks days={item.days} />}
+      </div>
+      <button
+        className="switch"
+        role="switch"
+        aria-label={`תזמון ${item.start} עד ${item.end}`}
+        aria-checked={item.enabled}
+        disabled={fixed}
+        onClick={toggle}
+      />
+      <footer className="card-actions">
+        <p>{notes.filter(Boolean).join(' · ')}</p>
+        <CardActions disabled={fixed} edit={edit} copy={copy} remove={remove} />
+      </footer>
+    </article>
   );
 }

@@ -1,8 +1,5 @@
+import { weekOrder, weekdayNames } from './week.ts';
 import './weekday-picker.css';
-
-/** Every schedule numbers its days from Monday, and every screen shows the week from Sunday. */
-export const weekOrder = [6, 0, 1, 2, 3, 4, 5];
-export const weekdayNames = ['ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳', 'א׳'];
 
 /** The days on which a schedule repeats. Give a label when no surrounding group names the choice. */
 export function WeekdayPicker({

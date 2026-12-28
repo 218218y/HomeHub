@@ -1,11 +1,12 @@
 import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
-import { weekOrder, weekdayNames } from '../../../shared/ui/react/WeekdayPicker.tsx';
+import { weekOrder, weekdayNames } from '../../../shared/ui/react/week.ts';
+import { CardActions, DayMarks } from '../../../shared/ui/react/device-screens.tsx';
+import { nearTime } from '../../../shared/ui/react/near-time.ts';
 import { clock, status } from './contracts.ts';
 import type { Overview, Profile, Rule, Schedule } from './contracts.ts';
 import { Icon } from './icons.tsx';
 import { Lamp } from './Lamp.tsx';
-import { CardActions } from './Profiles.tsx';
-import { localInput, nearTime, rulePayload, scheduleLight } from './schedule-action.ts';
+import { localInput, rulePayload, scheduleLight } from './schedule-action.ts';
 import { ScheduleEditor } from './ScheduleEditor.tsx';
 
 const sources: Record<string, string> = {
@@ -152,13 +153,7 @@ function ScheduleCard({
         {item.kind === 'once' ? (
           <small>חד־פעמי · {date?.split('-').reverse().map(Number).join('.')}</small>
         ) : (
-          <span className="day-marks" role="img" aria-label={item.days.map(index => weekdayNames[index]).join(' ')}>
-            {weekOrder.map(index => (
-              <i key={index} data-on={item.days.includes(index)}>
-                {weekdayNames[index]![0]}
-              </i>
-            ))}
-          </span>
+          <DayMarks days={item.days} />
         )}
       </div>
       <button

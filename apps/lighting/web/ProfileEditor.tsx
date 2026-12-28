@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { EditorHead } from '../../../shared/ui/react/device-screens.tsx';
 import type { Action, LampState, Profile } from './contracts.ts';
 import { Icon, profileIcon, profileIcons, type IconName } from './icons.tsx';
 import { Lamp } from './Lamp.tsx';
@@ -18,18 +19,6 @@ function startingLight(from: LampState): LampState {
     main_night: from.main_night ?? false,
     ambient_mode: kinds[kind],
   };
-}
-
-export function EditorHead({ title, close }: { title: string; close: () => void }) {
-  return (
-    <header className="screen-head">
-      <h2 data-page-entry>{title}</h2>
-      <button type="button" onClick={close}>
-        <Icon name="back" />
-        סגירה
-      </button>
-    </header>
-  );
 }
 
 export function ProfileEditor({

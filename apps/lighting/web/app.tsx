@@ -11,13 +11,13 @@ import {
   useOperation,
   useTheme,
 } from '../../../shared/ui/react/device-ui.tsx';
+import { nearTime } from '../../../shared/ui/react/near-time.ts';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
 import { Control } from './Control.tsx';
 import { api, connect, mount, overview, result } from './contracts.ts';
 import type { Action, Overview, Profile, Rule, Schedule } from './contracts.ts';
 import { Icon } from './icons.tsx';
 import { ProfileButton, Profiles } from './Profiles.tsx';
-import { nearTime } from './schedule-action.ts';
 import { Schedules } from './Schedules.tsx';
 import { Settings } from './Settings.tsx';
 import { describe, usePreview } from './usePreview.ts';

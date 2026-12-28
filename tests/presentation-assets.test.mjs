@@ -135,8 +135,8 @@ test('one palette names the colours of every application, and every used name is
       widget[1],
     ],
     camera: ['shared/ui/base.css', 'shared/ui/camera-archive.css', 'apps/camera/public/style.css'],
-    lighting: [...widget, 'apps/lighting/web/app.css'],
-    switcher: [...widget, 'apps/switcher/web/style.css'],
+    lighting: [...widget, 'shared/ui/react/device-screens.css', 'apps/lighting/web/app.css'],
+    switcher: [...widget, 'shared/ui/react/device-screens.css', 'apps/switcher/web/style.css'],
     aircare: [...widget, 'apps/aircare/web/style.css'],
     climate: [...widget, 'apps/climate/frontend/style.css'],
     dreame: [...widget.slice(1), 'apps/dreame/apps/web/src/styles.css'],
@@ -182,6 +182,7 @@ test('every page has the one typeface, from files beside its style sheet', () =>
     'hub/frontend/style.css',
     'hub/frontend/manage.css',
     'cloud-web/site.css',
+    'shared/ui/react/device-screens.css',
     'shared/ui/camera-archive.css',
     'apps/camera/public/style.css',
     'apps/lighting/web/app.css',
@@ -200,9 +201,14 @@ test('Text, weight and corners take their size from the shared scale', () => {
   const read = file => readFileSync(new URL('../' + file, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   // cloud-web is a separate site, which does not load the shared style sheet.
   const files = [
-    ...['base', 'floating-notice', 'react/app-header', 'react/home-shortcuts', 'react/view-only-note'].map(
-      name => `shared/ui/${name}.css`,
-    ),
+    ...[
+      'base',
+      'floating-notice',
+      'react/app-header',
+      'react/device-screens',
+      'react/home-shortcuts',
+      'react/view-only-note',
+    ].map(name => `shared/ui/${name}.css`),
     'hub/frontend/style.css',
     'hub/frontend/manage.css',
     'apps/camera/public/style.css',
