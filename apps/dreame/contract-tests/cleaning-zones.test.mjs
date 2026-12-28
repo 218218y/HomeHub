@@ -9,6 +9,7 @@ import {
   rectangleKeyDelta,
 } from '../apps/web/src/exclusionResize.ts';
 import { mapTransform } from '../packages/map-renderer/transform.ts';
+import { spotAtRobot } from '../apps/web/src/robot/spotAtRobot.ts';
 import { livingKitchenCalibration } from '../apps/web/src/livingKitchenPlan.ts';
 import {
   decodeLivingKitchenPreview,
@@ -387,4 +388,37 @@ test('ordinary native command is reused only for representable counts, never for
     assert.equal(directIndependentCommand({ ...target, ...changes }), undefined);
   }
   assert.equal(directIndependentCommand({ ...target, mode: 'sweepThenMop', sweep: 1, mop: 1 }).passes, 1);
+});
+
+test('the area around the robot needs a position from after its last movement and keeps clear of restricted areas', () => {
+  const floor = { id: '1', revision: 'v1' };
+  const view = ({ x = 0, at = 100, noGo = [], ...rest } = {}) => ({
+    robot: { geniusActive: false },
+    snapshot: { mode: 'sweep', freshness: { robot: 'fresh', progressAt: at } },
+    maps: {
+      stale: false,
+      active: floor,
+      drive: {
+        ...floor,
+        live: { robot: { x, y: 0 } },
+        geometry: { current: true, map: { bounds: [-2000, -2000, 2000, 2000], noGo, noMop: [[-100, -100, 100, 100]] } },
+      },
+    },
+    ...rest,
+  });
+  // The age of a position says nothing about a robot that stands still.
+  assert.deepEqual(spotAtRobot(view(), 0), { bounds: [-750, -750, 750, 750], mode: 'sweep' });
+  assert.deepEqual(spotAtRobot(view(), 100), { refused: 'cleanNoPosition' });
+  assert.deepEqual(spotAtRobot(view({ x: 1800 }), 0).bounds, [1050, -750, 2000, 750]);
+  assert.deepEqual(spotAtRobot(view({ x: 2100 }), 0), { refused: 'cleanNoPosition' });
+  // Beside a restricted area a smaller square can still fit.
+  assert.deepEqual(spotAtRobot(view({ noGo: [[500, -50, 900, 50]] }), 0).bounds, [-450, -450, 450, 450]);
+  assert.deepEqual(spotAtRobot(view({ noGo: [[300, -50, 900, 50]] }), 0), { refused: 'cleanRestricted' });
+  assert.deepEqual(spotAtRobot(view({ snapshot: { mode: 'mop', freshness: { robot: 'fresh', progressAt: 1 } } }), 0), {
+    refused: 'cleanRestricted',
+  });
+  assert.deepEqual(spotAtRobot(view({ robot: { geniusActive: true } }), 0), { refused: 'cleanGenius' });
+  const other = view();
+  other.maps.active = { id: '2', revision: 'v1' };
+  assert.deepEqual(spotAtRobot(other, 0), { refused: 'cleanNoMap' });
 });

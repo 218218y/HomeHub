@@ -28,6 +28,11 @@ pub(super) fn nonce(id: Uuid) -> u16 {
 
 const HEARTBEAT: Duration = Duration::from_millis(750);
 const MAX_HOLD: Duration = Duration::from_secs(30);
+// How long a released robot stays in remote control. The page ends it sooner; this is the limit
+// for a page that does not.
+const MAX_REST: Duration = Duration::from_secs(25);
+// A robot at rest renews its lease this long before the end, so a new press finds time to move.
+const RENEW_BEFORE: Duration = Duration::from_secs(4);
 // Reserve time for the last direction request (1.5 s) and its stop (3 s).
 const STOP_RESERVE: Duration = Duration::from_secs(5);
 const MODEL: &str = "dreame.vacuum.r2253w";
@@ -94,18 +99,30 @@ pub(super) enum Direction {
     Reverse,
 }
 
+/// A press begins gently, so that a short touch is a small movement, and goes on at full speed.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Pace {
+    Gentle,
+    #[default]
+    Full,
+}
+
 impl Direction {
-    fn motion(self) -> RemoteMove {
-        match self {
-            Self::Forward => RemoteMove::FORWARD,
-            Self::Left => RemoteMove::LEFT,
-            Self::Right => RemoteMove::RIGHT,
+    fn motion(self, pace: Pace) -> RemoteMove {
+        // The gentle forward and turn are the steps of the joystick in the official camera view.
+        let (forward, turn) = match (self, pace) {
+            (Self::Forward, Pace::Full) => return RemoteMove::FORWARD,
+            (Self::Left, Pace::Full) => return RemoteMove::LEFT,
+            (Self::Right, Pace::Full) => return RemoteMove::RIGHT,
+            (Self::Forward, Pace::Gentle) => (200, 0),
+            (Self::Left, Pace::Gentle) => (0, 45),
+            (Self::Right, Pace::Gentle) => (0, -45),
             // Negative translation, no rotation. Qualified model/firmware only.
-            Self::Reverse => RemoteMove {
-                forward: -200,
-                turn: 0,
-            },
-        }
+            (Self::Reverse, Pace::Full) => (-200, 0),
+            (Self::Reverse, Pace::Gentle) => (-100, 0),
+        };
+        RemoteMove { forward, turn }
     }
 }
 
@@ -124,6 +141,13 @@ pub(super) enum Request {
         lease: Uuid,
         sequence: u64,
         direction: Direction,
+        #[serde(default)]
+        pace: Pace,
+    },
+    /// Stands still without leaving remote control, so the robot can go on cleaning where it is.
+    Rest {
+        lease: Uuid,
+        sequence: u64,
     },
     Stop {
         lease: Uuid,
@@ -143,9 +167,31 @@ pub(super) enum Request {
 
 #[derive(Clone, Copy)]
 struct Intent {
-    direction: Direction,
+    /// `None`: at rest.
+    heading: Option<(Direction, Pace)>,
+    /// The robot was sent a step in this direction since it was pressed.
+    moved: bool,
+    /// The direction was released before its first step; that one step is still sent.
+    rest_next: bool,
     sequence: u64,
     updated: Instant,
+}
+
+impl Intent {
+    fn step(&self) -> RemoteMove {
+        self.heading
+            .map_or(RemoteMove::STOP, |(direction, pace)| direction.motion(pace))
+    }
+
+    /// The step to send now, and what is wanted after it.
+    fn take(&mut self) -> RemoteMove {
+        let step = self.step();
+        self.moved = true;
+        if std::mem::take(&mut self.rest_next) {
+            self.heading = None;
+        }
+        step
+    }
 }
 
 struct Lease {
@@ -153,7 +199,6 @@ struct Lease {
     device: Uuid,
     epoch: u64,
     started: Instant,
-    deadline: Instant,
     reverse_enabled: bool,
     intent: Mutex<Option<Intent>>,
     cancel: watch::Sender<bool>,
@@ -161,22 +206,61 @@ struct Lease {
 }
 
 impl Lease {
-    fn hold(&self, sequence: u64, direction: Direction, now: Instant) -> bool {
+    fn new(device: Uuid, epoch: u64, reverse_enabled: bool) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            device,
+            epoch,
+            started: Instant::now(),
+            reverse_enabled,
+            intent: Mutex::new(None),
+            cancel: watch::channel(false).0,
+            outcome: watch::channel(None).0,
+        }
+    }
+
+    /// The first request of a lease, or the next one before the previous lapsed.
+    fn renews(&self, last: Option<Intent>, sequence: u64, now: Instant) -> bool {
+        !*self.cancel.borrow()
+            && sequence > last.map_or(0, |last| last.sequence)
+            && now.saturating_duration_since(last.map_or(self.started, |last| last.updated))
+                < HEARTBEAT
+    }
+
+    fn hold(&self, sequence: u64, direction: Direction, pace: Pace, now: Instant) -> bool {
         let mut intent = self.intent.lock().intact();
-        if *self.cancel.borrow()
-            || sequence == 0
-            || now.saturating_duration_since(intent.map_or(self.started, |old| old.updated))
-                >= HEARTBEAT
-            || now >= self.deadline
+        if !self.renews(*intent, sequence, now)
             || (direction == Direction::Reverse && !self.reverse_enabled)
-            || intent.is_some_and(|last| last.sequence >= sequence)
         {
             return false;
         }
         *intent = Some(Intent {
+            heading: Some((direction, pace)),
+            moved: intent.is_some_and(|last| {
+                last.moved
+                    && !last.rest_next
+                    && last.heading.is_some_and(|(held, _)| held == direction)
+            }),
+            rest_next: false,
             sequence,
-            direction,
             updated: now,
+        });
+        true
+    }
+
+    fn rest(&self, sequence: u64, now: Instant) -> bool {
+        let mut intent = self.intent.lock().intact();
+        let Some(last) = intent.filter(|_| self.renews(*intent, sequence, now)) else {
+            return false;
+        };
+        // A touch can end before its step was sent. It still moves the robot, once.
+        let owed = last.heading.is_some() && !last.moved;
+        *intent = Some(Intent {
+            heading: last.heading.filter(|_| owed),
+            rest_next: owed,
+            sequence,
+            updated: now,
+            ..last
         });
         true
     }
@@ -435,17 +519,7 @@ impl Drive {
 
     #[cfg(test)]
     pub(super) fn held_for_test(&self) -> watch::Receiver<bool> {
-        let lease = Lease {
-            id: Uuid::new_v4(),
-            device: Uuid::new_v4(),
-            epoch: 0,
-            started: Instant::now(),
-            deadline: Instant::now() + MAX_HOLD,
-            reverse_enabled: false,
-            intent: Mutex::new(None),
-            cancel: watch::channel(false).0,
-            outcome: watch::channel(None).0,
-        };
+        let lease = Lease::new(Uuid::new_v4(), 0, false);
         let cancelled = lease.cancel.subscribe();
         *self.active.lock().unwrap() = Some(Arc::new(lease));
         cancelled
@@ -571,17 +645,13 @@ pub(super) async fn command(
             lease,
             sequence,
             direction,
-        } => {
-            let active = app.drive.active.lock().intact();
-            let current = active
-                .as_ref()
-                .filter(|current| current.id == lease)
-                .ok_or(StatusCode::CONFLICT)?;
-            if !current.hold(sequence, direction, Instant::now()) {
-                return Err(StatusCode::CONFLICT.into());
-            }
-            Ok(Json(json!({ "accepted": true })))
-        }
+            pace,
+        } => steer(&app, lease, |current| {
+            current.hold(sequence, direction, pace, Instant::now())
+        }),
+        Request::Rest { lease, sequence } => steer(&app, lease, |current| {
+            current.rest(sequence, Instant::now())
+        }),
         Request::Stop { lease } => {
             let active = stop_path(&app.drive.active).clone();
             if let Some(current) = active.filter(|current| current.id == lease) {
@@ -599,6 +669,19 @@ pub(super) async fn command(
             Ok(Json(json!({ "state": outcome })))
         }
     }
+}
+
+fn steer(
+    app: &Bridge,
+    lease: Uuid,
+    renew: impl FnOnce(&Lease) -> bool,
+) -> Result<Json<Value>, IssueError> {
+    let active = app.drive.active.lock().intact();
+    active
+        .as_ref()
+        .filter(|current| current.id == lease && renew(current))
+        .ok_or(StatusCode::CONFLICT)?;
+    Ok(Json(json!({ "accepted": true })))
 }
 
 async fn complete_navigation(app: &Bridge, device: Uuid, command: Uuid) -> Api<Value> {
@@ -864,20 +947,11 @@ async fn arm(app: App, device: Uuid) -> Result<Json<Value>, IssueError> {
     if deadline.saturating_duration_since(now) <= HEARTBEAT {
         return Err(Denial::refusal(Some(Denial::RequestExpired)));
     }
-    let lease = Arc::new(Lease {
-        id: Uuid::new_v4(),
+    let reverse_enabled = unit_allowed(
         device,
-        epoch,
-        started: now,
-        deadline,
-        reverse_enabled: unit_allowed(
-            device,
-            std::env::var_os("DREAME_MANUAL_REVERSE_TRIAL").as_deref(),
-        ),
-        intent: Mutex::new(None),
-        cancel: watch::channel(false).0,
-        outcome: watch::channel(None).0,
-    });
+        std::env::var_os("DREAME_MANUAL_REVERSE_TRIAL").as_deref(),
+    );
+    let lease = Arc::new(Lease::new(device, epoch, reverse_enabled));
     {
         let mut active = app.drive.active.lock().intact();
         // Selection can change during the network qualification. Pair this
@@ -889,7 +963,14 @@ async fn arm(app: App, device: Uuid) -> Result<Json<Value>, IssueError> {
         *active = Some(lease.clone());
     }
     let id = lease.id;
-    tokio::spawn(run(app, robot, lease, gate, explicit_stop, turn));
+    tokio::spawn(run(
+        app,
+        robot,
+        lease,
+        gate,
+        explicit_stop,
+        SteeringTime { deadline, turn },
+    ));
     Ok(Json(json!({ "lease": id })))
 }
 
@@ -1037,24 +1118,53 @@ fn healthy(app: &Bridge, robot: &Robot, epoch: u64) -> bool {
         && commands::drive_status_safe(robot, &live.telemetry.status, true)
 }
 
+/// How long a lease may still send steps, and the permit of a robot that several computers share.
+struct SteeringTime {
+    deadline: Instant,
+    turn: Option<DrivePermit>,
+}
+
+impl SteeringTime {
+    fn left(&self, now: Instant) -> Duration {
+        self.deadline.saturating_duration_since(now)
+    }
+
+    /// Only for a robot that acknowledged its stop: nothing of the old permit is still under way, so
+    /// it is given back before the next one is asked for. `false`: another computer has the robot.
+    async fn renew(&mut self, app: &App, lease: &Lease) -> bool {
+        if let Some(turn) = self.turn.take() {
+            turn.permit.mark_settled();
+        }
+        let permit = motion_permit(app, lease.device, lease.epoch, "drive");
+        let Ok(Ok(turn)) = tokio::time::timeout(Duration::from_secs(3), permit).await else {
+            return false;
+        };
+        let now = Instant::now();
+        self.deadline =
+            steering_deadline(now, turn.as_ref().map(|turn| turn.permit.deadline().into()));
+        self.turn = turn;
+        self.left(now) > RENEW_BEFORE
+    }
+}
+
 async fn run(
     app: App,
     robot: Arc<Robot>,
     lease: Arc<Lease>,
     gate: OwnedMutexGuard<()>,
     mut explicit_stop: watch::Receiver<u64>,
-    turn: Option<DrivePermit>,
+    mut time: SteeringTime,
 ) {
     let mut tick = tokio::time::interval(Duration::from_millis(80));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut shutdown = app.shutdown.subscribe();
     let mut cancel = lease.cancel.subscribe();
     let started = lease.started;
-    let deadline = lease.deadline;
     let (device, epoch) = (lease.device, lease.epoch);
     let mut next = started;
     let mut nonce = nonce(lease.id);
-    let mut last_direction = None;
+    let mut last_step = None;
+    let mut resting_since = None;
     let mut record = None;
     let mut storage_uncertain = false;
     let mut motion_uncertain = false;
@@ -1067,17 +1177,37 @@ async fn run(
             _ = explicit_stop.changed() => break,
             _ = cancel.changed() => break,
             _ = shutdown.changed() => break,
-            _ = tokio::time::sleep_until(deadline) => break,
+            _ = tokio::time::sleep_until(time.deadline) => break,
             _ = tick.tick() => {
                 let instant = Instant::now();
-                if instant >= deadline || !healthy(&app, &robot, epoch) { break; }
+                if instant >= time.deadline || !healthy(&app, &robot, epoch) { break; }
                 let Ok(intent) = lease.intent.lock().map(|intent| *intent) else { break; };
                 let Some(intent) = intent else {
                     if instant.duration_since(started) >= HEARTBEAT { break; }
                     continue;
                 };
                 if instant.duration_since(intent.updated) >= HEARTBEAT { break; }
-                if instant < next && last_direction == Some(intent.direction) { continue; }
+                if intent.heading.is_some() {
+                    resting_since = None;
+                } else if instant.duration_since(*resting_since.get_or_insert(instant)) >= MAX_REST {
+                    break;
+                } else if last_step == Some(RemoteMove::STOP) && time.left(instant) <= RENEW_BEFORE {
+                    let renewed = tokio::select! {
+                        biased;
+                        _ = explicit_stop.changed() => break,
+                        _ = cancel.changed() => break,
+                        _ = shutdown.changed() => break,
+                        renewed = time.renew(&app, &lease) => renewed,
+                    };
+                    if !renewed { break; }
+                    continue;
+                }
+                // Repeat at the qualified cadence. A changed step, or a new touch, replaces the
+                // previous one immediately after its acknowledgement, never concurrently.
+                let repeats = |intent: &Intent| {
+                    last_step == Some(intent.step()) && (intent.moved || intent.heading.is_none())
+                };
+                if instant < next && repeats(&intent) { continue; }
                 if record.is_none() {
                     match MotionRecord::begin(&app.data_dir, device) {
                         Ok(entry) => record = Some(entry),
@@ -1086,19 +1216,20 @@ async fn run(
                 }
                 // Creating a durable record can take time. Re-read the newest intent so a
                 // direction superseded during the disk write is not sent to the robot.
-                let Ok(Some(intent)) = lease.intent.lock().map(|intent| *intent) else { break; };
-                // Creating a durable record can take time. Recheck before dispatching.
                 if *cancel.borrow() || *shutdown.borrow() || explicit_stop.has_changed().unwrap_or(true) ||
-                    Instant::now().duration_since(intent.updated) >= HEARTBEAT ||
-                    Instant::now() >= deadline || !healthy(&app, &robot, epoch) { break; }
-                if Instant::now() < next && last_direction == Some(intent.direction) { continue; }
-                // Repeat at the qualified cadence. A changed direction can replace the
-                // previous one immediately after its acknowledgement, never concurrently.
+                    Instant::now() >= time.deadline || !healthy(&app, &robot, epoch) { break; }
+                let step = {
+                    let Ok(mut intent) = lease.intent.lock() else { break; };
+                    let Some(intent) = intent.as_mut() else { break; };
+                    if intent.updated.elapsed() >= HEARTBEAT { break; }
+                    if Instant::now() < next && repeats(intent) { continue; }
+                    intent.take()
+                };
                 next = Instant::now() + Duration::from_millis(REMOTE_REPEAT_MS);
-                last_direction = Some(intent.direction);
-                let move_step = remote_move(intent.direction.motion(), false, nonce);
+                last_step = Some(step);
+                let move_step = remote_move(step, false, nonce);
                 nonce = nonce.wrapping_add(1);
-                if let Some(turn) = &turn { turn.permit.track_transport(); }
+                if let Some(turn) = &time.turn { turn.permit.track_transport(); }
                 let acknowledged = tokio::time::timeout(Duration::from_millis(1500), commands::send_once(&robot, &move_step))
                     .await.ok().and_then(Result::ok).flatten() == Some(0);
                 if !acknowledged { motion_uncertain = true; break; }
@@ -1106,7 +1237,10 @@ async fn run(
         }
     }
     lease.cancel.send_replace(true);
-    let mut outcome = if last_direction.is_some() {
+    let mut outcome = if last_step == Some(RemoteMove::STOP) && !motion_uncertain {
+        // At rest: the robot already acknowledged that it stands still.
+        "stopAcknowledged"
+    } else if last_step.is_some() {
         let stop = remote_move(RemoteMove::STOP, false, nonce);
         if tokio::time::timeout(Duration::from_secs(3), commands::send_once(&robot, &stop))
             .await
@@ -1129,11 +1263,11 @@ async fn run(
         outcome = "uncertain";
     }
     if outcome == "stopAcknowledged"
-        && let Some(turn) = &turn
+        && let Some(turn) = &time.turn
     {
         turn.permit.mark_settled();
     }
-    drop(turn);
+    drop(time);
     if outcome != "noMovement" {
         *stop_path(&app.drive.last_confirmed_stop) =
             (outcome == "stopAcknowledged").then(|| ConfirmedStop {
@@ -1222,17 +1356,7 @@ mod tests {
         let device = Uuid::new_v4();
         let epoch = 7;
         assert!(!drive.tracking_pose(device, epoch));
-        *drive.active.lock().unwrap() = Some(Arc::new(Lease {
-            id: Uuid::new_v4(),
-            device,
-            epoch,
-            started: Instant::now(),
-            deadline: Instant::now() + MAX_HOLD,
-            reverse_enabled: false,
-            intent: Mutex::new(None),
-            cancel: watch::channel(false).0,
-            outcome: watch::channel(None).0,
-        }));
+        *drive.active.lock().unwrap() = Some(Arc::new(Lease::new(device, epoch, false)));
         assert!(drive.tracking_pose(device, epoch));
         assert!(!drive.tracking_pose(device, epoch + 1));
         assert!(!drive.tracking_pose(Uuid::nil(), epoch));
@@ -1427,21 +1551,25 @@ mod tests {
         assert!(!unit_allowed(device, Some(OsStr::new("1"))));
         assert!(!unit_allowed(Uuid::nil(), Some(OsStr::new(&unit))));
         assert!(unit_allowed(device, Some(OsStr::new(&unit))));
-        let Request::Hold { direction, .. } = serde_json::from_value(json!({
+        let Request::Hold {
+            direction, pace, ..
+        } = serde_json::from_value(json!({
             "action": "hold", "lease": Uuid::nil(), "sequence": 1, "direction": "reverse"
         }))
-        .unwrap() else {
+        .unwrap()
+        else {
             panic!("expected hold")
         };
+        // A page of an earlier version names no pace.
         assert_eq!(
-            direction.motion(),
+            direction.motion(pace),
             RemoteMove {
                 forward: -200,
                 turn: 0
             }
         );
         let dreame_model::commands::Command::SetProperty { value, .. } =
-            remote_move(direction.motion(), false, 1)
+            remote_move(direction.motion(pace), false, 1)
         else {
             panic!("expected property")
         };
@@ -1461,32 +1589,85 @@ mod tests {
 
     #[test]
     fn lease_accepts_latest_direction_but_rejects_stale_or_cancelled_inputs() {
-        let now = Instant::now();
-        let mut lease = Lease {
-            id: Uuid::nil(),
-            device: Uuid::nil(),
-            epoch: 0,
-            started: now,
-            deadline: now + MAX_HOLD,
-            reverse_enabled: false,
-            intent: Mutex::new(None),
-            cancel: watch::channel(false).0,
-            outcome: watch::channel(None).0,
+        let mut lease = Lease::new(Uuid::nil(), 0, false);
+        let now = lease.started;
+        let hold = |lease: &Lease, sequence, direction, at| {
+            lease.hold(sequence, direction, Pace::Full, at)
         };
-        assert!(lease.hold(1, Direction::Left, now));
-        assert!(!lease.hold(1, Direction::Forward, now));
-        assert!(lease.hold(2, Direction::Right, now));
-        assert!(!lease.hold(1, Direction::Left, now));
-        assert!(!lease.hold(3, Direction::Reverse, now));
+        assert!(!lease.rest(1, now), "nothing to rest from");
+        assert!(!hold(&lease, 0, Direction::Left, now));
+        assert!(hold(&lease, 1, Direction::Left, now));
+        assert!(!hold(&lease, 1, Direction::Forward, now));
+        assert!(hold(&lease, 2, Direction::Right, now));
+        assert!(!hold(&lease, 1, Direction::Left, now));
+        assert!(!lease.rest(2, now));
+        assert!(!hold(&lease, 3, Direction::Reverse, now));
         assert_eq!(
-            lease.intent.lock().unwrap().unwrap().direction,
-            Direction::Right
+            lease.intent.lock().unwrap().unwrap().step(),
+            RemoteMove::RIGHT
         );
         lease.reverse_enabled = true;
-        assert!(lease.hold(3, Direction::Reverse, now));
-        assert!(!lease.hold(4, Direction::Left, now + HEARTBEAT));
+        assert!(hold(&lease, 3, Direction::Reverse, now));
+        assert!(!hold(&lease, 4, Direction::Left, now + HEARTBEAT));
+        assert!(!lease.rest(4, now + HEARTBEAT));
         lease.cancel.send_replace(true);
-        assert!(!lease.hold(4, Direction::Left, now));
+        assert!(!hold(&lease, 4, Direction::Left, now));
+        assert!(!lease.rest(4, now));
+    }
+
+    #[test]
+    fn a_touch_moves_once_and_a_release_rests_without_ending_the_lease() {
+        let lease = Lease::new(Uuid::nil(), 0, true);
+        let now = lease.started;
+        let take = || lease.intent.lock().unwrap().as_mut().unwrap().take();
+        let gentle = Direction::Left.motion(Pace::Gentle);
+        assert_eq!((gentle.forward, gentle.turn), (0, 45));
+
+        // Released before the first step was sent: one gentle step, then rest.
+        assert!(lease.hold(1, Direction::Left, Pace::Gentle, now));
+        assert!(lease.rest(2, now));
+        assert!(lease.rest(3, now));
+        assert_eq!(take(), gentle);
+        assert_eq!(take(), RemoteMove::STOP);
+
+        // A long press goes on at full speed, and its release adds no further step.
+        assert!(lease.hold(4, Direction::Left, Pace::Gentle, now));
+        assert_eq!(take(), gentle);
+        assert!(lease.hold(5, Direction::Left, Pace::Full, now));
+        assert!(lease.rest(6, now));
+        assert_eq!(take(), RemoteMove::STOP);
+
+        // Another direction is a new press, also when the first is still held.
+        assert!(lease.hold(7, Direction::Left, Pace::Full, now));
+        assert_eq!(take(), RemoteMove::LEFT);
+        assert!(lease.hold(8, Direction::Forward, Pace::Gentle, now));
+        assert!(lease.rest(9, now));
+        assert_eq!(take(), Direction::Forward.motion(Pace::Gentle));
+        assert_eq!(take(), RemoteMove::STOP);
+
+        // A second touch during the wait for the first replaces it and is not lost.
+        assert!(lease.hold(10, Direction::Reverse, Pace::Gentle, now));
+        assert!(lease.rest(11, now));
+        assert!(lease.hold(12, Direction::Reverse, Pace::Gentle, now));
+        assert!(!lease.intent.lock().unwrap().unwrap().rest_next);
+        assert_eq!(take(), Direction::Reverse.motion(Pace::Gentle));
+        // What is still held stays the wish until it is released.
+        assert_eq!(take(), Direction::Reverse.motion(Pace::Gentle));
+    }
+
+    #[test]
+    fn rest_is_its_own_request_and_takes_no_direction() {
+        let body = json!({ "action": "rest", "lease": Uuid::nil(), "sequence": 2 });
+        assert!(matches!(
+            serde_json::from_value(body),
+            Ok(Request::Rest { sequence: 2, .. })
+        ));
+        for body in [
+            json!({ "action": "rest", "lease": Uuid::nil(), "sequence": 2, "direction": "left" }),
+            json!({ "action": "hold", "lease": Uuid::nil(), "sequence": 2, "direction": "left", "pace": "fast" }),
+        ] {
+            assert!(serde_json::from_value::<Request>(body).is_err());
+        }
     }
 
     #[test]

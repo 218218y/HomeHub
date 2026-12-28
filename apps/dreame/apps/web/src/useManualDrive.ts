@@ -15,6 +15,7 @@ import type { Point, Receipt } from '../../../packages/api-contracts';
 import type { DriveTarget } from './MapView';
 import type { Language, TextKey } from '../../../packages/i18n';
 import { driveLabels } from './manual-drive-text';
+import type { SpotRefusal } from './robot/spotAtRobot';
 
 export type Direction = 'forward' | 'left' | 'right' | 'reverse';
 export const driveKeys: ReadonlyMap<string, Direction> = new Map([
@@ -23,7 +24,8 @@ export const driveKeys: ReadonlyMap<string, Direction> = new Map([
   ['ArrowRight', 'right'],
   ['ArrowDown', 'reverse'],
 ]);
-export type DriveState = 'ready' | 'arming' | 'holding' | 'stopping' | 'acknowledged' | 'uncertain' | 'blocked';
+export type DriveState =
+  'ready' | 'arming' | 'holding' | 'resting' | 'stopping' | 'acknowledged' | 'uncertain' | 'blocked';
 
 // Refusal reasons the service names for a leave-dock request; the page's own texts explain them.
 const motionReasons: ReadonlySet<string> = new Set([
@@ -38,16 +40,43 @@ const motionReasons: ReadonlySet<string> = new Set([
 ]);
 export type Hold = {
   direction: Direction;
-  input: string;
+  /** The key or the pointer that is down. None: released, and the robot rests in remote control. */
+  input?: string;
+  releasedAt: number;
+  /** Counts the presses. One that the engine did not answer yet is still sent after its release. */
+  press: number;
+  sentPress: number;
+  movingSince?: number;
   arm?: Promise<{ lease: string }>;
   lease?: string;
   sequence: number;
   timer?: number;
+  restTimer?: number;
   wake?: () => void;
 };
 const heartbeatMs = 200;
+// A press moves gently for this long, so a short touch is a small movement.
+const gentleMs = 550;
+// How long a released robot goes on cleaning where it stands.
+const restMs = 20_000;
+// A touch from longer ago is not carried out when the permission to drive finally arrives.
+const touchMs = 3_000;
+// After a drive the robot leaves remote control by itself, about ten seconds later.
+const settleMs = 25_000;
+// Off its charging contacts, the robot is clear of the dock this much later.
+const clearOfDockMs = 6_000;
+
+const pause = (ms: number) => new Promise(resolve => window.setTimeout(resolve, ms));
+async function until(ready: () => boolean, limit: number, wanted: () => boolean) {
+  for (const end = performance.now() + limit; wanted() && performance.now() < end; await pause(150))
+    if (ready()) return true;
+  return wanted() && ready();
+}
 
 export type Destination = { mapId: string; revision: string; point: Point };
+/** What the window says about a request that first waits for the robot to be at rest. */
+export type TaskNotice =
+  'settling' | 'locating' | 'settleFailed' | 'cleanRefused' | 'cleanAtDock' | 'dryingAsk' | 'dryingStop' | SpotRefusal;
 export type NavigationState =
   'ready' | 'navigationSending' | 'navigationAccepted' | 'navigationUnknown' | 'navigationStopping';
 // eslint-disable-next-line homehub/function-length -- Holding, stopping and docking share their states. Dividing them waits for a check with the robot itself.
@@ -69,7 +98,11 @@ export function useManualDrive({
   atDock,
   dock,
   coordinated,
-  spotPositionAt,
+  robotActive,
+  drying,
+  stopDrying,
+  positionAt,
+  refreshPosition,
   cleanSpot,
 }: {
   device: string;
@@ -89,8 +122,15 @@ export function useManualDrive({
   returningToDock: boolean;
   atDock: boolean;
   dock: () => Promise<Receipt | undefined>;
-  spotPositionAt?: number;
-  cleanSpot?: () => void;
+  /** The robot works on a task of its own. */
+  robotActive: boolean;
+  /** The station dries the mop pads and can stop. */
+  drying: boolean;
+  stopDrying: () => Promise<Receipt | undefined>;
+  positionAt?: number;
+  refreshPosition: (signal: AbortSignal) => Promise<unknown>;
+  /** Cleans around the robot, which was not moved after `after`. */
+  cleanSpot: (after: number) => Promise<SpotRefusal | 'cleanRefused' | undefined>;
 }) {
   const [available, setAvailable] = useState(false);
   const [reverseAvailable, setReverseAvailable] = useState(false);
@@ -121,9 +161,16 @@ export function useManualDrive({
   const [arrivalHandoff, setArrivalHandoff] = useState(false);
   const [arrivalCommand, setArrivalCommand] = useState<string>();
   const [arrived, setArrived] = useState(false);
-  const [positionAfter, setPositionAfter] = useState(0);
-  const lastPositionAt = useRef(spotPositionAt);
-  lastPositionAt.current = spotPositionAt;
+  const positionAfter = useRef(0);
+  const lastPositionAt = useRef(positionAt);
+  lastPositionAt.current = positionAt;
+  // From the first movement until the robot reports that it is idle again.
+  const [driven, setDriven] = useState(false);
+  const [taskNotice, setTaskNotice] = useState<TaskNotice>();
+  const [taskBusy, setTaskBusy] = useState(false);
+  const task = useRef(0);
+  // The arrow that sent the robot out of its dock, for as long as it is held.
+  const exitInput = useRef<string | undefined>(undefined);
   const [dockBusy, setDockBusy] = useState(false);
   const dockInProgress = useRef(false);
   const dockSequence = useRef(0);
@@ -146,6 +193,11 @@ export function useManualDrive({
       : undefined;
   // From the leave-dock command until the robot is off the dock and at rest, it moves by itself.
   const leaving = leaveNotice === 'leaveSending' || leaveNotice === 'leaveSent';
+  const cancelTask = useCallback(() => {
+    ++task.current;
+    setTaskBusy(false);
+    setTaskNotice(undefined);
+  }, []);
   const motionBusy =
     dockBusy ||
     leaving ||
@@ -154,23 +206,36 @@ export function useManualDrive({
   useEffect(() => {
     if (atDock && !dockBusy) setDockNotice(undefined);
   }, [atDock, dockBusy]);
-  // Off the dock and idle: the exit is over. Still docked a minute later: it did not leave.
+  // Off the dock, and idle or clear of it: the exit is over. Still docked a minute later: it did not leave.
   useEffect(() => {
-    if (leaveNotice !== 'leaveSent' || atDock || !canDock || !online) return;
-    setLeaveNotice(undefined);
-    if (!leaveAutoOpen.current || !host || document.hidden || !document.hasFocus()) return;
-    setOpen(true);
-    pad.current?.focus({ preventScroll: true });
+    if (leaveNotice !== 'leaveSent' || atDock || !online) return;
+    const over = () => {
+      setLeaveNotice(undefined);
+      if (!leaveAutoOpen.current || !host || document.hidden || !document.hasFocus()) return;
+      setOpen(true);
+      pad.current?.focus({ preventScroll: true });
+    };
+    if (canDock) return over();
+    const timer = window.setTimeout(over, clearOfDockMs);
+    return () => window.clearTimeout(timer);
   }, [leaveNotice, atDock, canDock, online, host]);
   useEffect(() => {
     if (leaveNotice !== 'leaveSent') return;
     const timer = window.setTimeout(() => setLeaveNotice(atDock ? 'leaveStayed' : undefined), 60_000);
     return () => window.clearTimeout(timer);
   }, [leaveNotice, atDock]);
+  const resting = state === 'resting';
   const controlsAtRest =
     !pressed && state !== 'stopping' && state !== 'uncertain' && state !== 'arming' && state !== 'holding';
-  const dockEnabled = online && canDock && !motionBusy && !navBlocked && controlsAtRest;
-  const leaveEnabled = online && atDock && leaveDockAvailable && !motionBusy && !navBlocked && controlsAtRest;
+  // Free for a request that ends the drive first, if there is one.
+  const free = online && !motionBusy && !navBlocked && !taskBusy && controlsAtRest;
+  const dockEnabled = free && (canDock || resting || driven);
+  const canLeave = online && atDock && leaveDockAvailable;
+  const leaveEnabled = free && canLeave;
+  const cleanEnabled = free && !picking && (!robotActive || drying);
+  useEffect(() => {
+    if (canDock && controlsAtRest && !resting) setDriven(false);
+  }, [canDock, controlsAtRest, resting]);
   const canPick =
     !motionBusy &&
     goToAvailable &&
@@ -178,11 +243,9 @@ export function useManualDrive({
     canNavigate &&
     Boolean(targetMap) &&
     !navBlocked &&
-    !pressed &&
-    state !== 'stopping' &&
-    state !== 'uncertain' &&
-    state !== 'arming' &&
-    state !== 'holding';
+    !taskBusy &&
+    !resting &&
+    controlsAtRest;
   useEffect(() => {
     setPicking(false);
     setDestination(undefined);
@@ -264,16 +327,45 @@ export function useManualDrive({
       setNav(accepted ? 'navigationAccepted' : 'navigationUnknown');
     }
   }
-  async function sendDock() {
-    if (
-      !dockEnabled ||
-      dockInProgress.current ||
-      current.current ||
-      pendingStop.current ||
-      unavailable.current ||
-      navigationRef.current !== 'ready'
-    )
+  /** Runs one request of the window. `body` asks `wanted` whether it was cancelled meanwhile. */
+  async function runTask(body: (wanted: () => boolean) => Promise<TaskNotice | undefined>) {
+    const id = ++task.current;
+    const wanted = () => task.current === id;
+    setTaskBusy(true);
+    const notice = await body(wanted);
+    if (!wanted()) return false;
+    setTaskBusy(false);
+    setTaskNotice(notice);
+    return !notice;
+  }
+  /** Ends the drive and waits until the robot takes other work. */
+  async function settle(wanted: () => boolean) {
+    stop();
+    if (!latest.current.canDock || pendingStop.current) setTaskNotice('settling');
+    if (pendingStop.current && !(await pendingStop.current)) return false;
+    return until(() => latest.current.online && latest.current.canDock, settleMs, wanted);
+  }
+  async function cleanHere() {
+    if (!cleanEnabled) return;
+    if (atDock || drying) {
+      setTaskNotice('cleanAtDock');
       return;
+    }
+    const sent = await runTask(async wanted => {
+      if (!(await settle(wanted))) return 'settleFailed';
+      setTaskNotice('locating');
+      // Without an answer the last position still holds, when it is from after the drive.
+      const known = lastPositionAt.current;
+      await latest.current.refreshPosition(AbortSignal.timeout(15_000)).catch(() => undefined);
+      await until(() => lastPositionAt.current !== known, 3000, wanted);
+      return wanted() ? latest.current.cleanSpot(positionAfter.current) : undefined;
+    });
+    if (sent) setOpen(false);
+  }
+  async function sendDock() {
+    if (!dockEnabled || dockInProgress.current || unavailable.current || navigationRef.current !== 'ready') return;
+    if (!(await runTask(async wanted => ((await settle(wanted)) ? undefined : 'settleFailed')))) return;
+    if (dockInProgress.current || current.current) return;
     dockInProgress.current = true;
     const sequence = ++dockSequence.current;
     setDockBusy(true);
@@ -282,7 +374,7 @@ export function useManualDrive({
     setDestination(undefined);
     setInvalidTarget(false);
     try {
-      const receipt = await dock().catch(() => undefined);
+      const receipt = await latest.current.dock().catch(() => undefined);
       if (sequence === dockSequence.current)
         setDockNotice(
           receipt?.status === 'accepted' || receipt?.status === 'verified' ? 'dockAccepted' : 'dockUnknown',
@@ -292,9 +384,19 @@ export function useManualDrive({
       setDockBusy(false);
     }
   }
-  async function sendLeave() {
+  /** The station finishes its work first; then the robot can leave it. */
+  async function stopDryingAndLeave() {
+    if (!drying || taskBusy) return;
+    const ready = await runTask(async wanted => {
+      setTaskNotice('dryingStop');
+      await stopDrying().catch(() => undefined);
+      return (await until(() => latest.current.canLeave, settleMs, wanted)) ? undefined : 'settleFailed';
+    });
+    if (ready) await sendLeave(ready);
+  }
+  async function sendLeave(ready = leaveEnabled) {
     if (
-      !leaveEnabled ||
+      !ready ||
       leaveInProgress.current ||
       dockInProgress.current ||
       current.current ||
@@ -306,6 +408,7 @@ export function useManualDrive({
     leaveInProgress.current = true;
     leaveAutoOpen.current = true;
     setDockNotice(undefined);
+    setTaskNotice(undefined);
     setPicking(false);
     setDestination(undefined);
     setInvalidTarget(false);
@@ -390,6 +493,7 @@ export function useManualDrive({
     current.current = undefined;
     setPressed(undefined);
     window.clearTimeout(hold.timer);
+    window.clearTimeout(hold.restTimer);
     if (!hold.arm) {
       if (!pendingStop.current) setState('ready');
       return;
@@ -416,13 +520,28 @@ export function useManualDrive({
             ? 'ready'
             : 'uncertain';
       if (next === 'uncertain') unavailable.current = true;
-      if (next === 'acknowledged') setPositionAfter(lastPositionAt.current ?? 0);
+      if (next === 'acknowledged') positionAfter.current = lastPositionAt.current ?? 0;
       setState(next);
       pendingStop.current = undefined;
       return next !== 'uncertain';
     });
     pendingStop.current = completion;
   }, [release]);
+
+  // Letting go ends the movement and not the drive: the robot goes on cleaning where it stands.
+  const letGo = useCallback(
+    (input: string) => {
+      if (exitInput.current === input) exitInput.current = undefined;
+      const hold = current.current;
+      if (hold?.input !== input) return;
+      hold.input = undefined;
+      hold.releasedAt = performance.now();
+      setPressed(undefined);
+      hold.restTimer = window.setTimeout(stop, restMs);
+      hold.wake?.();
+    },
+    [stop],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -472,9 +591,7 @@ export function useManualDrive({
     const visibility = () => {
       if (document.hidden) stop();
     };
-    const keyup = (event: KeyboardEvent) => {
-      if (current.current?.input === event.key) stop();
-    };
+    const keyup = (event: KeyboardEvent) => letGo(event.key);
     window.addEventListener('blur', stop);
     window.addEventListener('pagehide', stop);
     window.addEventListener('keyup', keyup);
@@ -486,7 +603,7 @@ export function useManualDrive({
       document.removeEventListener('visibilitychange', visibility);
       stop();
     };
-  }, [stop]);
+  }, [stop, letGo]);
   useEffect(() => {
     if (!online || steeringBlocked) stop();
   }, [online, steeringBlocked, stop]);
@@ -499,10 +616,11 @@ export function useManualDrive({
   useEffect(() => {
     if (!host) {
       stop();
+      cancelTask();
       setOpen(false);
       setConfirmation(null);
     }
-  }, [host, stop]);
+  }, [host, stop, cancelTask]);
 
   async function start(direction: Direction, input: string) {
     if (
@@ -514,12 +632,24 @@ export function useManualDrive({
       confirmation !== null ||
       picking ||
       navigationRef.current !== 'ready' ||
-      dockInProgress.current ||
-      motionBusy
+      dockInProgress.current
     )
       return;
+    // Forward is the way out of the dock. Held until the robot is out, it goes on driving.
+    if (direction === 'forward' && leaveDockAvailable && (atDock || leaving)) {
+      exitInput.current = input;
+      if (atDock) void sendLeave();
+      return;
+    }
+    if (motionBusy) return;
+    cancelTask();
     setArmReason(undefined);
     setDockNotice(undefined);
+    if (atDock || drying) {
+      setTaskNotice(drying ? 'dryingAsk' : undefined);
+      setState('blocked');
+      return;
+    }
     if (direction === 'reverse' && !reverseAvailable) {
       stop();
       return;
@@ -531,11 +661,14 @@ export function useManualDrive({
       if (active.input === input && active.direction === direction) return;
       active.input = input;
       active.direction = direction;
+      active.movingSince = undefined;
+      ++active.press;
+      window.clearTimeout(active.restTimer);
       setPressed(direction);
       active.wake?.();
       return;
     }
-    const hold: Hold = { direction, input, sequence: 0 };
+    const hold: Hold = { direction, input, releasedAt: 0, press: 1, sentPress: 0, sequence: 0 };
     current.current = hold;
     setPressed(direction);
     if (pendingStop.current) {
@@ -553,25 +686,40 @@ export function useManualDrive({
       const { lease } = await hold.arm;
       if (current.current !== hold) return; // stop() owns cleanup of this arm.
       hold.lease = lease;
+      if (hold.input === undefined && performance.now() - hold.releasedAt > touchMs) {
+        stop();
+        return;
+      }
       let inFlight = false;
       const renew = async () => {
         if (current.current !== hold || inFlight) return;
         window.clearTimeout(hold.timer);
         inFlight = true;
         const started = performance.now();
-        const sentDirection = hold.direction;
+        const { press } = hold;
+        const moving = () => hold.input !== undefined || hold.sentPress < hold.press;
+        const move = moving();
+        if (move) hold.movingSince ??= started;
+        const sequence = ++hold.sequence;
+        const pace = started - (hold.movingSince ?? started) < gentleMs ? 'gentle' : 'full';
         try {
           const result = await read(
             path,
             decodeDriveHold,
             'POST',
-            { action: 'hold', lease, direction: sentDirection, sequence: ++hold.sequence },
+            move
+              ? { action: 'hold', lease, direction: hold.direction, sequence, pace }
+              : { action: 'rest', lease, sequence },
             csrf,
             AbortSignal.timeout(500),
           );
           if (result.accepted !== true) throw new Error('hold not accepted');
           if (current.current !== hold) return;
-          setState('holding');
+          if (move) {
+            hold.sentPress = press;
+            setDriven(true);
+          }
+          setState(moving() ? 'holding' : 'resting');
         } catch {
           if (current.current === hold) stop();
         } finally {
@@ -580,7 +728,8 @@ export function useManualDrive({
         if (current.current !== hold) return;
         // Send a changed intent immediately after the outstanding request. Do
         // not queue old directions or let two requests race at the server.
-        const delay = sentDirection !== hold.direction ? 0 : Math.max(0, heartbeatMs - (performance.now() - started));
+        const changed = press !== hold.press || move !== moving();
+        const delay = changed ? 0 : Math.max(0, heartbeatMs - (performance.now() - started));
         hold.timer = window.setTimeout(() => void renew(), delay);
       };
       hold.wake = () => {
@@ -606,6 +755,16 @@ export function useManualDrive({
       }
     }
   }
+
+  const latest = useRef({ online, canDock, canLeave, refreshPosition, cleanSpot, dock, start });
+  latest.current = { online, canDock, canLeave, refreshPosition, cleanSpot, dock, start };
+  // Out of the dock with the arrow still held: the drive goes on. A refused exit forgets the arrow.
+  useEffect(() => {
+    if (leaving) return;
+    const input = exitInput.current;
+    exitInput.current = undefined;
+    if (input !== undefined && !leaveNotice) void latest.current.start('forward', input);
+  }, [leaving, leaveNotice]);
 
   async function verifyDock() {
     if (
@@ -640,6 +799,7 @@ export function useManualDrive({
   }
   const close = () => {
     stop();
+    cancelTask();
     setPicking(false);
     if (leaveNotice === 'leaveSent' || leaveNotice === 'leaveSending') leaveAutoOpen.current = false;
     if (navigationRef.current === 'navigationStopping') return;
@@ -651,6 +811,8 @@ export function useManualDrive({
   };
   const stopAll = () => {
     stop();
+    cancelTask();
+    exitInput.current = undefined;
     setPicking(false);
     if (navigationRef.current !== 'ready') void stopTarget();
     else {
@@ -704,17 +866,8 @@ export function useManualDrive({
     close,
     confirmation,
     current,
-    cleanHere:
-      cleanSpot &&
-      online &&
-      canDock &&
-      controlsAtRest &&
-      !navBlocked &&
-      !motionBusy &&
-      !picking &&
-      (spotPositionAt ?? 0) > positionAfter
-        ? cleanSpot
-        : undefined,
+    cleanEnabled,
+    cleanHere,
     dockEnabled,
     dockNotice,
     goToAvailable,
@@ -723,6 +876,8 @@ export function useManualDrive({
     leaveEnabled,
     leaveNotice,
     leaveReason,
+    leaving,
+    letGo,
     messages,
     motionBusy,
     navBlocked,
@@ -749,7 +904,9 @@ export function useManualDrive({
     steeringBlocked,
     stop,
     stopAll,
+    stopDryingAndLeave,
     t,
+    taskNotice,
     targetSelection,
     verifyDock,
   };

@@ -1,7 +1,7 @@
 // The parts of the manual drive window. The decisions and the commands are in useManualDrive.ts.
 import { ArrowDown, ArrowUp, House, LogOut, MapPin, RotateCcw, RotateCw, ScanLine, Square } from 'lucide-react';
 import { Modal } from './Modal';
-import { driveKeys, type Direction, type Drive } from './useManualDrive';
+import { driveKeys, type Direction, type Drive, type TaskNotice } from './useManualDrive';
 
 const directions = [
   ['forward', ArrowUp],
@@ -28,9 +28,8 @@ export function TargetTools({ drive }: { drive: Drive }) {
     sendDock,
     selectedTarget,
     sendTarget,
+    cleanEnabled,
     cleanHere,
-    close,
-    t,
   } = drive;
   return (
     <div className="drive-target-tools">
@@ -54,13 +53,9 @@ export function TargetTools({ drive }: { drive: Drive }) {
           type="button"
           className="icon-button"
           aria-label={messages.cleanHere}
-          title={cleanHere ? messages.cleanHereHint : t('driveSpotUnavailable')}
-          disabled={!cleanHere}
-          onClick={() => {
-            if (!cleanHere) return;
-            close();
-            cleanHere();
-          }}
+          title={messages.cleanHereHint}
+          disabled={!cleanEnabled}
+          onClick={() => void cleanHere()}
         >
           <ScanLine size={19} aria-hidden="true" />
         </button>
@@ -167,6 +162,8 @@ export function RecoveryDialog({ drive }: { drive: Drive }) {
   );
 }
 
+const quietTasks: ReadonlySet<TaskNotice> = new Set(['settling', 'locating', 'dryingStop']);
+
 export function DriveMessages({ drive }: { drive: Drive }) {
   const {
     messages,
@@ -182,6 +179,8 @@ export function DriveMessages({ drive }: { drive: Drive }) {
     navBlocked,
     state,
     armReason,
+    taskNotice,
+    stopDryingAndLeave,
   } = drive;
   return (
     <div className="drive-console-copy">
@@ -205,6 +204,16 @@ export function DriveMessages({ drive }: { drive: Drive }) {
           {leaveNotice === 'leaveRefused' && leaveReason ? t(leaveReason) : messages[leaveNotice]}
         </p>
       )}
+      {taskNotice && (
+        <p className="drive-target-status" role={quietTasks.has(taskNotice) ? 'status' : 'alert'}>
+          {messages[taskNotice]}
+        </p>
+      )}
+      {taskNotice === 'dryingAsk' && (
+        <button type="button" className="secondary-button" onClick={() => void stopDryingAndLeave()}>
+          {messages.dryingLeave}
+        </button>
+      )}
       {navigationStatus && (
         <p
           className="drive-target-status"
@@ -219,7 +228,7 @@ export function DriveMessages({ drive }: { drive: Drive }) {
           {messages.arrived}
         </p>
       )}
-      {!navBlocked && (
+      {!navBlocked && taskNotice !== 'dryingAsk' && (
         <p className="drive-status" data-state={state} role={state === 'uncertain' ? 'alert' : 'status'}>
           <i aria-hidden="true" />
           {state === 'blocked' && armReason ? t(armReason) : messages[state]}
@@ -246,8 +255,10 @@ export function DrivePad({ drive }: { drive: Drive }) {
     picking,
     navBlocked,
     motionBusy,
+    leaving,
     state,
     current,
+    letGo,
     canStopNavigation,
     navigation,
   } = drive;
@@ -260,7 +271,8 @@ export function DrivePad({ drive }: { drive: Drive }) {
       role="group"
       aria-label={messages.title}
       onBlur={event => {
-        if (!event.currentTarget.contains(event.relatedTarget)) stop();
+        // A robot at rest goes on cleaning; one that moves needs the arrows under the finger.
+        if (current.current?.input !== undefined && !event.currentTarget.contains(event.relatedTarget)) stop();
       }}
       onKeyDown={event => {
         const direction = driveKeys.get(event.key);
@@ -289,7 +301,7 @@ export function DrivePad({ drive }: { drive: Drive }) {
             !available ||
             picking ||
             navBlocked ||
-            motionBusy ||
+            (motionBusy && !(leaving && direction === 'forward')) ||
             state === 'uncertain' ||
             (direction === 'reverse' && !reverseAvailable)
           }
@@ -300,15 +312,9 @@ export function DrivePad({ drive }: { drive: Drive }) {
             event.currentTarget.setPointerCapture(event.pointerId);
             void start(direction, `pointer:${event.pointerId}`);
           }}
-          onPointerUp={event => {
-            if (current.current?.input === `pointer:${event.pointerId}`) stop();
-          }}
-          onPointerCancel={event => {
-            if (current.current?.input === `pointer:${event.pointerId}`) stop();
-          }}
-          onLostPointerCapture={event => {
-            if (current.current?.input === `pointer:${event.pointerId}`) stop();
-          }}
+          onPointerUp={event => letGo(`pointer:${event.pointerId}`)}
+          onPointerCancel={event => letGo(`pointer:${event.pointerId}`)}
+          onLostPointerCapture={event => letGo(`pointer:${event.pointerId}`)}
           onContextMenu={event => event.preventDefault()}
         >
           <Icon size={21} aria-hidden="true" />

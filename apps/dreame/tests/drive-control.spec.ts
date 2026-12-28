@@ -80,7 +80,9 @@ test('manual drive owns initial focus on every opening, without issuing a motion
   }
 });
 
-test('qualified reverse uses the down arrow and the pointer, then sends stop on release', async ({ page }) => {
+test('qualified reverse uses the down arrow and the pointer, rests on release and stops on request', async ({
+  page,
+}) => {
   await mockBridge(page, { phase: 'idle' });
   const actions: string[] = [];
   await page.route('**/api/v1/drive', route => {
@@ -107,15 +109,66 @@ test('qualified reverse uses the down arrow and the pointer, then sends stop on 
   await page.keyboard.down('ArrowDown');
   await expect(dialog.locator('.drive-status')).toHaveText('Sending direction…');
   await page.keyboard.up('ArrowDown');
-  await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
-  expect(actions.filter(action => action !== 'hold')).toEqual(['arm', 'stop']);
+  await expect(dialog.locator('.drive-status')).toContainText('Standing still.');
 
+  // The same lease goes on: no second arm, and no stop between the two movements.
   await dialog.getByRole('button', { name: 'Reverse' }).hover();
   await page.mouse.down();
   await expect(dialog.locator('.drive-status')).toHaveText('Sending direction…');
   await page.mouse.up();
+  await expect(dialog.locator('.drive-status')).toContainText('Standing still.');
+  await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
   await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
-  expect(actions.filter(action => action !== 'hold')).toEqual(['arm', 'stop', 'arm', 'stop']);
+  expect(actions.filter(action => action !== 'hold' && action !== 'rest')).toEqual(['arm', 'stop']);
+  expect(actions.at(-1)).toBe('stop');
+});
+
+test('a short touch is one gentle step, a long press goes on at full speed, and rest ends by itself', async ({
+  page,
+}) => {
+  await page.clock.install();
+  await mockBridge(page, { phase: 'idle' });
+  const sent: string[] = [];
+  let armed!: () => void;
+  const arming = new Promise<void>(resolve => {
+    armed = resolve;
+  });
+  await page.route('**/api/v1/drive', async route => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: { available: true, reverseAvailable: true, stopUncertain: false } });
+    const { action, direction, pace } = route.request().postDataJSON();
+    const name = action === 'hold' ? `${direction}:${pace}` : action;
+    if (sent.at(-1) !== name) sent.push(name);
+    if (action === 'arm') await arming;
+    return route.fulfill({
+      json:
+        action === 'arm'
+          ? { lease: 'fixture' }
+          : action === 'stop'
+            ? { state: 'stopAcknowledged' }
+            : { accepted: true },
+    });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
+  // Released before the permission arrived: the touch is still carried out, once.
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(() => sent).toEqual(['arm']);
+  armed();
+  await expect.poll(() => sent).toEqual(['arm', 'left:gentle', 'rest']);
+  await expect(dialog.locator('.drive-status')).toContainText('Standing still.');
+
+  await page.keyboard.down('ArrowUp');
+  await expect.poll(() => sent.includes('forward:full')).toBe(true);
+  await page.keyboard.up('ArrowUp');
+  await expect(dialog.locator('.drive-status')).toContainText('Standing still.');
+  expect(sent).toEqual(['arm', 'left:gentle', 'rest', 'forward:gentle', 'forward:full', 'rest']);
+
+  await page.clock.fastForward(21_000);
+  await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
+  expect(sent.at(-1)).toBe('stop');
 });
 
 test('reverse is disabled by default and never sends a turn-around command', async ({ page }) => {
@@ -186,6 +239,8 @@ test('direction switches on one lease even while the previous heartbeat is in fl
     await page.keyboard.up('ArrowRight');
     await expect.poll(() => actions.includes('hold:reverse')).toBe(true);
     await page.keyboard.up('ArrowDown');
+    await expect.poll(() => actions.includes('rest')).toBe(true);
+    await page.keyboard.press('Space');
     await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
     expect(actions.filter(action => action === 'stop')).toHaveLength(1);
     expect(actions.at(-1)).toBe('stop');
@@ -230,6 +285,7 @@ for (const stopState of ['stopAcknowledged', 'uncertain']) {
     await page.keyboard.down('ArrowLeft');
     await expect(dialog.locator('.drive-status')).toHaveText('Sending direction…');
     await page.keyboard.up('ArrowLeft');
+    await page.keyboard.press('Space');
     await expect.poll(() => stopRequested).toBe(true);
     await page.keyboard.down('ArrowRight');
     expect(arms).toBe(1);
@@ -280,6 +336,7 @@ test('releasing during arm serializes cleanup before a new direction, even acros
     await page.keyboard.down('ArrowUp');
     await expect.poll(() => actions).toEqual(['arm']);
     await page.keyboard.up('ArrowUp');
+    await page.keyboard.press('Space');
     await expect(dialog.locator('.drive-status')).toHaveText('Waiting for stop acknowledgement…');
     await dialog.getByRole('button', { name: 'Close' }).click();
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -293,7 +350,7 @@ test('releasing during arm serializes cleanup before a new direction, even acros
     expect(actions.slice(0, 4)).toEqual(['arm', 'stop', 'arm', 'hold:right']);
     expect(actions).not.toContain('hold:forward');
     await page.keyboard.up('ArrowRight');
-    await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
+    await expect(dialog.locator('.drive-status')).toContainText('Standing still.');
   } finally {
     armReply();
     stopReply();
@@ -399,10 +456,65 @@ test('manual drive offers the same direct exit from the dock and no point picker
   await dialog.getByRole('button', { name: 'Leave the dock', exact: true }).click();
   await expect(dialog.getByText('Choose a clear point outside the dock')).toHaveCount(0);
   await expect(dialog.locator('.drive-target-status')).toContainText('The robot is leaving the dock');
-  // The robot moves by itself meanwhile: no steering until it is out and at rest.
-  await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
+  // The robot moves by itself meanwhile: no steering until it is out. Forward can already wait for it.
+  await expect(dialog.getByRole('button', { name: 'Turn left', exact: true })).toBeDisabled();
   expect(posts).toEqual([{ action: 'leaveDock', device: device.id }]);
   expect(commands).toEqual([]);
+});
+
+test('the forward arrow takes the robot out of the dock, and drives on while it is held', async ({ page }) => {
+  const { posts, publish } = await dockedRobot(page, {
+    post: body => {
+      const { action } = body as { action: string };
+      return {
+        json:
+          action === 'leaveDock'
+            ? { state: 'leaveDockAcknowledged' }
+            : action === 'arm'
+              ? { lease: 'fixture' }
+              : action === 'stop'
+                ? { state: 'stopAcknowledged' }
+                : { accepted: true },
+      };
+    },
+  });
+  const actions = () => posts.map(body => (body as { action: string }).action);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await expect(dialog.getByRole('button', { name: 'Leave the dock', exact: true })).toBeEnabled();
+  // A turn on the dock says what to do and sends nothing.
+  await page.keyboard.press('ArrowLeft');
+  await expect(dialog.locator('.drive-status')).toHaveText('The robot must be idle and off its dock.');
+  expect(posts).toEqual([]);
+  await dialog.getByRole('button', { name: 'Forward', exact: true }).hover();
+  await page.mouse.down();
+  await expect(dialog.locator('.drive-target-status')).toContainText('The robot is leaving the dock');
+  expect(actions()).toEqual(['leaveDock']);
+  await publish({ phase: 'idle' });
+  await expect.poll(actions).toContain('hold');
+  expect(actions().slice(0, 3)).toEqual(['leaveDock', 'arm', 'hold']);
+  await page.mouse.up();
+  await expect(dialog.locator('.drive-status')).toContainText('Standing still.');
+});
+
+test('forward on a dock that dries the mop pads asks before it ends the drying', async ({ page }) => {
+  const { commands, posts, publish } = await dockedRobot(page, {
+    post: () => ({ json: { state: 'leaveDockAcknowledged' } }),
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await publish({ phase: 'stationBusy', stationStatus: 'stationDrying', station: ['stopDry'] });
+  await expect(dialog.getByRole('button', { name: 'Leave the dock', exact: true })).toHaveCount(0);
+  await page.keyboard.press('ArrowUp');
+  await expect(dialog.getByText('The dock is drying the mop pads')).toBeVisible();
+  expect(commands).toEqual([]);
+  await dialog.getByRole('button', { name: 'Stop drying and leave' }).click();
+  await expect.poll(() => commands).toEqual(['stopDry']);
+  expect(posts).toEqual([]);
+  await publish({ phase: 'docked' });
+  await expect.poll(() => posts).toEqual([{ action: 'leaveDock', device: device.id }]);
 });
 
 test('a refused exit names the cause when the service knows it, and an unconfirmed stop keeps the interlock message', async ({
@@ -473,6 +585,7 @@ test('a coordinated robot accepts keyboard and pointer holds after leaving its d
         case 'arm':
           return { json: { lease: 'drive-lease' } };
         case 'hold':
+        case 'rest':
           return { json: { accepted: true } };
         default:
           return { json: { state: 'stopAcknowledged' } };
@@ -488,12 +601,15 @@ test('a coordinated robot accepts keyboard and pointer holds after leaving its d
   await page.keyboard.down('ArrowUp');
   await expect.poll(() => posts).toContainEqual(expect.objectContaining({ action: 'hold', direction: 'forward' }));
   await page.keyboard.up('ArrowUp');
-  await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
+  await expect(dialog.locator('.drive-status')).toContainText('Standing still.');
   await dialog.getByRole('button', { name: 'Turn left' }).hover();
   await page.mouse.down();
   await expect.poll(() => posts).toContainEqual(expect.objectContaining({ action: 'hold', direction: 'left' }));
   await page.mouse.up();
-  await expect.poll(() => posts.filter(body => (body as { action: string }).action === 'stop')).toHaveLength(2);
+  await expect(dialog.locator('.drive-status')).toContainText('Standing still.');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect.poll(() => posts.at(-1)).toEqual({ action: 'stop', lease: 'drive-lease' });
+  expect(posts.filter(body => ['arm', 'stop'].includes((body as { action: string }).action))).toHaveLength(2);
 });
 
 test('manual-drive home tool sends the existing dock command without a map and can stop a return', async ({ page }) => {
@@ -585,7 +701,7 @@ test('the new driving console follows the selected palette, including held and s
       } finally {
         await page.keyboard.up('ArrowUp');
       }
-      await expect(dialog.locator('.drive-status')).toHaveText('The stop command was acknowledged.');
+      await expect(dialog.locator('.drive-status')).toContainText('Standing still.');
       await expect(forward).not.toHaveAttribute('data-held', 'true');
       await dialog.getByRole('button', { name: 'Close', exact: true }).click();
       await expect(dialog).toHaveCount(0);

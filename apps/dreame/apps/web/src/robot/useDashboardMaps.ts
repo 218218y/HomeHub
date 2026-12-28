@@ -117,6 +117,18 @@ function usePlanFloor(view: string, active: string | undefined) {
   return active ?? (last?.view === view ? last.id : undefined);
 }
 
+/** Asks the robot itself for its map and its position. */
+export function requestMap(snapshot: Snapshot, csrf: string, signal?: AbortSignal) {
+  return read(
+    runtimePath(`/devices/${encodeURIComponent(snapshot.device?.id ?? '')}/map-refresh`, snapshot),
+    value => (typeof value === 'object' && value && 'status' in value ? value.status : undefined),
+    'POST',
+    {},
+    csrf,
+    signal,
+  );
+}
+
 /** Asks the robot for its map now, when the person requests it. */
 export function useMapRefresh(input: {
   snapshot: Snapshot;
@@ -134,13 +146,7 @@ export function useMapRefresh(input: {
     setRefreshing(true);
     try {
       setNotice();
-      const status = await read(
-        runtimePath(`/devices/${encodeURIComponent(deviceId)}/map-refresh`, snapshot),
-        value => (typeof value === 'object' && value && 'status' in value ? value.status : undefined),
-        'POST',
-        {},
-        csrf,
-      );
+      const status = await requestMap(snapshot, csrf);
       if (!isCurrent()) return;
       reload();
       if (status === 'confirmed') setNotice('mapRefreshConfirmed');
