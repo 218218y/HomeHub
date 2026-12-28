@@ -12,6 +12,7 @@ import sys
 from contextlib import suppress
 from contextvars import ContextVar
 from time import monotonic
+from traceback import walk_tb
 from uuid import uuid4
 
 HEADER = "x-homehub-request"
@@ -26,7 +27,7 @@ def route_name(path):
     return ("/" + "/".join(word if not word or _WORD.fullmatch(word) else ":id" for word in words))[:100]
 
 
-def log_activity(action, code, *, level="info", request=None, run=None, ms=None):
+def log_activity(action, code, *, level="info", request=None, run=None, ms=None, where=None):
     if os.environ.get("HOMEHUB_LOG") != "1" or sys.stdout is None:
         return
     fields = {
@@ -36,6 +37,7 @@ def log_activity(action, code, *, level="info", request=None, run=None, ms=None)
         "request": request or _current.get(),
         "run": run,
         "ms": ms,
+        "where": where,
     }
     line = json.dumps({name: value for name, value in fields.items() if value is not None})
     # The log is never a reason to stop: without a reader the line is lost.
@@ -79,13 +81,31 @@ class RequestLog:
             )
 
 
+def _kind(error):
+    # Windows tells a busy file from a refused socket by number only; the class is the same.
+    number = getattr(error, "winerror", None) or error.errno if isinstance(error, OSError) else None
+    name = re.sub(r"[^A-Za-z0-9]", "", type(error).__name__)[:50]
+    return f"{name}.{number}" if isinstance(number, int) and number > 0 else name
+
+
+def _where(error):
+    """The deepest line outside the standard library: names of code only, never a value."""
+    found = None
+    for frame, line in walk_tb(error.__traceback__):
+        module = frame.f_globals.get("__name__") or ""
+        if module.partition(".")[0] not in sys.stdlib_module_names:
+            found = f"{module}.{frame.f_code.co_name}:{line}"
+    return found and re.sub(r"[^A-Za-z0-9._:]", "_", found)[-100:].lstrip("._0123456789")
+
+
 class _ActivityHandler(logging.Handler):
     def emit(self, record):
-        kind = record.exc_info[0].__name__ if record.exc_info and record.exc_info[0] else record.levelname.lower()
+        error = record.exc_info[1] if record.exc_info else None
         log_activity(
-            "log." + re.sub(r"[^A-Za-z0-9._-]", "_", record.name)[:80],
-            re.sub(r"[^A-Za-z0-9]", "", kind)[:60],
+            getattr(record, "activity", None) or "log." + re.sub(r"[^A-Za-z0-9._-]", "_", record.name)[:80],
+            _kind(error) if error else record.levelname.lower(),
             level="error" if record.levelno >= logging.ERROR else "warn",
+            where=_where(error) if error else None,
         )
 
 

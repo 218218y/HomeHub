@@ -44,7 +44,9 @@ test('a line keeps fixed names, codes and identifiers and drops every other fiel
     }),
     { ...entry, request, run: '6f9619ff8b864d01b42d00cf4fc964ff', ms: 12 },
   );
-  assert.deepEqual(parseActivity({ ...entry, request: 'my name', run: 7, ms: -1 }), entry);
+  assert.deepEqual(parseActivity({ ...entry, request: 'my name', run: 7, ms: -1, where: 'C:/Users/me/a.py:4' }), entry);
+  const where = 'local_home.json_files.read:28';
+  assert.deepEqual(parseActivity({ ...entry, where }), { ...entry, where });
 });
 
 test('free text cannot enter the log through any field or a damaged line', () => {

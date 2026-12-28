@@ -8,6 +8,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from local_home import json_files
 from local_home.request_log import RequestLog, _ActivityHandler, log_activity, route_name
 
 REQUEST = "0123456789abcdef0123456789abcdef"
@@ -93,7 +94,31 @@ class RequestLogTests(unittest.TestCase):
                     logger.exception("device %s", "bedroom")
         finally:
             logger.removeHandler(handler)
-        self.assertEqual(lines(output), [{"level": "error", "action": "log.homehub.fixture", "code": "TimeoutError"}])
+        [entry] = lines(output)
+        self.assertRegex(entry.pop("where"), r"test_request_log\.test_library_failure_is_logged_by_kind_\w+:\d+$")
+        self.assertEqual(entry, {"level": "error", "action": "log.homehub.fixture", "code": "TimeoutError"})
+
+    def test_busy_file_is_logged_with_its_number_and_the_line_that_met_it(self):
+        output, logger = io.StringIO(), logging.getLogger("homehub.busy")
+        logger.propagate = False
+        handler = _ActivityHandler(logging.WARNING)
+        logger.addHandler(handler)
+        try:
+            with (
+                redirect_stdout(output),
+                patch.object(json_files, "RETRY_AFTER", ()),
+                patch.object(Path, "open", side_effect=PermissionError(13, "in use", "C:/Users/private")),
+            ):
+                try:
+                    json_files.read_json(Path("private.json"), None)
+                except PermissionError:
+                    logger.exception("failed", extra={"activity": "worker:scheduler"})
+        finally:
+            logger.removeHandler(handler)
+        [entry] = lines(output)
+        self.assertRegex(entry.pop("where"), r"^local_home\.json_files\.read:\d+$")
+        self.assertEqual(entry, {"level": "error", "action": "worker:scheduler", "code": "PermissionError.13"})
+        self.assertNotIn("private", output.getvalue())
 
     def test_closed_reader_does_not_stop_the_application(self):
         class Closed(io.StringIO):
