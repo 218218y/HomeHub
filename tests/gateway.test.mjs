@@ -1126,6 +1126,7 @@ test('Cloud build contains only public assets and rejects unsafe configuration w
     (await fs.readdir(output)).sort(),
     [
       '_headers',
+      'connection-paths.js',
       'favicon.svg',
       'heebo-hebrew.woff2',
       'heebo-latin.woff2',
@@ -1296,7 +1297,7 @@ test('Cloud framing is opt-in, bound to one sibling origin and does not authoriz
   assert.equal((await send('/apps/climate/', { ...entry, Cookie })).code, 403);
 });
 
-// Runs the exact cloud-web/site.js with a fake DOM, fake timers, fake fetch and fake permissions.
+// Runs the exact modules of cloud-web with a fake DOM, fake timers, fake fetch and fake permissions.
 // `queued` preloads probe replies per path ('ok', an HTTP status, or a reply function) for a page
 // that connects by itself while it loads.
 async function loadCloudSite({
@@ -1314,7 +1315,15 @@ async function loadCloudSite({
     remote: 'https://remote.example.test:38739',
   },
 } = {}) {
-  const code = await fs.readFile(new URL('../cloud-web/site.js', import.meta.url), 'utf8');
+  const modules = await Promise.all(
+    ['connection-paths.js', 'site.js'].map(name =>
+      fs.readFile(new URL('../cloud-web/' + name, import.meta.url), 'utf8'),
+    ),
+  );
+  // One script in place of the modules: what they import from each other is already in its scope.
+  const code = modules
+    .map(module => module.replace(/^import (?:\{[^}]*\}) from '[^']*';$/gm, '').replace(/^export /gm, ''))
+    .join('\n');
   const timers = new Map();
   let nextTimer = 0;
   const calls = [];
@@ -1505,7 +1514,7 @@ async function loadCloudSite({
             : async () => ({ status: item, ok: false, json: async () => ({}) }),
       );
   }
-  runInNewContext(code.replace(/^import .* from '\.\/(?:site-config|remote-desktop)\.js';$/gm, ''), {
+  runInNewContext(code, {
     cloudOrigin: 'https://homehub.example.test',
     gateways: Object.freeze(gateways),
     localHome,
@@ -1532,6 +1541,7 @@ async function loadCloudSite({
       permissions: {
         query: async ({ name }) => {
           if (!(name in permissions)) throw new TypeError('unknown permission');
+          await env.permissionGate?.promise;
           return { state: permissions[name] };
         },
       },
@@ -2022,6 +2032,41 @@ test('Cloud site waits for a home that answered before and connects by itself on
   first.elements.connect.click();
   await first.settle();
   assert.deepEqual(first.delays(), []);
+  // A question that nobody waits for any more is withdrawn: by a click, and when the page is left.
+  const left = await loadCloudSite(android);
+  const withdrawn = [];
+  const ask = async start => {
+    const question = left.pending();
+    left.replies.remote.push(question.reply);
+    await start();
+    withdrawn.push(left.calls.at(-1).options.signal);
+    assert.equal(withdrawn.at(-1).aborted, false);
+  };
+  await ask(() => left.fire(5000));
+  left.window.listeners.pagehide({ persisted: true });
+  await left.settle();
+  assert.equal(withdrawn[0].aborted, true);
+  assert.deepEqual(left.delays(), [], 'a page that was left asks nothing');
+  await ask(async () => {
+    left.window.listeners.pageshow({ persisted: true });
+    left.document.listeners.visibilitychange();
+    await left.settle();
+  });
+  assert.equal(left.calls.length, 3, 'a page that is shown again asks once');
+  left.replies.remote.push(left.pending().reply);
+  left.elements.connect.click();
+  await left.settle();
+  assert.equal(withdrawn[1].aborted, true);
+  assert.deepEqual(left.probes().slice(3).sort(), ['local', 'remote'], 'a click asks along both paths');
+  assert.deepEqual(left.delays(), [6000], 'only the attempt of the click is under way');
+  // A permission answer that arrives after the page stopped waiting starts no question.
+  const slow = await loadCloudSite(android);
+  slow.permissionGate = Promise.withResolvers();
+  await slow.fire(5000);
+  slow.window.listeners.pagehide({ persisted: true });
+  slow.permissionGate.resolve();
+  await slow.settle();
+  assert.equal(slow.calls.length, 1);
   // Other systems have no such application to open, and still wait.
   const computer = await loadCloudSite({ ...android, userAgent: undefined });
   assert.equal(computer.elements['tailscale-help'].hidden, true);
@@ -3671,7 +3716,7 @@ test('Cloud artifact verifies actual navigation paths, manifest icons and genera
     verifyCloudArtifact(output, { ...origins, gateways: { local: origins.gateways.local } }),
     /configuration mismatch/,
   );
-  assert.equal(Object.keys(receipt).length, 12);
+  assert.equal(Object.keys(receipt).length, 13);
   const edits = [
     ['index.html', bytes => bytes.toString().replace('/site.js', '/missing.js'), /public path/],
     [
@@ -3691,6 +3736,12 @@ test('Cloud artifact verifies actual navigation paths, manifest icons and genera
     ['site-config.js', bytes => bytes.toString().replace('38739', '38740'), /configuration mismatch/],
     ['_headers', bytes => bytes.toString().replace('frame-ancestors', 'unsafe-ancestors'), /configuration mismatch/],
     ['site.js', bytes => bytes.toString().replace('./site-config.js', './missing.js'), /configuration import/],
+    ['site.js', bytes => bytes.toString().replace('./connection-paths.js', './missing.js'), /configuration import/],
+    [
+      'connection-paths.js',
+      bytes => bytes.toString().replace('./site-config.js', './missing.js'),
+      /configuration import/,
+    ],
   ];
   for (const [name, edit, error] of edits) {
     const file = join(output, name);

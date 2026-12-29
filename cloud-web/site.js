@@ -1,12 +1,31 @@
-import { cloudOrigin, gateways, preferredOrder, localHome } from './site-config.js';
+import { cloudOrigin, gateways, localHome } from './site-config.js';
+import {
+  addressOf,
+  applicable,
+  connectsWithoutClick,
+  isFailure,
+  keepPreference,
+  order,
+  other,
+  paths,
+  permission,
+  preference,
+  probe,
+  probeTimeout,
+  promptTimeout,
+  readMemory,
+  remember,
+  rememberConnection,
+  siteOrder,
+  storageWorks,
+  succeeded,
+} from './connection-paths.js';
 import { connectionLink, deviceKind, isUserName } from './remote-desktop.js';
-/** @typedef {import('./site-config.js').Path} Path */
-/** @typedef {'auto' | 'remote-first' | 'local-first' | Path} Via */
-/** @typedef {'network' | 'timeout' | 'refused' | 'unexpected' | 'denied' | 'notReady'} Failure */
-/** @typedef {{ result?: 'ok' | Failure, at?: number, okAt?: number | undefined }} PathRecord */
-/** @typedef {Partial<Record<Path, PathRecord>>} Memory */
-/** @typedef {Partial<Record<Path, 'ok' | Failure>>} Results */
-/** @typedef {PermissionState | 'unsupported'} Permission */
+/** @typedef {import('./connection-paths.js').Path} Path */
+/** @typedef {import('./connection-paths.js').Via} Via */
+/** @typedef {import('./connection-paths.js').Failure} Failure */
+/** @typedef {import('./connection-paths.js').Results} Results */
+/** @typedef {import('./connection-paths.js').Permission} Permission */
 /** @typedef {ReturnType<typeof setTimeout> | undefined} Timer */
 /**
  * One attempt to connect, from the first probe until it is replaced or fails.
@@ -67,21 +86,10 @@ const bannerText = $('#lost-text');
 const bannerReconnect = $('#lost-reconnect');
 const bannerSwitch = $('#lost-switch');
 
-const paths = /** @type {Path[]} */ (['local', 'remote']).filter(path => typeof gateways[path] === 'string');
-/** @param {Path} path */
-const addressOf = path => gateways[path] ?? '';
-// The site's own order; a path the configuration did not order still comes last.
-/** @type {Path[]} */
-const siteOrder = [...new Set([...(Array.isArray(preferredOrder) ? preferredOrder : []), ...paths])].filter(path =>
-  paths.includes(path),
-);
 const short = { local: 'מקומי', remote: 'מרחוק' };
 const named = { local: 'החיבור המקומי', remote: 'החיבור מרחוק' };
 const switchTo = { local: 'מעבר לחיבור המקומי', remote: 'מעבר לחיבור מרחוק' };
 const firstLabel = { local: 'מקומי קודם', remote: 'מרחוק קודם' };
-// A short probe when no permission prompt can be pending; a prompt waits for the user.
-const probeTimeout = { local: 1500, remote: 6000 };
-const promptTimeout = 60000;
 // How long an answer of another path waits for a preferred one that has not answered yet.
 const preferenceGrace = 1500;
 const watchTimeout = 6000;
@@ -93,13 +101,6 @@ const collapseDelay = 4000;
 const waitInterval = 5000;
 const longWaitInterval = 30000;
 const waitsBeforeLong = 24;
-// A path refused by its gateway (this device is not allowed there) is not tried by itself for a day.
-const refusalMemory = 86400000;
-// The first name this browser knows decides; local is usually loopback, remote a private address.
-const permissionNames = {
-  local: ['loopback-network', 'local-network-access'],
-  remote: ['local-network', 'local-network-access'],
-};
 /** @type {Record<Path, Record<Failure, string>>} */
 const advice = {
   local: {
@@ -119,196 +120,19 @@ const advice = {
     notReady: 'המחשב בבית ענה, אבל ממשק HomeHub לא נטען בזמן.',
   },
 };
-/** @type {Set<unknown>} */
-const failures = new Set(['network', 'timeout', 'refused', 'unexpected', 'denied', 'notReady']);
-/** @type {(result: unknown) => result is Failure} */
-const isFailure = result => failures.has(result);
-
-const storage = {
-  /** @param {string} key */
-  get(key) {
-    try {
-      return localStorage.getItem(key);
-    } catch {
-      return null;
-    }
-  },
-  /**
-   * @param {string} key
-   * @param {string} value
-   */
-  set(key, value) {
-    try {
-      localStorage.setItem(key, value);
-      return true;
-    } catch {
-      return false;
-    }
-  },
-};
-// Private browsing or blocked storage: choices last for this visit only, and the menu says so.
-/** @type {boolean} */
-let storageWorks;
-try {
-  localStorage.setItem('homehub.storage-check', '1');
-  localStorage.removeItem('homehub.storage-check');
-  storageWorks = true;
-} catch {
-  storageWorks = false;
-}
-const modes = ['auto', 'remote-first', 'local-first', 'local', 'remote'];
-/** @type {(value: unknown) => value is Via} */
-const isMode = value => modes.some(mode => mode === value);
-/** @param {Via} via */
-const applicable = via =>
-  via === 'auto' ||
-  (paths.length > 1 && (via === 'remote-first' || via === 'local-first')) ||
-  ((via === 'local' || via === 'remote') && paths.includes(via));
-/** @type {Via | null} */
-let override = null;
-/** @type {Via | null} */
-let visitChoice = null;
-try {
-  const requested = new URLSearchParams(location.search).get('via');
-  if (isMode(requested) && applicable(requested)) override = requested;
-} catch {
-  override = null;
-}
 /** @type {Attempt | undefined} */
 let attempt;
 let everConnected = false;
-/** @type {{ timer: Timer, look: () => void } | undefined} */
+/**
+ * The wait for a home that did not answer. `look` asks now, and `rest` withdraws what was asked and asks nothing more
+ * until the next `look`.
+ * @type {{ look: () => void, rest: () => void } | undefined}
+ */
 let waiting;
 /** @type {Timer} */
 let collapseTimer;
 /** @type {Timer} */
 let noteTimer;
-
-const preference = () => {
-  if (override) return override;
-  const stored = visitChoice ?? storage.get('homehub.via');
-  return isMode(stored) && applicable(stored) ? stored : 'auto';
-};
-/**
- * The paths to try, in order: one path for a fixed choice, otherwise both with the chosen one first.
- * @param {Via} via
- * @returns {Path[]}
- */
-function order(via) {
-  if (via === 'local' || via === 'remote') return [via];
-  const first = via === 'local-first' ? 'local' : via === 'remote-first' ? 'remote' : siteOrder[0];
-  return [...(first ? [first] : []), ...siteOrder.filter(path => path !== first)];
-}
-/** @param {Path | undefined} path */
-const other = path => paths.find(item => item !== path);
-
-/**
- * homehub.paths: what happened on each path in this browser, without personal data. `result` and
- * `at` are the last probe result and its time; `okAt` is when the path last connected.
- */
-function readMemory() {
-  let saved;
-  try {
-    saved = JSON.parse(storage.get('homehub.paths') ?? 'null');
-  } catch {
-    saved = null;
-  }
-  /** @type {Memory} */
-  const memory = {};
-  for (const path of paths) {
-    const entry = saved?.[path];
-    if (!entry || typeof entry !== 'object') continue;
-    const known = (entry.result === 'ok' || isFailure(entry.result)) && Number.isFinite(entry.at);
-    memory[path] = {
-      ...(known && { result: entry.result, at: entry.at }),
-      ...(Number.isFinite(entry.okAt) && { okAt: entry.okAt }),
-    };
-  }
-  return memory;
-}
-/**
- * @param {Path} path
- * @param {'ok' | Failure} result
- */
-function remember(path, result, connectedNow = false) {
-  if (!paths.includes(path) || (result !== 'ok' && !isFailure(result))) return;
-  const memory = readMemory();
-  const now = Date.now();
-  memory[path] = { result, at: now, okAt: connectedNow ? now : memory[path]?.okAt };
-  storage.set('homehub.paths', JSON.stringify(memory));
-}
-// homehub.connectedOnce predates the per-path memory and still names a path that connected here.
-/** @type {(path: Path, memory: Memory) => boolean} */
-const succeeded = (path, memory) => memory[path]?.okAt !== undefined || storage.get('homehub.connectedOnce') === path;
-
-/**
- * @param {Path} path
- * @returns {Promise<Permission>}
- */
-async function permission(path) {
-  for (const name of permissionNames[path]) {
-    try {
-      return (await navigator.permissions.query({ name: /** @type {PermissionName} */ (name) })).state;
-    } catch {
-      /* Not known to this browser. */
-    }
-  }
-  return 'unsupported';
-}
-
-/**
- * Without a click the site never opens a permission prompt, never retries a path whose gateway
- * refused this device in the last day, and skips a path that never connected here and could not
- * be reached the last time (for example a tablet where the local name does not exist). A blocked
- * ('denied') path is still probed: it fails at once and its explanation is shown if nothing connects.
- * @param {Path} path
- * @param {Permission | undefined} state
- * @param {Memory} memory
- */
-function connectsWithoutClick(path, state, memory) {
-  if (state === 'prompt') return false;
-  const entry = memory[path];
-  if (entry?.result === 'refused' && Date.now() - (entry.at ?? 0) < refusalMemory) return false;
-  if (!succeeded(path, memory) && (entry?.result === 'network' || entry?.result === 'timeout')) return false;
-  return true;
-}
-
-/**
- * GET /homehub-probe without credentials: proves the gateway answers this site on this path.
- * @param {Path} path
- * @param {number} timeout
- * @param {AbortSignal} signal
- * @returns {Promise<'ok' | Failure | 'cancelled'>}
- */
-async function probe(path, timeout, signal) {
-  const controller = new AbortController();
-  let expired = false;
-  const timer = setTimeout(() => {
-    expired = true;
-    controller.abort();
-  }, timeout);
-  const abort = () => controller.abort();
-  signal.addEventListener('abort', abort);
-  try {
-    const response = await fetch(addressOf(path) + '/homehub-probe', {
-      mode: 'cors',
-      credentials: 'omit',
-      cache: 'no-store',
-      redirect: 'error',
-      referrerPolicy: 'origin',
-      signal: controller.signal,
-    });
-    if (response.status === 403) return 'refused';
-    if (!response.ok) return 'unexpected';
-    const body = await response.json();
-    return body?.homehub === 1 && body.path === path ? 'ok' : 'unexpected';
-  } catch {
-    return signal.aborted ? 'cancelled' : expired ? 'timeout' : 'network';
-  } finally {
-    clearTimeout(timer);
-    signal.removeEventListener('abort', abort);
-  }
-}
 
 /** @param {HTMLElement} next */
 function replaceFrame(next) {
@@ -468,7 +292,7 @@ function stop(current, message, results) {
 }
 
 function stopWaiting() {
-  clearTimeout(waiting?.timer);
+  waiting?.rest();
   waiting = undefined;
 }
 
@@ -484,26 +308,35 @@ function waitForHome(list, results) {
   const missing = list.filter(path => unreachable(results[path]) && succeeded(path, memory));
   if (!missing.length) return;
   let looks = 0;
-  let looking = false;
-  const look = async () => {
-    if (waiting !== current || looking || document.visibilityState === 'hidden') return;
-    looking = true;
-    clearTimeout(current.timer);
+  /** @type {AbortController | undefined} */
+  let round;
+  /** @type {Timer} */
+  let timer = setTimeout(look, waitInterval);
+  async function look() {
+    if (round || document.visibilityState === 'hidden') return;
+    const { signal } = (round = new AbortController());
+    clearTimeout(timer);
     const answers = await Promise.all(
       missing.map(
         async path =>
           (await permission(path)) !== 'prompt' &&
-          (await probe(path, probeTimeout[path], new AbortController().signal)) === 'ok',
+          !signal.aborted &&
+          (await probe(path, probeTimeout[path], signal)) === 'ok',
       ),
     );
-    looking = false;
-    if (waiting !== current) return;
+    if (signal.aborted) return;
+    round = undefined;
     if (answers.includes(true)) return void start({ list, gesture: false, initial: !everConnected });
-    current.timer = setTimeout(look, ++looks < waitsBeforeLong ? waitInterval : longWaitInterval);
+    timer = setTimeout(look, ++looks < waitsBeforeLong ? waitInterval : longWaitInterval);
+  }
+  waiting = {
+    look: () => void look(),
+    rest() {
+      clearTimeout(timer);
+      round?.abort();
+      round = undefined;
+    },
   };
-  /** @type {NonNullable<typeof waiting>} */
-  const current = { look: () => void look(), timer: setTimeout(look, waitInterval) };
-  waiting = current;
   say(status.textContent + ' הדף ממשיך לבדוק, ויתחבר מעצמו כשהבית יענה.');
 }
 
@@ -666,8 +499,7 @@ function open(current, path, rest) {
 function connected(current, path) {
   everConnected = true;
   phase('connected');
-  remember(path, 'ok', true);
-  storage.set('homehub.connectedOnce', path);
+  rememberConnection(path);
   badgeLabel.textContent = short[path];
   badge.setAttribute('data-path', path);
   badge.setAttribute('aria-label', 'נתיב החיבור: ' + named[path] + '. אפשרויות חיבור');
@@ -707,14 +539,9 @@ function watch(current, path) {
   current.watch = setTimeout(tick, watchInterval);
 }
 
-/**
- * Saves a choice for this browser; without storage it lasts for this visit.
- * @param {Via} via
- */
+/** @param {Via} via */
 function choosePreference(via) {
-  override = null;
-  if (storage.set('homehub.via', via)) visitChoice = null;
-  else visitChoice = via;
+  keepPreference(via);
   updateChoices();
   showDirect();
 }
@@ -846,7 +673,9 @@ if (location.origin !== cloudOrigin || !paths.length) {
   }
   document.addEventListener('visibilitychange', () => waiting?.look());
   window.addEventListener('online', () => waiting?.look());
+  window.addEventListener('pageshow', () => waiting?.look());
   window.addEventListener('pagehide', () => {
+    waiting?.rest();
     if (attempt && !attempt.ready) stop(attempt, 'החיבור הופסק במעבר מהדף. אפשר להתחבר שוב.');
   });
   // A browser that connected here before connects without a click, along every path that can be

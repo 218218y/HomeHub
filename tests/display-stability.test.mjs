@@ -1420,8 +1420,12 @@ test('Cloud shell full-screen layout is isolated from independently inserted fra
         [await shown('#starting'), await shown('#welcome'), await shown('#connect')],
         [true, false, false],
       );
+      // Held still, because on a busy computer the last tenth of a second passes between two questions.
       await page.evaluate(() => {
-        for (const animation of document.getAnimations()) animation.currentTime = 3900;
+        for (const animation of document.getAnimations()) {
+          animation.pause();
+          animation.currentTime = 3900;
+        }
       });
       assert.deepEqual([await shown('#starting'), await shown('#welcome')], [true, false]);
       await page.evaluate(() => {
@@ -1531,6 +1535,7 @@ test(
         '/': 'index.html',
         '/site.css': 'site.css',
         '/site.js': 'site.js',
+        '/connection-paths.js': 'connection-paths.js',
         '/remote-desktop.js': 'remote-desktop.js',
         '/site-config.js': 'site-config.js',
         '/favicon.svg': 'favicon.svg',
@@ -1701,6 +1706,7 @@ async function openCloudShell(
     '/': 'index.html',
     '/site.css': 'site.css',
     '/site.js': 'site.js',
+    '/connection-paths.js': 'connection-paths.js',
     '/remote-desktop.js': 'remote-desktop.js',
     '/site-config.js': 'site-config.js',
     '/favicon.svg': 'favicon.svg',

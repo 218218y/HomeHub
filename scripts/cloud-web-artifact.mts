@@ -22,7 +22,7 @@ export const cloudAssets = Object.freeze([
   'heebo-hebrew.woff2',
   'heebo-latin.woff2',
 ]);
-export const cloudSources = Object.freeze(['index.html', 'site.css', 'site.js']);
+export const cloudSources = Object.freeze(['index.html', 'site.css', 'site.js', 'connection-paths.js']);
 /** Written once for the site and the gateway page: how to open the screen of the home computer. */
 export const sharedModule = 'remote-desktop.js';
 export const publicFiles = Object.freeze([...cloudSources, ...cloudAssets, sharedModule, 'site-config.js', '_headers']);
@@ -104,7 +104,12 @@ export async function verifyCloudArtifact(folder: string, origins: CloudSite): P
   if (refs.some(ref => !expectedRefs.includes(ref)) || expectedRefs.some(ref => !refs.includes(ref))) {
     throw new Error('Cloud HTML references an unexpected or missing public path');
   }
-  if (!/\bfrom\s+['"]\.\/site-config\.js['"]/.test(text('site.js')))
+  const imports = (name: string, module: string) => text(name).includes(`from './${module}'`);
+  if (
+    !imports('site.js', 'site-config.js') ||
+    !imports('site.js', 'connection-paths.js') ||
+    !imports('connection-paths.js', 'site-config.js')
+  )
     throw new Error('Cloud module configuration import is missing');
   const manifest = JSON.parse(text('homehub.webmanifest'));
   if (
