@@ -2,6 +2,7 @@
 param(
     [string] $SourceDirectory,
     [string] $RuntimeDirectory,
+    [string] $CoveragePath,
     [switch] $Rollback,
     [switch] $TestOnly,
     [switch] $Race,
@@ -10,6 +11,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if ($Race -and (!$TestOnly -or $Rollback)) { throw 'Use -Race with -TestOnly.' }
+if ($CoveragePath -and !$TestOnly) { throw 'Use -CoveragePath with -TestOnly.' }
 if ($BuildOnly -and ($TestOnly -or $Rollback)) { throw 'BuildOnly requires a Camera Device build.' }
 if (!$RuntimeDirectory) { $RuntimeDirectory = Join-Path $PSScriptRoot 'local' }
 $runtime = [IO.Path]::GetFullPath($RuntimeDirectory)
@@ -154,7 +156,7 @@ try {
         $moduleVersion = & go list -mod=readonly -m -f '{{.Version}}' github.com/AlexxIT/go2rtc
         if ($LASTEXITCODE -ne 0 -or $moduleVersion -cne ('v' + $pin.go2rtc)) { throw 'Camera Device go2rtc library does not match the source pin.' }
         if (!$BuildOnly) {
-            $testFlags = @(if ($Race) { '-race' })
+            $testFlags = @(if ($Race) { '-race' }; if ($CoveragePath) { "-coverprofile=$([IO.Path]::GetFullPath($CoveragePath))" })
             & go test @testFlags -mod=readonly -trimpath -buildvcs=false -count=1 ./cmd/... ./internal/...
             if ($LASTEXITCODE -ne 0) { throw 'Camera device tool tests failed.' }
         }

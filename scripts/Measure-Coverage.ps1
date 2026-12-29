@@ -1,6 +1,6 @@
 # Measures which source lines the test suites run. It never blocks a change; see docs/development.md.
 param(
-    [Parameter(Mandatory)][ValidateSet('platform', 'camera', 'python', 'dreame-engine')][string]$Suite,
+    [Parameter(Mandatory)][ValidateSet('platform', 'hub', 'camera', 'python', 'dreame-engine')][string]$Suite,
     [Parameter(Mandatory)][string]$OutputDirectory
 )
 $ErrorActionPreference = 'Stop'
@@ -8,7 +8,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $output = (New-Item -ItemType Directory -Path $OutputDirectory -Force).FullName
 
 switch ($Suite) {
-    { $_ -in 'platform', 'camera' } {
+    { $_ -in 'platform', 'hub', 'camera' } {
         & "$PSScriptRoot/Test.ps1" -Component $Suite -CoveragePath (Join-Path $output "$Suite.lcov")
     }
     'python' {

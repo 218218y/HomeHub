@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [platform, camera, python, dreame-engine]
+        suite: [platform, hub, camera, python, dreame-engine]
     defaults:
       run:
         shell: pwsh
@@ -88,4 +88,6 @@ jobs:
         if: always()
         with:
           name: coverage-${{ matrix.suite }}-${{ github.sha }}
-          path: ${{ runner.temp }}/coverage/*.lcov
+          path: |
+            ${{ runner.temp }}/coverage/*.lcov
+            ${{ runner.temp }}/coverage/*.cover

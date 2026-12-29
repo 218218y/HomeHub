@@ -523,9 +523,14 @@ test('the camera service matches only paths with a remote decision', async () =>
   assert.deepEqual(actions[1].split('|').sort(), listed(cameraDevice));
   assert.deepEqual(recording[1].split('|').sort(), listed('/api/live-recordings/{camera}/'));
 
-  const server = await source('apps/camera/server.mts');
-  for (const [, path] of server.matchAll(/\bpath === '([^']*)'/g))
-    assert.ok(paths.has(path), 'undecided camera path ' + path);
+  // The device routes were compared above; every other module of the service is read here.
+  const modules = (await readdir(join(root, 'apps/camera'))).filter(
+    name => name.endsWith('.mts') && !['device-routes.mts', 'device-recording-routes.mts'].includes(name),
+  );
+  const server = (await Promise.all(modules.map(name => source('apps/camera/' + name)))).join('\n');
+  const fixed = [...server.matchAll(/(?:\bpath(?:name)? === |\bcase )'(\/[^']*)'/g)].map(match => match[1]);
+  assert.ok(fixed.length >= 8, 'the camera routes changed shape');
+  for (const path of fixed) assert.ok(paths.has(path), 'undecided camera path ' + path);
   const expressions = [...server.matchAll(/\/(\^\\\/(?:api|engine)[^\n]*?\$)\/(?=\.|;|\))/g)]
     .map(match => match[1])
     .sort();

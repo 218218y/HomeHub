@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -224,6 +225,7 @@ test(
         HOMEHUB_WEB_TOKEN: secret,
         HOMEHUB_PIPE: pipe,
         HOMEHUB_PREFLIGHT: '',
+        HOMEHUB_STOP_FILE: join(directory, 'stop'),
       },
       stdio: 'ignore',
       windowsHide: true,
@@ -304,6 +306,9 @@ test(
     assert.match(operationFailure({ errorCode: 'diagnosticsUnavailable' }), /לפני ניסיון נוסף/);
     responseUnavailable = false;
     assert.equal((await fetch(origin + '/api/v1/system/status')).status, 200);
+    // The way the Platform ends the service.
+    await writeFile(join(directory, 'stop'), '');
+    assert.deepEqual(await closed, [0, null]);
   },
 );
 

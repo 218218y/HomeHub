@@ -28,7 +28,7 @@ if ($BuildOnly -and ($ReportPath -or !($HubOutputDirectory -or $GatewayOutputDir
 }
 $targets = if ($Component -eq 'all') { $known } else { @($Component.ToLowerInvariant()) }
 if ($ReportPath -and $Component -notin 'platform','camera','lifecycle') { throw 'Select one supported Node test suite for a report.' }
-if ($CoveragePath -and ($ReportPath -or $Component -notin 'platform','camera')) { throw 'Coverage is measured for platform or camera, without a report.' }
+if ($CoveragePath -and ($ReportPath -or $Component -notin 'platform','hub','camera')) { throw 'Coverage is measured for platform, hub or camera, without a report.' }
 $nodeReport = @(if ($ReportPath) { Get-HomeHubTestReporter $ReportPath } elseif ($CoveragePath) { Get-HomeHubCoverageReporter $CoveragePath })
 foreach ($id in $targets) {
     $source = Join-Path $root "apps/$id"
@@ -47,7 +47,7 @@ foreach ($id in $targets) {
                 & $NodeBinary "$root/hub/build.mts" $hubDestination
                 if ($LASTEXITCODE) { throw 'Hub frontend build check failed.' }
                 if ($BuildOnly) { return }
-                & $NodeBinary --test "$root/tests/hub-contracts.test.mjs" "$root/tests/native-shortcuts.test.mjs" "$root/tests/presentation-theme.test.mjs" "$root/tests/presentation-assets.test.mjs"
+                & $NodeBinary --test @nodeReport "$root/tests/hub-contracts.test.mjs" "$root/tests/home-shortcuts.test.mjs" "$root/tests/native-shortcuts.test.mjs" "$root/tests/presentation-theme.test.mjs" "$root/tests/presentation-assets.test.mjs"
                 if ($LASTEXITCODE) { throw 'Hub system contracts failed.' }
             }
             if ($id -eq 'platform') {
@@ -89,7 +89,8 @@ foreach ($id in $targets) {
             try {
                 $null = New-Item -ItemType Directory -Path $scratch -Force
                 Invoke-HomeHubCameraNodeTests $NodeBinary ($nodeReport + "$source/tests/*.test.mjs") $scratch
-                & "$source/Build-DeviceTool.ps1" -RuntimeDirectory $scratch -TestOnly
+                $toolCoverage = @(if ($CoveragePath) { '-CoveragePath'; Join-Path (Split-Path -Parent $CoveragePath) 'camera-tool.cover' })
+                & "$source/Build-DeviceTool.ps1" -RuntimeDirectory $scratch -TestOnly @toolCoverage
             }
             finally {
                 $item = Get-Item -LiteralPath $scratch -ErrorAction SilentlyContinue
