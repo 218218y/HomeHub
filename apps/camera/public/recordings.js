@@ -41,8 +41,10 @@ let lastPresentDay;
 let restore;
 /** @type {Batch | undefined} */
 let batch;
-/** @type {Pick<Tile['archive'], 'rates'> | undefined} */
-let singlePreferences;
+/** The speeds of a camera that joins. Its continuous speed is the one that all the cameras share. */
+let rates = { continuous: 1, clip: 1 };
+/** Cameras that were given a speed of their own. @type {Set<Tile>} */
+const ownSpeed = new Set();
 let inventoryReady = false;
 let sidebar = true;
 /** The person changed the fields of the time, and did not send them yet. */
@@ -78,6 +80,7 @@ const page = mountRecordingsPage(/** @type {HTMLElement} */ (document.getElement
   },
   seek: at => void seekAll(at),
   togglePlayback,
+  chooseSpeed,
   refresh: () => void refreshCatalogues(),
   toggleSidebar() {
     sidebar = !sidebar;
@@ -214,6 +217,15 @@ function addTile(camera) {
       detach(tile);
       queueMicrotask(paintToolbar);
     },
+    onChooseSpeed() {
+      if (!multi()) {
+        rates = archive.rates;
+        return;
+      }
+      if (archive.rates.continuous === rates.continuous) ownSpeed.delete(tile);
+      else ownSpeed.add(tile);
+      detach(tile);
+    },
     sharedInstant: () => (batch && !batch.independent.has(tile) ? batchTime() : undefined),
   });
   tile.archive = archive;
@@ -226,9 +238,7 @@ function addTile(camera) {
   tile.native = native;
   view.update({ nativeActions: native.actions });
   archive.setCamera(camera);
-  if (!tiles.size && singlePreferences) {
-    archive.rates = singlePreferences.rates;
-  }
+  archive.rates = rates;
   tiles.set(camera.id, tile);
 }
 
@@ -254,7 +264,20 @@ function detach(tile) {
 
 function batchTime(current = batch) {
   if (!current) return undefined;
-  return current.at + (current.started === undefined ? 0 : (performance.now() - current.started) / 1000);
+  return (
+    current.at + (current.started === undefined ? 0 : ((performance.now() - current.started) / 1000) * rates.continuous)
+  );
+}
+
+/**
+ * The time that the pictures reached. A card can be slower than the fast speed that was asked for, and then the clock
+ * is ahead of every camera.
+ */
+function seenTime(current = batch) {
+  const at = batchTime(current);
+  if (at === undefined || rates.continuous <= 1) return at;
+  const seen = [...(current?.ready ?? [])].map(tile => tile.archive.instant ?? NaN).filter(Number.isFinite);
+  return seen.length ? Math.min(at, Math.max(...seen)) : at;
 }
 
 function paintTransport() {
@@ -274,7 +297,7 @@ function cancelBatch() {
 /** @param {Batch} current */
 function updateClock(current) {
   const at = batchTime(current) ?? current.at;
-  page.update({ position: moment(at) });
+  page.update({ position: moment(seenTime(current) ?? at) });
   if (current.started === undefined || document.hidden) return;
   for (const tile of current.ready) tile.archive.catchUp(at);
 }
@@ -343,9 +366,9 @@ async function seekAll(at, { force = false, refreshCatalog = false, paused = fal
   if (shared) {
     batch = {
       at,
-      pending: new Set([...tiles.values()].filter(tile => !separate?.has(tile))),
+      pending: new Set([...tiles.values()].filter(tile => !separate?.has(tile) && !ownSpeed.has(tile))),
       ready: new Set(),
-      independent: new Set(separate?.keys()),
+      independent: new Set([...(separate?.keys() ?? []), ...ownSpeed]),
       paused,
     };
   }
@@ -355,7 +378,7 @@ async function seekAll(at, { force = false, refreshCatalog = false, paused = fal
       tile.view.showClock(undefined);
       const local = separate?.get(tile);
       if (local) tile.archive.setPlaying(local.playing);
-      tile.archive.hold(shared && !local);
+      tile.archive.hold(batch?.pending.has(tile) === true);
       return tile.archive.seek(local?.at ?? at, {
         force,
         refresh: refreshCatalog,
@@ -380,13 +403,36 @@ function togglePlayback() {
   }
   current.paused = paused;
   if (current.paused) {
-    current.at = batchTime(current) ?? current.at;
+    current.at = seenTime(current) ?? current.at;
     current.started = undefined;
     clearInterval(current.clock);
     current.clock = undefined;
     for (const tile of current.ready) tile.archive.hold(true);
     updateClock(current);
   } else if (!current.pending.size || current.expired) startBatch(current);
+  paintTransport();
+}
+
+/**
+ * The speed of all the cameras, except those that have a speed of their own. They stay on one clock, and go on together
+ * once each of them shows a picture at the new speed.
+ * @param {number} rate
+ */
+function chooseSpeed(rate) {
+  if (!pageActive || !multi() || rate === rates.continuous) return;
+  const current = batch;
+  const at = seenTime(current);
+  rates = { ...rates, continuous: rate };
+  for (const tile of ownSpeed) if (tile.archive.rates.continuous === rate) ownSpeed.delete(tile);
+  if (current && at !== undefined) {
+    clearTimeout(current.deadline);
+    clearInterval(current.clock);
+    Object.assign(current, { at, started: undefined, deadline: undefined, clock: undefined, expired: false });
+    for (const tile of current.ready) tile.archive.hold(true);
+  }
+  for (const tile of tiles.values())
+    if (!ownSpeed.has(tile) && tile.archive.follow(rate) && current?.ready.delete(tile)) current.pending.add(tile);
+  if (current && !current.pending.size) startBatch(current);
   paintTransport();
 }
 
@@ -406,7 +452,12 @@ function groupTransport() {
 
 function paintToolbar() {
   const busy = refreshing || inventoryLoading;
-  page.update({ busy, refreshDisabled: busy || (inventoryReady && !tiles.size), transport: groupTransport() });
+  page.update({
+    busy,
+    refreshDisabled: busy || (inventoryReady && !tiles.size),
+    transport: groupTransport(),
+    speed: rates.continuous,
+  });
 }
 
 async function refreshCatalogues() {
@@ -426,7 +477,7 @@ async function refreshCatalogues() {
     const first = tiles.values().next().value;
     // A forced lookup uses the same reader lifecycle as a regular seek. Never
     // run a second SD reader alongside playback, or reuse a buffered seek.
-    const atBeforeRefresh = Math.floor(batchTime() ?? first?.archive.instant ?? lastRequested ?? NaN);
+    const atBeforeRefresh = Math.floor(seenTime() ?? first?.archive.instant ?? lastRequested ?? NaN);
     if (validInstant(atBeforeRefresh)) {
       const at = editedTime ? requestedInstant() : atBeforeRefresh;
       if (!validInstant(at)) {
@@ -481,18 +532,17 @@ function changeSelection(camera, checked) {
   }
   requestRevision++;
   const before = tiles.values().next().value;
-  const wasMulti = multi();
-  const at = Math.floor(batchTime() ?? before?.archive.instant ?? lastRequested ?? instant ?? NaN);
+  const at = Math.floor(seenTime() ?? before?.archive.instant ?? lastRequested ?? instant ?? NaN);
   /** @type {(Promise<unknown> | undefined)[]} */
   const releases = [nativeRelease];
   if (checked) addTile(camera);
   else {
     const tile = /** @type {Tile} */ (tiles.get(camera.id));
-    if (!wasMulti) singlePreferences = { rates: tile.archive.rates };
     releases.push(tile.native.close());
     tile.archive.destroy();
     tile.view.dispose();
     tiles.delete(camera.id);
+    ownSpeed.delete(tile);
     batch?.pending.delete(tile);
     batch?.ready.delete(tile);
     batch?.independent.delete(tile);
@@ -504,13 +554,15 @@ function changeSelection(camera, checked) {
     for (const tile of tiles.values()) {
       if (paused && !independent?.has(tile)) tile.archive.setPlaying(false);
       tile.archive.hold(false);
+      rates = tile.archive.rates;
     }
+    ownSpeed.clear();
   } else if (!checked && batch) {
     if (!batch.pending.size) startBatch(batch);
     if (!batch.pending.size && !batch.ready.size && !batch.independent.size) cancelBatch();
   }
   for (const tile of tiles.values()) {
-    tile.archive.sharedRate = multi();
+    tile.archive.sharedClock = multi();
     if (multi() && tile.native.active()) releases.push(tile.native.close());
     tile.native.enable(!multi() && tile.camera.features?.archiveLocalPilot === true);
   }
@@ -557,7 +609,7 @@ window.addEventListener('pagehide', () => {
   requestRevision++;
   const first = tiles.values().next().value;
   restore = {
-    at: Math.floor(batchTime() ?? first?.archive.instant ?? NaN),
+    at: Math.floor(seenTime() ?? first?.archive.instant ?? NaN),
     paused: batch?.paused ?? false,
     separate: independentPositions(),
   };
@@ -604,7 +656,7 @@ async function load() {
         const query = new URLSearchParams(location.search);
         for (const camera of initialRecordingSelection(items, query.getAll('camera'))) addTile(camera);
         for (const tile of tiles.values()) {
-          tile.archive.sharedRate = multi();
+          tile.archive.sharedClock = multi();
           tile.native.enable(!multi() && tile.camera.features?.archiveLocalPilot === true);
         }
         const requested = Number(query.get('at'));

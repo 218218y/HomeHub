@@ -25,6 +25,7 @@ export function bindPlayerEvents(player) {
     onFailure,
     onReadStalled,
     onTogglePlayback,
+    onChooseSpeed,
   } = player;
   const {
     showBufferedGap,
@@ -251,7 +252,11 @@ export function bindPlayerEvents(player) {
     recover,
     toggleSound,
     setVolume,
-    chooseSpeed: player.chooseSpeed,
+    chooseSpeed(rate) {
+      if (rate === state.speed) return;
+      player.chooseSpeed(rate);
+      onChooseSpeed?.();
+    },
     record: capture.record,
     download: capture.download,
   };

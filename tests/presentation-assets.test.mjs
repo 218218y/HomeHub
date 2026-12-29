@@ -264,3 +264,12 @@ test('Every class that a style sheet names is used by a page', () => {
   });
   assert.deepEqual(unused, []);
 });
+
+test('No style sheet holds a picture of its own: the site of the gateway refuses it', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url));
+  const sheets = execFileSync('git', ['ls-files', '-z', '*.css'], { cwd: root, encoding: 'utf8' }).split('\0');
+  const own = sheets.filter(
+    file => file && existsSync(join(root, file)) && /url\(\s*["']?data:/.test(readFileSync(join(root, file), 'utf8')),
+  );
+  assert.deepEqual(own, []);
+});

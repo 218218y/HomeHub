@@ -2,7 +2,7 @@ import { LiveQualityControls } from '../../apps/camera/web/live-quality.tsx';
 import { MovementPad } from '../../apps/camera/web/movement-pad.tsx';
 import { CameraShortcutArchive } from './camera-shortcut-archive.tsx';
 import { fault } from './camera-shortcut-stream.ts';
-import { CornerButtons, PlayButton, DeviceButtons } from './camera-shortcut-controls.tsx';
+import { CornerButtons, PlayButton, DeviceButtons, RecordingsButton } from './camera-shortcut-controls.tsx';
 
 import { useCameraTile } from './camera-shortcut-tile.ts';
 
@@ -111,6 +111,7 @@ export function CameraShortcutView({
           />
         )}
         <DeviceButtons tile={tile} />
+        <RecordingsButton tile={tile} />
         {!inArchive && (
           <p className="camera-shortcut-status" role="status">
             {explanation || (!camera?.move ? actionStatus : '')}

@@ -28,6 +28,8 @@ export function playbackControls(player) {
     show({ speed: rate });
   }
 
+  const chosenRate = () => (state.continuous ? state.continuousRate : state.clipRate);
+
   function setPlaybackRate() {
     state.buildingReserve = false;
     try {
@@ -39,12 +41,11 @@ export function playbackControls(player) {
   }
 
   // Only for ordinary single-camera viewing: a shared clock, a scan of full media
-  // or a stream that has already arrived keeps its exact rate.
+  // or a stream that has already arrived keeps its exact rate. A fast reading is never exact, also beside other cameras.
   function keepReserve() {
     const last = video.buffered.length - 1;
     if (state.mediaSpeed > 1) {
-      const steady =
-        state.streamFinished || state.held || state.sharedRate || !state.readyToPlay || last < 0 || video.paused;
+      const steady = state.streamFinished || state.held || !state.readyToPlay || last < 0 || video.paused;
       const rate =
         (state.speed / state.mediaSpeed) * (steady ? 1 : scanPace(video.buffered.end(last) - video.currentTime));
       if (Math.abs(video.playbackRate - rate) > 0.01) video.playbackRate = rate;
@@ -54,7 +55,7 @@ export function playbackControls(player) {
       state.continuous &&
       !state.streamFinished &&
       !state.held &&
-      !state.sharedRate &&
+      !state.sharedClock &&
       state.mediaSpeed === 1 &&
       state.speed === 1 &&
       state.readyToPlay &&
@@ -68,9 +69,9 @@ export function playbackControls(player) {
     video.playbackRate = building ? reserveRate : state.speed / state.mediaSpeed;
   }
 
-  /** The viewer chose a speed. @param {number} rate */
+  /** The viewer chose a speed. @param {number} rate @returns Whether the camera is read again for it. */
   function chooseSpeed(rate) {
-    if (rate === state.speed) return;
+    if (rate === state.speed) return false;
     capture.interrupt();
     setSpeed(rate);
     capture.render();
@@ -92,10 +93,11 @@ export function playbackControls(player) {
       const instant = state.clip.start + player.currentOffset();
       player.prepareSeek(true);
       onSeek(instant, { sameMoment: true });
-      return;
+      return true;
     }
     setPlaybackRate();
     playVideo();
+    return false;
   }
 
   function renderIntent() {
@@ -105,7 +107,6 @@ export function playbackControls(player) {
     show({
       recovery: action,
       playing: state.sharedPlaying ?? state.wantsPlay,
-      grouped: state.sharedRate,
     });
   }
 
@@ -191,6 +192,7 @@ export function playbackControls(player) {
   return {
     syncSound,
     setSpeed,
+    chosenRate,
     setPlaybackRate,
     keepReserve,
     chooseSpeed,

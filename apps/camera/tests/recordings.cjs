@@ -208,7 +208,7 @@ async function startFixture() {
     const playbackButton = page.locator('.recording-play');
     assert.equal(await page.locator('.day-rail-header .archive-download').count(), 0);
     assert.equal(await page.locator('.archive-day-rail + .archive-export .archive-download').isVisible(), true);
-    assert.equal(await page.locator('.day-rail-header .recording-audio').isVisible(), true);
+    assert.equal(await page.locator('.archive-screen > .recording-controls .recording-audio').isVisible(), true);
     assert.equal(await page.locator('.day-rail-header .day-rail-clock').textContent(), '10:12:30');
     assert.equal(await page.locator('.day-rail-footer, .day-rail-help').count(), 0);
     assert.match(await page.locator('#review-catalog-notice').textContent(), /רשימת הקלטות חלקית/);
@@ -254,7 +254,7 @@ async function startFixture() {
     await playbackButton.click();
     await page.getByText('הקטע אינו זמין. רעננו את רשימת ההקלטות ונסו שוב.').waitFor();
     const speed = page.locator('.recording-speed');
-    const speedMenu = page.locator('.recording-speed-menu');
+    const speedMenu = page.locator('.archive-screen .recording-speed-menu');
     assert.equal(await speed.textContent(), '1×');
     for (const rate of ['0.5', '4', '16']) {
       await speed.click();
@@ -932,19 +932,20 @@ async function exerciseMultipleCameras(browser) {
     assert.equal(await secondVideo.evaluate(video => video.paused), true);
     assert.equal(await firstVideo.evaluate(video => video.muted), false);
     assert.equal(await secondVideo.evaluate(video => video.muted), false);
-    // Recording is offered beside the days of every camera, also while the pointer rests.
+    // The buttons of every camera stand on its picture, and leave it when the pointer rests.
     await first.locator('.archive-screen').hover({ position: { x: 60, y: 40 } });
-    await first.locator('.archive-screen .review-picture-play').waitFor();
+    await first.locator('.archive-screen .recording-play').waitFor();
     await page.waitForFunction(() => !document.querySelector('.review-video.archive-playback-active'));
-    assert.deepEqual(
-      await page
-        .locator('.review-archive-dock .recording-capture')
-        .evaluateAll(controls => controls.map(control => getComputedStyle(control).opacity)),
-      ['1', '1', '1'],
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.archive-screen:has(video:not([hidden])) > .recording-controls')].every(
+        controls => getComputedStyle(controls).opacity === '0',
+      ),
     );
-    await first.getByRole('button', { name: 'הקלט צפייה מהארכיון' }).click();
+    for (const tile of [first, second])
+      assert.equal(await tile.locator('.archive-screen > .recording-controls .recording-capture').count(), 1);
+    await clickTransient(page, first.getByRole('button', { name: 'הקלט צפייה מהארכיון' }));
     const downloaded = page.waitForEvent('download');
-    await first.getByRole('button', { name: 'עצור הקלטה' }).click();
+    await clickTransient(page, first.getByRole('button', { name: 'עצור הקלטה' }));
     assert.equal((await downloaded).suggestedFilename(), 'archive.mp4');
     assert.equal(archiveRequest.generation, generation);
     assert.equal(archiveRequest.audio, true);
@@ -2227,7 +2228,7 @@ async function exerciseContinuous(browser) {
     await review.waitFor();
     await assertViewport(review.locator('.archive-screen'));
     assert.equal(await review.locator('.archive-overlay').isVisible(), false);
-    assert.equal(await review.locator(':scope > .recording-controls .recording-play').isVisible(), true);
+    assert.equal(await review.locator('.archive-screen > .recording-controls .recording-play').isVisible(), true);
     const fullscreenIcon = await review.locator('.archive-fullscreen use').getAttribute('href');
     assert.equal(new URL(fullscreenIcon, page.url()).href, origin + '/assets/icons.svg#contract-diagonal');
     assert.equal(await page.locator('.archive-export').isVisible(), false);

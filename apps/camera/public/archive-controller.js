@@ -38,7 +38,7 @@ import { archiveState } from './archive-parts.js';
  *   onPosition?: (at: number) => void, onFrame?: () => void, onReady?: () => void, onUnavailable?: () => void,
  *   onReadOutcome?: (outcome: 'catalog' | 'catalog-error' | 'gap' | 'ended' | 'error') => void,
  *   onNavigate?: (at: number, options: {person?: number | undefined}) => boolean,
- *   onTogglePlayback?: () => void, onTimeline?: (open: boolean) => void, sharedInstant?: () => number | undefined,
+ *   onTogglePlayback?: () => void, onChooseSpeed?: () => void, onTimeline?: (open: boolean) => void, sharedInstant?: () => number | undefined,
  *   recordAudio?: (() => boolean) | undefined, emptyMessage?: string
  * }} [options]
  */
@@ -64,6 +64,7 @@ export function archiveController(
     onReadOutcome,
     onNavigate,
     onTogglePlayback,
+    onChooseSpeed,
     onTimeline = () => {},
     sharedInstant = () => undefined,
     recordAudio,
@@ -187,6 +188,7 @@ export function archiveController(
     onFrame,
     onReady,
     onTogglePlayback,
+    onChooseSpeed,
     signal: lifetime.signal,
     ...playbackReports(archive, onPosition),
   });
@@ -229,9 +231,10 @@ export function archiveController(
     hold: archive.player.hold,
     catchUp: archive.player.catchUp,
     /** @param {boolean} value */
-    set sharedRate(value) {
-      archive.player.sharedRate = value;
+    set sharedClock(value) {
+      archive.player.sharedClock = value;
     },
+    follow: archive.player.follow,
     /** @param {boolean} value */
     setPlaying(value) {
       archive.player.intent = value;

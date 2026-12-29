@@ -138,7 +138,6 @@ function WindowWorkspace(view: WorkspaceView) {
 
 function ReviewTile(view: TileProps) {
   const id = useId();
-  const focus = useRef(-1);
   const heading = 'review-' + view.id;
   return createPortal(
     <section ref={view.host} className="review-video" aria-labelledby={heading}>
@@ -151,13 +150,7 @@ function ReviewTile(view: TileProps) {
         </time>
       </div>
       <Surface view={view} icon="sd-card" prompt="בחרו תאריך ושעה לצפייה">
-        {view.player.controls && !view.floating && view.player.grouped && (
-          <PlayButton
-            view={view.player}
-            className="tile-button recording-play review-picture-play"
-            press={() => view.actions?.player.togglePlayback()}
-          />
-        )}
+        <Transport view={view} />
         <TimePreview preview={view.preview} />
         <FullscreenButton view={view} />
       </Surface>
@@ -168,7 +161,6 @@ function ReviewTile(view: TileProps) {
         header={
           <>
             <TimelineDates compact />
-            {!view.floating && <Transport view={view} focus={focus} playOnPicture={view.player.grouped} />}
             <EventPanel
               events={view.events}
               menu={view.menu}
@@ -180,7 +172,6 @@ function ReviewTile(view: TileProps) {
         }
       />
       <TimelineTrigger timeline={id} view={view} />
-      {view.floating && <Transport view={view} focus={focus} />}
     </section>,
     view.grid,
   );
@@ -312,22 +303,20 @@ function Overlay({
 }
 
 /**
- * The buttons of the player. They stand beside the days, and on the picture when the timeline lies over it. A button
- * that has the focus keeps it when they move.
+ * The buttons of the player. In a tile they stand on the picture. In the window they stand beside the days, and on the
+ * picture when the timeline lies over it. A button that has the focus keeps it when they move.
  */
 function Transport({
   view: { player, actions },
   focus,
-  playOnPicture = false,
 }: {
-  /** The button that plays stands on the picture. */
-  playOnPicture?: boolean;
   view: WorkspaceView;
   /** Which of the buttons had the focus when they moved. */
-  focus: RefObject<number>;
+  focus?: RefObject<number>;
 }) {
   const group = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    if (!focus) return;
     const buttons = [...(group.current?.querySelectorAll<HTMLElement>('button, input') ?? [])];
     buttons[focus.current]?.focus({ preventScroll: true });
     return () => {
@@ -336,19 +325,12 @@ function Transport({
   }, [focus]);
   return (
     <div ref={group} className="recording-controls" role="group" aria-label="פקדי ניגון" hidden={!player.controls}>
-      {!playOnPicture && (
-        <PlayButton
-          view={player}
-          className="icon-button recording-play"
-          press={() => actions?.player.togglePlayback()}
-        />
-      )}
+      <PlayButton view={player} className="icon-button recording-play" press={() => actions?.player.togglePlayback()} />
       <div className="recording-side-controls">
         <RecordButton view={player.recording} press={() => actions?.player.record()} archive />
         <SpeedMenu
           view={player}
           className="icon-button recording-speed"
-          speeds={[0.5, 1, 4, 16]}
           choose={rate => actions?.player.chooseSpeed(rate)}
         />
         <SoundButton

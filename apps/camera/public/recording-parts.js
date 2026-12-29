@@ -7,6 +7,7 @@
  *   onEnded: (boundary: import('./archive-coverage.js').Boundary) => boolean,
  *   onReady: (() => void) | undefined, onFailure: (message: string | null) => void,
  *   onReadStalled: (at: number, options: {timedOut: boolean}) => boolean, onTogglePlayback: (() => void) | undefined,
+ *   onChooseSpeed: (() => void) | undefined
  * }} PlayerCallbacks
  *
  * @typedef {(patch: Partial<import('./recording-state.js').PlayerView>) => void} ShowPlayer
@@ -20,8 +21,8 @@
  * }} PlayerElements
  *
  * @typedef {{
- *   syncSound: () => void, setSpeed: (rate: number) => void, setPlaybackRate: () => void, keepReserve: () => void,
- *   chooseSpeed: (rate: number) => void, renderIntent: () => void, pauseVideo: () => void, playVideo: () => void,
+ *   syncSound: () => void, setSpeed: (rate: number) => void, chosenRate: () => number, setPlaybackRate: () => void, keepReserve: () => void,
+ *   chooseSpeed: (rate: number) => boolean, renderIntent: () => void, pauseVideo: () => void, playVideo: () => void,
  *   playbackDiagnostic: (reason: string, detail?: object) => void
  * }} PlaybackPart
  *
