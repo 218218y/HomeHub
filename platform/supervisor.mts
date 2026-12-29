@@ -35,6 +35,7 @@ import { rpcServer } from './rpc.mts';
 import { maintenanceRequest } from './supervisor-policy.mts';
 import { argument, createSupervisorDispatcher } from './supervisor-dispatch.mts';
 import { backupCommands, lifecycleCommands } from './supervisor-maintenance.mts';
+import { componentReport, gatewayTarget, supportReport, type Inspection } from './supervisor-status.mts';
 import { SupervisorTurn } from './supervisor-turn.mts';
 import { Incidents } from './incidents.mts';
 import { clusterCommands } from './cluster/supervisor-commands.mts';
@@ -268,7 +269,7 @@ async function portRows() {
     return null;
   }
 }
-async function inspect(id: ComponentId, rows: PortRows) {
+async function inspect(id: ComponentId, rows: PortRows): Promise<Inspection> {
   let invalid = false; // Shown as stateCheckFailed.
   const current = await state(id).catch(() => {
     invalid = true;
@@ -276,10 +277,8 @@ async function inspect(id: ComponentId, rows: PortRows) {
   });
   const group = groups.get(id);
   const processId = group && alive(group.app) ? (group.app.pid ?? null) : null;
-  const desired = current?.desired ?? null;
-  const inMaintenance = coordinator.inMaintenance(id);
   const health = healthState.describe(id, {
-    desired,
+    desired: current?.desired ?? null,
     processId,
     invalid,
     inMaintenance: coordinator.blocksRouting(id),
@@ -294,57 +293,30 @@ async function inspect(id: ComponentId, rows: PortRows) {
   return {
     current,
     group,
-    desired,
     processId,
-    health: { ...health, inMaintenance },
-    target:
-      !agent.shadow &&
-      health.routable &&
-      // The Hub keeps its own addresses behind the gateway; an application must support a mounted path.
-      (id === 'hub' || (componentSpec(registry, id).gateway !== false && group?.release.gatewayPath === 1)) &&
-      !coordinator.closing
-        ? local(componentPort(registry, id))
-        : null,
+    health: { ...health, inMaintenance: coordinator.inMaintenance(id) },
+    target: gatewayTarget(registry, id, {
+      routable: health.routable,
+      release: group?.release,
+      held: agent.shadow || coordinator.closing,
+    }),
   };
 }
 
 async function describe(id: ComponentId, rows: PortRows) {
-  const spec = componentSpec(registry, id);
-  const port = componentPort(registry, id);
-  const {
-    current,
-    group,
-    desired,
-    processId,
-    target,
-    health: { engineReady, ...health },
-  } = await inspect(id, rows);
+  const inspected = await inspect(id, rows);
+  const { current } = inspected;
   // Labels only. An installed version that cannot be read is reported when it is started.
-  const active = current && (await metadata(codeDir(id, current.active.buildId)).catch(() => null));
-  const previous = current?.previous && (await metadata(codeDir(id, current.previous.buildId)).catch(() => null));
-  return {
+  const version = async (pointer: VersionPointer | null | undefined) =>
+    pointer ? metadata(codeDir(id, pointer.buildId)).catch(() => null) : null;
+  const [active, previous] = await Promise.all([version(current?.active), version(current?.previous)]);
+  return componentReport(
+    registry,
     id,
-    label: spec.label,
-    url: local(port) + spec.page,
-    port,
-    ...health,
-    routable: Boolean(target),
-    ...(trial && { trialVerification: trialChecks.get(id) ?? 'pending' }),
-    desired,
-    processId,
-    active,
-    previous: previous || null,
-    startedAt: group?.startedAt || null,
-    ...(id === 'camera' && {
-      dependency: {
-        id: 'go2rtc',
-        port: registry.ports.go2rtc,
-        version: group?.engineVersion ?? null,
-        processId: alive(group?.engine) ? group.engine.pid : null,
-        ready: Boolean(engineReady && alive(group?.engine)),
-      },
-    }),
-  };
+    inspected,
+    { active, previous },
+    trial ? (trialChecks.get(id) ?? 'pending') : undefined,
+  );
 }
 
 async function status() {
@@ -368,40 +340,10 @@ async function status() {
 }
 
 async function support() {
-  const system = await status();
   return {
     apiVersion: 1,
     createdAt: new Date().toISOString(),
-    apps: system.apps.map(({ id, status, desired, reason, readiness, liveness, active }) => ({
-      id,
-      status,
-      desired,
-      reason,
-      readiness,
-      liveness,
-      version: active?.version,
-      buildId: active?.buildId,
-    })),
-    automaticBackup: { status: automaticBackup.status.status },
-    restoreRecovery: system.restoreRecovery,
-    restoreResumeFailures: system.restoreResumeFailures,
-    versionRecovery: system.versionRecovery,
-    operationJournal: system.operationJournal,
-    eventJournal: system.eventJournal,
-    cluster: { mode: system.cluster.mode, state: system.cluster.state, lastSync: system.cluster.lastSync },
-    lan: {
-      enabled: system.lan.enabled,
-      listening: system.lan.listening,
-      error: system.lan.error,
-      configError: system.lan.configError,
-      listeners: system.lan.listeners.map(({ id, scope, listening, error, reason }) => ({
-        id,
-        scope,
-        listening,
-        error,
-        reason,
-      })),
-    },
+    ...supportReport(await status()),
     processes: await processEvents(),
     // An unreadable journal is reported as faultJournalUnavailable by the next failure.
     faults: (await faults().catch(() => [])).slice(-40),
