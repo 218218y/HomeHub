@@ -100,7 +100,7 @@ export function useManualDrive({
 }) {
   const link = useMemo(() => driveLink(device, csrf, path), [device, csrf, path]);
   // An unreadable status cannot authorize a new drive or renew old intent. A drive to a point is still followed.
-  const [engine, setEngine] = useState<DriveStatus>();
+  const [engine, setEngine] = useState<Partial<DriveStatus>>();
   const available = engine?.available === true;
   const reverseAvailable = engine?.reverseAvailable === true;
   const leaveDockAvailable = engine?.leaveDockAvailable === true;
@@ -335,7 +335,7 @@ export function useManualDrive({
         },
         () => {
           if (controller.signal.aborted) return;
-          setEngine(known => known && { available: false, stopUncertain: false, arrivalHandoff: known.arrivalHandoff });
+          setEngine(known => ({ arrivalHandoff: known?.arrivalHandoff }));
           stopPicking();
           stop();
           if (online) retry = window.setTimeout(check, 3000);
