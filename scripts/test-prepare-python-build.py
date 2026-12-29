@@ -107,7 +107,7 @@ class PrepareTests(unittest.TestCase):
                 self.assertNotEqual(prepare.prepare("aircare", root), path)
                 self.assertEqual(creator.call_count, 2)
 
-    def test_failed_install_does_not_publish_or_reuse_incomplete_environment(self):
+    def test_failed_install_leaves_no_environment(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             app = self.fixture(root)
@@ -117,13 +117,48 @@ class PrepareTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(RuntimeError, "download failed"):
                     prepare.prepare("aircare", root)
-            self.assertEqual(list((app / ".venv-build").iterdir()), [])
-            incomplete = app / ".venv-build" / prepare.fingerprint(app, root)[:24]
-            incomplete.mkdir()
-            with patch.object(prepare, "pip") as pip:
-                with self.assertRaisesRegex(ValueError, "incomplete"):
+            self.assertEqual([path for path in (app / ".venv-build").iterdir() if path.is_dir()], [])
+
+    def test_an_interrupted_preparation_is_made_again_and_a_running_one_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = self.fixture(root)
+            interrupted = app / ".venv-build" / prepare.fingerprint(app, root)[:24]
+            other = app / ".venv-build/another-cache"
+            for directory in (interrupted, other):
+                directory.mkdir(parents=True)
+                (directory / "left").write_text("part of an environment")
+            lock = interrupted.with_name(f"{interrupted.name}.lock")
+            with (
+                patch.object(prepare.venv.EnvBuilder, "create") as creator,
+                patch.object(prepare, "pip"),
+                patch.object(prepare, "verify"),
+            ):
+                with prepare.only_builder(lock), self.assertRaisesRegex(ValueError, "Another build"):
                     prepare.prepare("aircare", root)
-                pip.assert_not_called()
+                self.assertTrue((interrupted / "left").is_file())
+                creator.assert_not_called()
+
+                prepare.prepare("aircare", root)
+                self.assertFalse((interrupted / "left").exists())
+                self.assertTrue((interrupted / ".homehub-lock").is_file())
+                self.assertTrue((other / "left").is_file())
+                prepare.prepare("aircare", root)
+                self.assertEqual(creator.call_count, 1)
+
+    def test_an_interrupted_environment_that_cannot_be_removed_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = self.fixture(root)
+            interrupted = app / ".venv-build" / prepare.fingerprint(app, root)[:24]
+            interrupted.mkdir(parents=True)
+            with (
+                patch.object(prepare.shutil, "rmtree", side_effect=PermissionError("in use")),
+                patch.object(prepare, "pip") as pip,
+                self.assertRaisesRegex(ValueError, interrupted.name),
+            ):
+                prepare.prepare("aircare", root)
+            pip.assert_not_called()
 
     def test_cache_symlink_refused(self):
         with tempfile.TemporaryDirectory() as tmp:

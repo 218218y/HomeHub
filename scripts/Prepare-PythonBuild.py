@@ -2,6 +2,7 @@
 """Prepare an isolated, content-addressed Windows build environment. Stdout is JSON path only."""
 
 import argparse
+import contextlib
 import ensurepip
 import hashlib
 import json
@@ -118,6 +119,38 @@ def verify(python, expected):
     pip(python, "check")
 
 
+@contextlib.contextmanager
+def only_builder(path):
+    """The operating system gives the lock back when the process ends, however it ends."""
+    with path.open("a+b") as file:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise ValueError(
+                f"Another build is preparing this environment now. Try again when it ends: {path}"
+            ) from error
+        yield
+
+
+def remove_interrupted(environment):
+    """Without its receipt no build ever received this directory, so nothing can be using it."""
+    print(f"Removing a build environment whose preparation was interrupted: {environment}", file=sys.stderr)
+    try:
+        shutil.rmtree(environment)
+    except OSError as error:
+        raise ValueError(
+            f"An interrupted build environment could not be removed. Delete this directory and try again: {environment} ({error})"
+        ) from error
+
+
 def prepare(app, root=ROOT):
     project = root / "apps" / app
     lock = project / LOCK_NAME
@@ -128,17 +161,20 @@ def prepare(app, root=ROOT):
     safe_directory(cache)
     cache.mkdir(exist_ok=True)
     environment = cache / key[:24]
+    with only_builder(cache / f"{key[:24]}.lock"):
+        return prepare_environment(root, lock, environment, key, expected)
+
+
+def prepare_environment(root, lock, environment, key, expected):
     safe_directory(environment)
     python = environment / "Scripts/python.exe"
     receipt = environment / ".homehub-lock"
     if environment.exists():
-        if not receipt.is_file() or receipt.read_text(encoding="ascii").strip() != key:
-            raise ValueError(
-                f"Build environment is incomplete or being prepared: {environment}. If no build is running, move this cache directory aside and retry."
-            )
-        verify(python, expected)
-        return python
-    # Exclusive mkdir prevents two simultaneous creators; do not touch other caches or .venv.
+        if receipt.is_file() and receipt.read_text(encoding="ascii").strip() == key:
+            verify(python, expected)
+            return python
+        remove_interrupted(environment)
+    # Do not touch other caches or .venv.
     environment.mkdir()
     try:
         venv.EnvBuilder(with_pip=True).create(environment)
