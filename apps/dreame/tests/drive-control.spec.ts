@@ -447,6 +447,24 @@ test('leaving the dock is one direct request without a point, and the home tool 
   expect(posts).toHaveLength(1);
 });
 
+test('the home tool of the map asks before it ends a running task', async ({ page }) => {
+  const { commands, publish } = await dockedRobot(page, { post: () => ({ json: {} }) });
+  await page.goto('/');
+  await expect(page.locator('.dashboard .map-canvas')).toBeVisible();
+  await publish({ phase: 'cleaning', workActive: true, canCancel: true, cleaningJob: true, jobControl: 'pause' });
+  const home = page
+    .locator('.dashboard .drive-header-actions')
+    .getByRole('button', { name: 'Return to charging dock', exact: true });
+  await home.click();
+  const question = page.getByRole('dialog');
+  await question.getByRole('button', { name: 'Keep current operation' }).click();
+  await expect(question).toHaveCount(0);
+  expect(commands).toEqual([]);
+  await home.click();
+  await question.getByRole('button', { name: 'Cancel operation and continue' }).click();
+  await expect.poll(() => commands).toEqual(['dock']);
+});
+
 test('manual drive offers the same direct exit from the dock and no point picker for it', async ({ page }) => {
   const { commands, posts } = await dockedRobot(page, { post: () => ({ json: { state: 'leaveDockAcknowledged' } }) });
   await page.goto('/');

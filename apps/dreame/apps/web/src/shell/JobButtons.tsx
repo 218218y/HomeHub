@@ -50,7 +50,7 @@ export function JobButtons({ dashboard }: { dashboard: Dashboard }) {
         }
         onClick={linked ? (jobAction ? () => void work.controlJob(jobAction) : work.startNew) : account.openConnection}
       >
-        {!linked ? <LogIn size={19} /> : phase === 'cleaning' ? <Pause size={19} /> : <Play size={19} />}
+        {!linked ? <LogIn size={19} /> : jobAction === 'pause' ? <Pause size={19} /> : <Play size={19} />}
         {t(linked ? work.startLabel : account.connectLabel)}
       </button>
       <div className="secondary-row">

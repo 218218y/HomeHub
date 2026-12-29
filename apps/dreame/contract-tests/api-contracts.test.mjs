@@ -650,12 +650,12 @@ test('demo vacuum mode exposes two routes without changing suction or water', as
   assert.deepEqual(runDemo(quick, { kind: 'mode', value: 'mop' }).routes, ['standard', 'intensive', 'slow', 'quick']);
 });
 
-test('a mode that mops starts with its most thorough route, which can then be changed', async () => {
+test('a mode that mops starts with the thorough route, which can then be changed', async () => {
   const { demoSnapshot, runDemo } = await import('../apps/web/src/demo.ts');
   const choose = value => runDemo({ ...demoSnapshot, route: 'quick' }, { kind: 'mode', value, thoroughRoute: true });
   assert.deepEqual(
     ['mop', 'sweepThenMop', 'both', 'sweep'].map(value => choose(value).route),
-    ['slow', 'slow', 'standard', 'quick'],
+    ['intensive', 'intensive', 'standard', 'quick'],
   );
   assert.equal(runDemo(choose('mop'), { kind: 'route', value: 'standard' }).route, 'standard');
 });

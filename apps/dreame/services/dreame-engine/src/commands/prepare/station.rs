@@ -1,4 +1,5 @@
 //! Washing, drying and emptying at the station.
+use super::job;
 use crate::commands::Request;
 use crate::commands::status::{station_options, washing_paused};
 use crate::commands::verify::Verify;
@@ -15,7 +16,7 @@ pub(super) fn operation(
 ) -> anyhow::Result<(Command, Verify)> {
     use Request::*;
     let (name, setting) = match request {
-        Wash if !after_cancel && washing_paused(status) => ("wash", StationOp::ResumeWashing),
+        Wash if !after_cancel && washing_paused(status) => ("wash", job::resume_washing(status)),
         Wash => ("wash", StationOp::ReturnAndWash),
         Dry => ("dry", StationOp::StartDrying),
         StopWash => ("stopWash", StationOp::PauseWashing),

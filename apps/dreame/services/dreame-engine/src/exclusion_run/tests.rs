@@ -361,6 +361,7 @@ fn dust_emptying_requires_activity_followed_by_idle() {
 #[test]
 fn successor_requires_fresh_station_activity_before_accepting_idle() {
     let observation = |phase, idle, scope, dust| commands::SequenceObservation {
+        control: None,
         phase,
         idle,
         scope,

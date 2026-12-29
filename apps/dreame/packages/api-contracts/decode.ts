@@ -572,6 +572,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   workActive: optional(boolean),
   canCancel: optional(boolean),
   cleaningJob: optional(boolean),
+  jobControl: maybeNull(choice('pause', 'resume')),
   cleaningScope: maybeNull(choice('all', 'rooms', 'zone')),
   stationStatus: optional(string),
   dryingProgress: maybeNull(checked(integer, n => n >= 0 && n <= 100)),

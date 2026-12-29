@@ -14,7 +14,7 @@ export function DriveControl(props: {
   stationHost: HTMLDivElement | null;
 }) {
   const { dashboard, host, stationHost } = props;
-  const { t, lang, controlled, snapshot, session, robot, access, plan, maps, command, scopedPath } = dashboard;
+  const { t, lang, controlled, snapshot, session, robot, access, plan, work, maps, command, scopedPath } = dashboard;
   if (!controlled) return null;
   const { drive } = maps;
   return (
@@ -38,6 +38,9 @@ export function DriveControl(props: {
       returningToDock={robot.phase === 'returning'}
       atDock={robot.phase === 'docked'}
       dock={() => command({ kind: 'dock' })}
+      leaveTaskAndDock={
+        !plan.disabled && robot.active && robot.canCancel ? () => work.requestChange({ kind: 'dock' }) : undefined
+      }
       robotActive={robot.active}
       drying={stoppableDrying(snapshot)}
       stopDrying={() => command({ kind: 'stopDry' })}

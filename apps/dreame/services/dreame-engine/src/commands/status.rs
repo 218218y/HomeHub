@@ -100,6 +100,65 @@ pub fn phase(s: &Status) -> &'static str {
     }
 }
 
+/// What a person can do next with the job that the robot has now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JobControl {
+    Pause,
+    Resume,
+}
+
+impl JobControl {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Pause => "pause",
+            Self::Resume => "resume",
+        }
+    }
+}
+
+/// A job can be paused and continued for as long as it lasts: on the floor, on the way to the station, and
+/// while the station empties the dust. A wash of the pads can be paused also when the robot reports no task,
+/// which is what it does between the two stages of a program. `None`: there is nothing to pause, or the robot
+/// reports a fault that has to be cleared first.
+pub(crate) fn job_control(s: &Status) -> Option<JobControl> {
+    use JobControl::{Pause, Resume};
+    match phase(s) {
+        "cleaning" => return Some(Pause),
+        "paused" => return Some(Resume),
+        "error" => return None,
+        // A wash that was asked for during a pause is what runs now, although the task is still paused.
+        _ if washing(s) => return Some(Pause),
+        _ if washing_paused(s) => return Some(Resume),
+        _ if !cleaning_job(s) => return None,
+        _ => {}
+    }
+    // A robot that sleeps in the middle of a job, or that charges to go on with it later, waits.
+    let waits = match phase(s) {
+        "idle" => true,
+        "docked" => cleaning_paused(s),
+        _ => false,
+    };
+    Some(if waits || task_paused(s) {
+        Resume
+    } else {
+        Pause
+    })
+}
+
+fn cleaning_paused(s: &Status) -> bool {
+    s.raw
+        .get(&CLEANING_PAUSED)
+        .is_some_and(|value| matches!(value, RawValue::Bool(true)) || value.as_i64() == Some(1))
+}
+
+/// The station washes the pads now, or takes in water for it.
+pub(super) fn washing(s: &Status) -> bool {
+    matches!(
+        station_state(s),
+        Some(SelfWashBaseStatus::Washing | SelfWashBaseStatus::CleanAddWater)
+    )
+}
+
 fn task_paused(s: &Status) -> bool {
     s.task_status
         .and_then(|value| value.known())
@@ -153,18 +212,22 @@ pub(super) fn washing_paused(s: &Status) -> bool {
             | SelfWashBaseStatus::Drying
             | SelfWashBaseStatus::CleanAddWater,
         ) => false,
-        _ => s
-            .task_status
-            .and_then(|value| value.known())
-            .is_some_and(|value| {
-                matches!(
-                    value,
-                    TaskStatus::AutoCleaningWashingPaused
-                        | TaskStatus::AreaCleaningWashingPaused
-                        | TaskStatus::CustomCleaningWashingPaused
-                )
-            }),
+        _ => washing_paused_in_task(s),
     }
+}
+
+/// The task itself says that its wash is paused.
+pub(super) fn washing_paused_in_task(s: &Status) -> bool {
+    s.task_status
+        .and_then(|value| value.known())
+        .is_some_and(|value| {
+            matches!(
+                value,
+                TaskStatus::AutoCleaningWashingPaused
+                    | TaskStatus::AreaCleaningWashingPaused
+                    | TaskStatus::CustomCleaningWashingPaused
+            )
+        })
 }
 
 pub(super) fn active_work(s: &Status) -> bool {
@@ -172,9 +235,7 @@ pub(super) fn active_work(s: &Status) -> bool {
         phase(s),
         "cleaning" | "paused" | "returning" | "stationBusy"
     ) || s.task_status.is_some_and(|task| task.code() > 0)
-        || s.raw
-            .get(&CLEANING_PAUSED)
-            .is_some_and(|value| matches!(value, RawValue::Bool(true)) || value.as_i64() == Some(1))
+        || cleaning_paused(s)
 }
 
 pub(crate) fn cleaning_job(s: &Status) -> bool {
@@ -652,9 +713,7 @@ fn mid_job_station_options(s: &Status, wash_base: bool, empty_base: bool) -> Vec
                         | TaskStatus::SegmentMoppingPaused
                 )
             })
-        || s.raw
-            .get(&CLEANING_PAUSED)
-            .is_some_and(|value| matches!(value, RawValue::Bool(true)) || value.as_i64() == Some(1))
+        || cleaning_paused(s)
         || (wash_base && station_state(s) != Some(SelfWashBaseStatus::Idle))
     {
         return out;
@@ -911,6 +970,7 @@ pub fn snapshot(robot: &Robot, s: &Status) -> Value {
             ("workActive", json!(active_work(s))),
             ("canCancel", json!(can_cancel(s))),
             ("cleaningJob", json!(cleaning_job(s))),
+            ("jobControl", json!(job_control(s).map(JobControl::key))),
             ("cleaningScope", json!(cleaning_scope(s))),
             ("station", json!(station_options(robot, s, false))),
             (
@@ -1099,6 +1159,131 @@ mod tests {
             &RawValue::Str(r#"[{"k":"SuctionMax","v":"unknown"}]"#.into()),
         );
         assert_eq!(maximum_suction_active(&status), None);
+    }
+
+    #[test]
+    fn a_job_can_be_paused_or_continued_for_as_long_as_it_lasts() {
+        use JobControl::{Pause, Resume};
+        use SelfWashBaseStatus as Base;
+        use TaskStatus::*;
+        for (state, task, base, waits, expected) in [
+            (State::Sweeping, SegmentCleaning, Base::Idle, 0, Some(Pause)),
+            (
+                State::Paused,
+                SegmentCleaningPaused,
+                Base::Idle,
+                0,
+                Some(Resume),
+            ),
+            // On the way to the station and at it, in the middle of a job.
+            (
+                State::ReturningToWash,
+                SegmentCleaning,
+                Base::Returning,
+                0,
+                Some(Pause),
+            ),
+            (
+                State::Washing,
+                SegmentCleaning,
+                Base::Washing,
+                0,
+                Some(Pause),
+            ),
+            (
+                State::CleanAddWater,
+                AutoCleaning,
+                Base::CleanAddWater,
+                0,
+                Some(Pause),
+            ),
+            (
+                State::WashingPaused,
+                SegmentCleaning,
+                Base::Paused,
+                0,
+                Some(Resume),
+            ),
+            (
+                State::Washing,
+                CustomCleaningWashingPaused,
+                Base::Idle,
+                0,
+                Some(Pause),
+            ),
+            (
+                State::WashingPaused,
+                CustomCleaningWashingPaused,
+                Base::Paused,
+                0,
+                Some(Resume),
+            ),
+            (
+                State::ReturningAutoEmpty,
+                ZoneCleaning,
+                Base::Idle,
+                0,
+                Some(Pause),
+            ),
+            (
+                State::AutoEmptying,
+                ZoneCleaning,
+                Base::Idle,
+                0,
+                Some(Pause),
+            ),
+            (
+                State::AutoEmptying,
+                ZoneCleaningPaused,
+                Base::Idle,
+                0,
+                Some(Resume),
+            ),
+            (
+                State::InstallingMop,
+                ReturningInstallMop,
+                Base::Idle,
+                0,
+                Some(Pause),
+            ),
+            // Asleep in the middle of a job, and charging to go on with it.
+            (
+                State::Idle,
+                SegmentCleaningPaused,
+                Base::Idle,
+                0,
+                Some(Resume),
+            ),
+            (State::Charging, AutoCleaning, Base::Idle, 1, Some(Resume)),
+            // Between two stages the robot reports no task while it washes the pads.
+            (State::Washing, Completed, Base::Washing, 0, Some(Pause)),
+            (
+                State::WashingPaused,
+                Completed,
+                Base::Paused,
+                0,
+                Some(Resume),
+            ),
+            // Nothing of a cleaning, or a fault that comes first.
+            (State::Charging, Completed, Base::Idle, 0, None),
+            (State::Returning, Completed, Base::Idle, 0, None),
+            (
+                State::Drying,
+                ReturningInstallMop,
+                Base::Drying,
+                0,
+                Some(Pause),
+            ),
+            (State::Drying, Completed, Base::Drying, 0, None),
+            (State::Error, SegmentCleaning, Base::Idle, 0, None),
+        ] {
+            let mut status = Status::default();
+            status.update(STATE, &RawValue::Int(state.code()));
+            status.update(TASK, &RawValue::Int(task.code()));
+            status.update(STATION, &RawValue::Int(base.code()));
+            status.update(CLEANING_PAUSED, &RawValue::Int(waits));
+            assert_eq!(job_control(&status), expected, "{state:?} {task:?}");
+        }
     }
 
     #[test]

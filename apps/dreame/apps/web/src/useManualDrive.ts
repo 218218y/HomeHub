@@ -97,6 +97,7 @@ export function useManualDrive({
   returningToDock,
   atDock,
   dock,
+  leaveTaskAndDock,
   coordinated,
   robotActive,
   drying,
@@ -122,6 +123,8 @@ export function useManualDrive({
   returningToDock: boolean;
   atDock: boolean;
   dock: () => Promise<Receipt | undefined>;
+  /** Asks whether to give up the task of the robot and return. Only while there is a task to give up. */
+  leaveTaskAndDock: (() => void) | undefined;
   /** The robot works on a task of its own. */
   robotActive: boolean;
   /** The station dries the mop pads and can stop. */
@@ -229,7 +232,8 @@ export function useManualDrive({
     !pressed && state !== 'stopping' && state !== 'uncertain' && state !== 'arming' && state !== 'holding';
   // Free for a request that ends the drive first, if there is one.
   const free = online && !motionBusy && !navBlocked && !taskBusy && controlsAtRest;
-  const dockEnabled = free && (canDock || resting || driven);
+  const dockAtOnce = canDock || resting || driven;
+  const dockEnabled = free && (dockAtOnce || leaveTaskAndDock !== undefined);
   const canLeave = online && atDock && leaveDockAvailable;
   const leaveEnabled = free && canLeave;
   const cleanEnabled = free && !picking && (!robotActive || drying);
@@ -364,6 +368,7 @@ export function useManualDrive({
   }
   async function sendDock() {
     if (!dockEnabled || dockInProgress.current || unavailable.current || navigationRef.current !== 'ready') return;
+    if (!dockAtOnce) return leaveTaskAndDock?.();
     if (!(await runTask(async wanted => ((await settle(wanted)) ? undefined : 'settleFailed')))) return;
     if (dockInProgress.current || current.current) return;
     dockInProgress.current = true;

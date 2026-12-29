@@ -4,6 +4,7 @@ import {
   Minimize2,
   Minus,
   Plus,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   Undo2,
@@ -123,5 +124,23 @@ export function ViewSaving({ saved, t }: { saved: SavedView; t: T }) {
         </button>
       )}
     </>
+  );
+}
+
+/** Stands in the corner also when there is no map to show, and above the notices of the page. */
+export function MapRefresh({ run, busy, t }: { run: () => void; busy: boolean; t: (key: TextKey) => string }) {
+  const label = t('refreshRobotMap');
+  return (
+    <button
+      type="button"
+      className="map-refresh"
+      title={label}
+      aria-label={label}
+      aria-busy={busy}
+      disabled={busy}
+      onClick={run}
+    >
+      <RefreshCw size={16} />
+    </button>
   );
 }

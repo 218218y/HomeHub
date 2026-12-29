@@ -1,18 +1,24 @@
-import { Pause, Play, Square, Waves, Wind } from 'lucide-react';
+import { Play, Square, Waves, Wind } from 'lucide-react';
 import type { StationAction } from '../../../../packages/api-contracts';
 import type { Dashboard } from '../robot/useDashboard';
 
-const icons = { empty: Wind, dry: Wind, stopDry: Square, stopWash: Pause, wash: Waves } as const;
+const icons = { empty: Wind, dry: Wind, stopDry: Square, wash: Waves } as const;
 
-/** What the station offers now. An action that first cancels the present work asks before it. */
-export function offeredStationActions({ snapshot, robot }: Dashboard): StationAction[] {
+type Offered = Exclude<StationAction, 'stopWash'>;
+
+/**
+ * What the station offers now. An action that first cancels the present work asks before it.
+ * Pausing a wash of the pads and going on with it belong to the one button that pauses the job.
+ */
+export function offeredStationActions({ snapshot, robot }: Dashboard): Offered[] {
   const direct = snapshot.station;
   const afterCancel = (snapshot.stationAfterCancel ?? []).filter(
     action => action === 'dry' && !direct.includes('stopDry'),
   );
-  return [...new Set([...direct, ...afterCancel])].filter(
-    action => !robot.mapHold || action === 'stopDry' || (action === 'stopWash' && robot.heldNative),
-  );
+  const washPaused = snapshot.stationStatus === 'stationPaused';
+  return [...new Set([...direct, ...afterCancel])]
+    .filter(action => action !== 'stopWash')
+    .filter(action => (robot.mapHold ? action === 'stopDry' : action !== 'wash' || !washPaused));
 }
 
 export function StationButtons({ dashboard }: { dashboard: Dashboard }) {
@@ -21,21 +27,14 @@ export function StationButtons({ dashboard }: { dashboard: Dashboard }) {
   return offeredStationActions(dashboard).map(action => {
     const direct = snapshot.station.includes(action);
     const label =
-      action === 'wash' && snapshot.stationStatus === 'stationPaused'
-        ? 'resumeWash'
-        : onTheWay && action === 'wash'
-          ? 'washDuringJob'
-          : onTheWay && action === 'empty'
-            ? 'emptyDuringJob'
-            : action;
+      onTheWay && action === 'wash' ? 'washDuringJob' : onTheWay && action === 'empty' ? 'emptyDuringJob' : action;
     const Icon = icons[action];
-    const endsActivity = direct && (action === 'stopDry' || action === 'stopWash' || label === 'resumeWash');
     return (
       <button
         type="button"
         key={action}
         className="secondary-button"
-        data-active-action={endsActivity || undefined}
+        data-active-action={(direct && action === 'stopDry') || undefined}
         disabled={
           robot.mapHold && action === 'stopDry'
             ? !access.canControl || flights.pending || flights.stopping

@@ -53,6 +53,7 @@ pub(super) async fn authorized_step(
     };
     app.journal.reserve(id, &entry)?;
     let mut dispatch = commands::Dispatch {
+        routes: None,
         id,
         deadline: tokio::time::Instant::now() + Duration::from_secs(45),
         journal: &app.journal,
@@ -293,6 +294,7 @@ pub(super) async fn wait_completed(
                 scope,
                 phase,
                 dust: empty,
+                ..
             } = observation;
             let expected = stage.target.scope();
             if scope == Some(expected) && !seen {

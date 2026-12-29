@@ -18,7 +18,7 @@ import { EditConfirmation, MapEditor } from './map/MapEditor';
 import { MapFooter } from './map/MapFooter';
 import { MapLayers } from './map/MapLayers';
 import { MapMarks } from './map/MapMarks';
-import { MapTools, NewerViewNotice, Orientation, ViewSaving } from './map/MapTools';
+import { MapRefresh, MapTools, NewerViewNotice, Orientation, ViewSaving } from './map/MapTools';
 import { RectangleControls, shownBounds } from './map/RectangleControls';
 import { localizedRoom } from './map/roomNames';
 import { useMapEditor } from './map/useMapEditor';
@@ -71,6 +71,8 @@ type Props = {
   driveTarget?: DriveTarget;
   mapState?: 'loading' | 'failed' | 'stale';
   retryMap?: () => void;
+  /** Asks the robot which map it uses now, and for that map. */
+  refresh?: { run: () => void; busy: boolean };
   csrf?: string;
   canEdit: boolean;
   canSave: boolean;
@@ -187,7 +189,9 @@ function useMapScene(props: Props) {
     shownBounds({ id: zoneAreaId(index), bounds: zone }, pointer.rectangleDraft),
   );
   const activeRooms = props.scopeLocked ? props.rooms : live?.activeRooms;
-  const focused = !editing && props.cleaningJob && activeRooms?.length ? activeRooms : undefined;
+  // While a job runs, only its rooms keep their colour. A job of zones has no rooms of its own.
+  const inJob = activeRooms?.length || props.activeZones?.length ? activeRooms : undefined;
+  const focused = !editing && props.cleaningJob ? inJob : undefined;
   const selected = editing
     ? editor.room
       ? [editor.room, ...(editor.otherRoom ? [editor.otherRoom] : [])]
@@ -256,6 +260,7 @@ export function MapView(props: Props) {
         data-picking={props.driveTarget?.selecting || undefined}
       >
         {readOnly && map && <CoverageLegend coverage={cleaned} t={t} />}
+        {props.refresh && <MapRefresh {...props.refresh} t={t} />}
         {!map || !scene.measured || saved.pending ? (
           <MapPlaceholder
             text={

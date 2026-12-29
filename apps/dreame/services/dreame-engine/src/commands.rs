@@ -7,6 +7,7 @@ pub(crate) fn check_cleaning_zones(
     prepare::build_zone_command(map, areas, Default::default()).map(|_| ())
 }
 mod request;
+mod route_choice;
 mod station_maintenance;
 mod status;
 pub(crate) use station_maintenance::READINESS_PROPERTIES as MAINTENANCE_READINESS_PROPERTIES;
@@ -26,7 +27,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 
-use prepare::{prepare, station_command, thorough_route};
+use prepare::{prepare, starting_route, station_command};
 pub(crate) use request::NativeSelection;
 pub use request::Request;
 pub(crate) use request::i64_string::Id as MapId;
@@ -39,6 +40,7 @@ pub(crate) struct SequenceObservation {
     pub idle: bool,
     pub scope: Option<&'static str>,
     pub phase: &'static str,
+    pub control: Option<status::JobControl>,
     pub dust: Option<dreame_model::enums::AutoEmptyStatus>,
 }
 
@@ -55,6 +57,7 @@ pub(crate) async fn sequence_observation(
         idle: free_for_work(&s),
         scope: status::cleaning_scope(&s),
         phase: status::phase(&s),
+        control: status::job_control(&s),
         dust: s.station.auto_empty.and_then(|value| value.known()),
     })
 }
@@ -85,6 +88,8 @@ pub(crate) async fn recovered_map_observation(robot: &Robot) -> anyhow::Result<S
     );
     Ok(status)
 }
+pub(crate) use route_choice::RouteChoices;
+pub(crate) use status::JobControl;
 use status::{ACTIVITY, CLEANING_PAUSED, can_cancel, free_for_work, station_state};
 pub(crate) use status::{
     AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, DRAINAGE_STATUS, DRYING_PROGRESS, DUST_COLLECTION,
@@ -139,6 +144,8 @@ pub struct Dispatch<'a> {
     pub journal: &'a Journal,
     pub entry: &'a mut Entry,
     pub authorize: Option<&'a (dyn Fn() -> anyhow::Result<()> + Sync)>,
+    /// The routes that a person chose. `None`: a step of a run, which brings its own.
+    pub routes: Option<&'a RouteChoices>,
 }
 
 impl Dispatch<'_> {
@@ -215,26 +222,49 @@ pub async fn execute(
         dispatch,
     )
     .await?;
-    if matches!(
-        (request, outcome),
+    match (request, outcome) {
         (
             Request::Mode {
+                value,
                 thorough_route: true,
-                ..
             },
-            Outcome::Verified | Outcome::SettingsChanged
-        )
-    ) {
-        return Ok(choose_thorough_route(robot, request, outcome, &mut stop, dispatch).await);
+            Outcome::Verified | Outcome::SettingsChanged,
+        ) => {
+            let mode = (value.as_str(), outcome);
+            Ok(choose_starting_route(robot, request, mode, &mut stop, dispatch).await)
+        }
+        (
+            Request::Route {
+                value,
+                expected_mode: None,
+            },
+            Outcome::Verified,
+        ) => {
+            keep_route(robot, value, dispatch).await;
+            Ok(outcome)
+        }
+        _ => Ok(outcome),
     }
-    Ok(outcome)
 }
 
-/// Completes a new mode with its most thorough route. The mode itself is already set.
-async fn choose_thorough_route(
+/// Remembers a route that a person chose, for the mode that the robot has now.
+async fn keep_route(robot: &Robot, route: &str, dispatch: &Dispatch<'_>) {
+    let Some(routes) = dispatch.routes else {
+        return;
+    };
+    let read = tokio::time::timeout_at(dispatch.deadline, fresh(robot, &[MODE])).await;
+    if let Ok(Ok(status)) = read
+        && let Some(mode) = reported_mode(&status)
+    {
+        routes.keep(mode, route);
+    }
+}
+
+/// Completes a new mode with the route that it starts with. The mode itself is already set.
+async fn choose_starting_route(
     robot: &Robot,
     request: &Request,
-    mode_outcome: Outcome,
+    (mode, mode_outcome): (&str, Outcome),
     stop: &mut tokio::sync::watch::Receiver<u64>,
     dispatch: &mut Dispatch<'_>,
 ) -> Outcome {
@@ -247,7 +277,8 @@ async fn choose_thorough_route(
     let Ok(Ok(status)) = read else {
         return Outcome::Partial;
     };
-    let Some((command, verify)) = thorough_route(status) else {
+    let chosen = dispatch.routes.and_then(|routes| routes.last(mode));
+    let Some((command, verify)) = starting_route(status, chosen.as_deref()) else {
         return mode_outcome;
     };
     let last = LastStep {
@@ -961,6 +992,7 @@ mod tests {
             false,
             stop,
             &mut Dispatch {
+                routes: None,
                 authorize: None,
                 id,
                 journal: &journal,

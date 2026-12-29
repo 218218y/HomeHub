@@ -83,7 +83,7 @@ test('active rooms keep their colors while other rooms turn gray, with typed cle
   await page.getByRole('button', { name: 'התחל ניקיון', exact: true }).click();
   await expect(page.locator('[data-room-shape="1"]')).toHaveAttribute('data-room-state', 'active');
   await expect(page.locator('[data-room-shape="3"]')).toHaveAttribute('data-room-state', 'active');
-  await expect(page.locator('[data-room-shape="2"]')).toHaveCSS('fill', 'rgb(225, 228, 232)');
+  await expect(page.locator('[data-room-shape="2"]')).toHaveCSS('fill', 'rgb(221, 223, 228)');
   await expect(page.locator('.sweep-coverage')).toBeVisible();
   await expect(page.locator('.mop-coverage')).toBeVisible();
   await page.getByRole('button', { name: 'כל הבית', exact: true }).click();

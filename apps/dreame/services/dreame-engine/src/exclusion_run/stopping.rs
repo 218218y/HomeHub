@@ -150,6 +150,7 @@ pub(crate) async fn backup_stop(
         Ok(())
     };
     let mut dispatch = commands::Dispatch {
+        routes: None,
         id: authority.permit,
         deadline: deadline.into(),
         journal: &app.journal,

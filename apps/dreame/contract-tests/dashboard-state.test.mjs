@@ -65,6 +65,15 @@ test('a running job is observed: it locks the choice and offers its own pause', 
   assert.equal(plan.scopeNeedsStop, true);
 });
 
+test('a job that is at the station, or asleep, is paused and continued like one on the floor', () => {
+  const washing = decide({ ...docked, phase: 'stationBusy', cleaningJob: true, canCancel: true, jobControl: 'pause' });
+  assert.equal(washing.robot.jobAction, 'pause');
+  assert.deepEqual([washing.plan.canStart, washing.plan.jobDisabled], [true, false]);
+  const asleep = decide({ ...docked, phase: 'idle', cleaningJob: true, canCancel: true, jobControl: 'resume' });
+  assert.equal(asleep.robot.jobAction, 'resume');
+  assert.equal(decide({ ...docked, jobControl: null }).robot.jobAction, undefined);
+});
+
 test('coordination that is sixteen seconds old is not a permission to start', () => {
   const fresh = decide({ ...coordinated, coordinationUpdatedAt: clock - 15_999 });
   assert.equal(fresh.plan.canStart, true);

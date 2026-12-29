@@ -94,21 +94,26 @@ pub(super) fn route(status: Status, value: &str, expected_mode: Option<&PlanMode
     ))
 }
 
-/// The routes from the most thorough to the quickest.
-const BY_THOROUGHNESS: [&str; 4] = ["slow", "intensive", "standard", "quick"];
-
-/// The route that a newly chosen mode starts with: the most thorough one that the robot offers when it mops.
-/// A mode without mopping keeps its route, unless the robot does not offer that route there. `None`: the
-/// robot already has it, or has no routes.
-pub(in crate::commands) fn thorough_route(status: Status) -> Option<(Command, Verify)> {
+/// The route that a newly chosen mode starts with. A mode that mops alone or after vacuuming starts with the
+/// route that was `chosen` in it before, and else with the thorough one. Vacuuming and mopping together starts
+/// with the standard route. Vacuuming alone keeps its route, unless the robot does not offer that route there.
+/// `None`: the robot already has it, or has no routes.
+pub(in crate::commands) fn starting_route(
+    status: Status,
+    chosen: Option<&str>,
+) -> Option<(Command, Verify)> {
     let route = route_options(&status)?;
-    let offered = route.options.iter().any(|(_, code)| *code == route.current);
-    if mode(&status)? == CleaningMode::Sweeping && offered {
-        return None;
-    }
-    let (key, target) = BY_THOROUGHNESS
-        .iter()
-        .find_map(|key| route.options.iter().find(|(name, _)| name == key))
+    let wanted = match mode(&status)? {
+        CleaningMode::Mopping | CleaningMode::MoppingAfterSweeping => [chosen, Some("intensive")],
+        CleaningMode::Sweeping if route.options.iter().any(|(_, code)| *code == route.current) => {
+            return None;
+        }
+        _ => [None, Some("standard")],
+    };
+    let (key, target) = wanted
+        .into_iter()
+        .flatten()
+        .find_map(|key| route.options.iter().find(|(name, _)| *name == key))
         .map(|(_, code)| (route.property_key, *code))?;
     (target != route.current).then(|| {
         (

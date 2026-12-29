@@ -42,6 +42,8 @@ export type DreameShortcutSnapshot = {
   cleaningEstimate?: number;
   cleaningTask?: { stage: number; stages: number };
   cleaningScope?: 'all' | 'rooms' | 'zone';
+  /** What can be done next with the present job, also while the robot is at the station. */
+  jobControl?: 'pause' | 'resume';
   canCancel: boolean;
   workActive: boolean;
   coordinationArmed?: boolean;
@@ -105,6 +107,8 @@ export function decodeDreameShortcut(id: string, payload: unknown): DreameShortc
       : undefined;
   const suppliedScope = snapshot.cleaningScope;
   const cleaningScope = suppliedScope == null ? undefined : oneOf(suppliedScope, ['all', 'rooms', 'zone']);
+  const suppliedControl = snapshot.jobControl;
+  const jobControl = suppliedControl == null ? undefined : oneOf(suppliedControl, ['pause', 'resume']);
   const active = snapshot.workActive;
   const cancel = snapshot.canCancel;
   if ((active != null && typeof active !== 'boolean') || (cancel != null && typeof cancel !== 'boolean'))
@@ -145,6 +149,7 @@ export function decodeDreameShortcut(id: string, payload: unknown): DreameShortc
     ...(cleaningEstimate !== undefined && { cleaningEstimate }),
     ...(cleaningTask && { cleaningTask }),
     ...(cleaningScope && { cleaningScope }),
+    ...(jobControl && { jobControl }),
     ...(coordinationArmed && { coordinationArmed }),
     ...(snapshot.coordinationUnknown === true && { coordinationUnknown: true }),
     ...(sharedRun && { sharedRun }),
@@ -158,6 +163,7 @@ export function dreameCsrf(payload: unknown): string {
 
 export function dreameShortcutActions(snapshot: DreameShortcutSnapshot): readonly DreameKind[] {
   const { connection, phase, workActive, canCancel, sharedRun } = snapshot;
+  const reported = snapshot.jobControl ?? (phase === 'cleaning' ? 'pause' : phase === 'paused' ? 'resume' : undefined);
   const actions: DreameKind[] = [];
   if (sharedRun?.mapHold) {
     if (sharedRun.nativeHoldControl !== true) return actions;
@@ -172,7 +178,7 @@ export function dreameShortcutActions(snapshot: DreameShortcutSnapshot): readonl
           ? intent.action === 'pause'
             ? 'resume'
             : 'pause'
-          : phase === 'paused' || sharedRun.controlPaused
+          : reported === 'resume' || sharedRun.controlPaused
             ? 'resume'
             : 'pause',
       );
@@ -182,8 +188,7 @@ export function dreameShortcutActions(snapshot: DreameShortcutSnapshot): readonl
     return actions;
   }
   if (connection === 'online') {
-    if (phase === 'cleaning') actions.push('pause');
-    else if (phase === 'paused') actions.push('resume');
+    if (reported) actions.push(reported);
     else if (!workActive && (phase === 'idle' || phase === 'docked')) {
       actions.push('start');
       if (phase === 'idle') actions.push('dock');

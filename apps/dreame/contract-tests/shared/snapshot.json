@@ -71,6 +71,7 @@
   "workActive": true,
   "canCancel": true,
   "cleaningJob": false,
+  "jobControl": null,
   "cleaningScope": null,
   "stationMaintenance": [
     {
@@ -179,8 +180,8 @@
     "mode": null
   },
   "autoEmptyFrequency": 1,
-  "cleaningEstimate": null,
   "cleaningProgress": null,
+  "cleaningEstimate": null,
   "cleaningTask": null,
   "pauseReason": null,
   "coordinationArmed": true,

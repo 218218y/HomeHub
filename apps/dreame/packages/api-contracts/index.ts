@@ -476,6 +476,8 @@ export type Snapshot = {
   workActive?: boolean;
   canCancel?: boolean;
   cleaningJob?: boolean;
+  /** What can be done next with the present job, on the floor and at the station. `null`: there is nothing to pause. */
+  jobControl?: 'pause' | 'resume' | null;
   cleaningScope?: CleaningScope | null;
   stationMaintenance?: StationMaintenance[];
   stationStatus?: string;
