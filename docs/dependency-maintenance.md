@@ -82,7 +82,7 @@ python scripts/Resolve-PythonLocks.py
 python scripts/Resolve-PythonLocks.py --output artifacts/python-lock-candidates-next
 ```
 
-לעדכון חבילה אחת בלי לשנות את האחרות הוסף `--only PACKAGE` (אפשר כמה פעמים).
+לעדכון חבילה אחת בלי לשנות את האחרות הוסף `--only PACKAGE` (אפשר כמה פעמים, גם חבילה שקיימת ביישום אחד בלבד). גרסת HTTPX של בדיקות כל היישומים נלקחת מ־`apps/aircare/requirements.txt`, ולכן אין לעדכן אותה במקום נוסף מלבד `requirements-dev.txt` של Switcher.
 
 לאחר סקירת ההבדלים העתק כל `<app>.lock.txt` ל-`apps/<app>/python-build.lock` (רק מתוך סט שנוצר והותקן בהצלחה), והריץ:
 
@@ -106,6 +106,11 @@ python scripts/test-prepare-python-build.py
 - Uvicorn עודכן ל־0.58.0 בארבעת היישומים יחד (במקום ‏263–266, שנכשלו כי אינם מחדשים את `python-build.lock`). הנעילה חודשה עם `--only uvicorn`, ולכן כל שאר החבילות נשארו בגרסתן. pycryptodome נשאר ב־4.7.0: קובץ של 4.8.0 (`_raw_aes.pyd`) הועבר להסגר על ידי Windows Defender במחשב הפיתוח, ויש לברר זאת לפני עדכון מלא.
 - פעולות GitHub עודכנו יחד: checkout 7.0.1 (‏282), setup-node 7.2.0, setup-go 7.1.0 ו־upload-artifact 7.0.2. הגרסאות הקודמות נכתבו ל־Node 20, ש־GitHub הוציא משימוש. השינויים השוברים אינם נוגעים לכאן: אין `pull_request_target` או `workflow_run`, אין `packageManager` ב־`package.json`, וגרסת Go מוצמדת.
 - `@types/node` 24.19.5 ו־`lucide-react` 1.94.0 שולבו יחד (‏293, ‏294). הציור של 71 הסמלים שבשימוש הושווה בין הגרסאות: הצורה לא השתנתה. קובץ הנעילה של ‏294 רשם טווח (`^1.94.0`) במקום הגרסה המוצמדת, ותוקן.
+
+### סקירת PR ‏361, 29.12.2026
+
+- FastAPI ‏0.168.5 בארבעת היישומים, HTTPX ‏0.29.0 ו־aioswitcher ‏6.9.0. הבקשה נכשלה כי אינה מחדשת את `python-build.lock`; הנעילה חודשה עם `--only` לשלוש החבילות, וכל השאר נשארו בגרסתן.
+- קוד המקור של aioswitcher הושווה לגרסה 6.7.0: מבנה ההודעות והפקודות לא השתנה. נוספו הדגם SL04 והצטרפות לקבוצת multicast, שבה מכשירים עם קושחה חדשה מודיעים על עצמם. ב־HTTPX השתנו בעיקר נוסחי שגיאות.
 
 ## מצב go2rtc, 17 בדצמבר 2026
 

@@ -56,8 +56,12 @@ class LockTests(unittest.TestCase):
     def test_a_named_update_keeps_every_other_locked_version(self):
         lock = locks.lock_from_report(self.report(package("Zoo"), package(), package("uvicorn", "0.1")))
         self.assertEqual(locks.kept_versions(lock, ["Uvicorn"]), "example-pkg==1.2.3\nzoo==1.2.3\n")
-        with self.assertRaises(ValueError):
-            locks.kept_versions(lock, ["unknown"])
+
+    def test_a_named_update_may_belong_to_one_app_only(self):
+        both = [locks.lock_from_report(self.report(package("Zoo"))), locks.lock_from_report(self.report(package()))]
+        locks.check_names(both, ["zoo", "Example.pkg"])
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            locks.check_names(both, ["zoo", "unknown"])
 
     def test_build_scripts_use_the_shared_locked_environment(self):
         build_scripts = {
@@ -80,7 +84,7 @@ class LockTests(unittest.TestCase):
             args = locks.inputs_for(app)
             self.assertTrue(Path(args[1]).is_file())
             self.assertIn("pyinstaller==6.22.3", args)
-            self.assertIn("httpx==0.28.1", args)
+            self.assertEqual(sum(argument.startswith("httpx==") for argument in args), 1)
             self.assertIn("tzdata==2026.6", args)
             self.assertIn("setuptools>=77", args)
         self.assertTrue(locks.inputs_for("switcher")[1].endswith("requirements-dev.txt"))

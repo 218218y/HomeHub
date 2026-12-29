@@ -39,7 +39,7 @@ class PrepareTests(unittest.TestCase):
     def test_stale_direct_requirement_rejected(self):
         text = (ROOT / "apps/aircare" / LOCK_NAME).read_text()
         with self.assertRaisesRegex(ValueError, "fastapi"):
-            validate_lock("aircare", text.replace("fastapi==0.165.2", "fastapi==0.165.0"))
+            validate_lock("aircare", text.replace("\nfastapi==", "\nfastapi==0."))
         with self.assertRaisesRegex(ValueError, "httpx"):
             validate_lock("aircare", "\n".join(line for line in text.splitlines() if not line.startswith("httpx==")))
 
