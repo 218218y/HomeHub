@@ -90,6 +90,13 @@ function holdLastFrame(camera) {
 }
 
 /** @param {Camera} camera */
+function dropPreview(camera) {
+  camera.preview?.remove();
+  camera.preview = undefined;
+  camera.zoom.release();
+}
+
+/** @param {Camera} camera */
 export function updatePlaybackTimer(camera) {
   const session = camera.session;
   if (!session) return;
@@ -124,10 +131,8 @@ export function clearPlayback(camera, preservePreview = false) {
   camera.session = undefined;
   clearTimeout(camera.stableTimer);
   camera.stableTimer = undefined;
-  if (!preservePreview) {
-    camera.preview?.remove();
-    camera.preview = undefined;
-  }
+  if (!preservePreview) dropPreview(camera);
+  if (!camera.preview) camera.zoom.release();
   session?.dispose();
   if (player) camera.talk.playerClosed(player);
   updateTile(camera);
@@ -439,8 +444,7 @@ export function setWanted(camera, wanted, retry = false) {
     if (!wanted) {
       camera.desiredNative = usesNative(camera);
       camera.soundEnabled = preferences.audioByDefault;
-      camera.preview?.remove();
-      camera.preview = undefined;
+      dropPreview(camera);
     }
   }
   if (wanted && !camera.wanted) camera.soundEnabled = preferences.audioByDefault;

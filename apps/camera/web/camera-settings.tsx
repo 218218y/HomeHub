@@ -348,6 +348,7 @@ export function CameraSettings({
         <ViewingSettings state={state} actions={actions} volume={volume} />
         <LayoutSettings state={state} actions={actions} />
         <ServiceSettings state={state} actions={actions} dialog={dialog} />
+        <StreamSettings state={state} actions={actions} />
       </div>
     </details>
   );
@@ -364,33 +365,7 @@ function ViewingSettings({
 }) {
   return (
     <>
-      <label htmlFor="live-engine">מנוע צפייה חיה</label>
-      <select
-        id="live-engine"
-        value={state.engine}
-        onChange={event => actions?.engine(event.currentTarget.value as Preferences['engine'])}
-      >
-        <option value="go2rtc">go2rtc – צפייה מהירה</option>
-        <option value="xiaomi">Xiaomi – צפייה ושליטה</option>
-      </select>
       <DefaultQuality state={state} choose={actions?.quality} />
-      <SettingSwitch
-        inputId="live-dual-view"
-        title="צפייה בשתי עדשות C500os דרך Xiaomi"
-        detail="שידור מקביל במצלמות נתמכות"
-        checked={state.dualView}
-        change={actions?.dualView}
-      />
-      <label htmlFor="stream-policy">שידורים ברקע</label>
-      <select
-        id="stream-policy"
-        value={state.policy}
-        onChange={event => actions?.policy(event.currentTarget.value as Preferences['policy'])}
-      >
-        <option value="keep">שמירה על שידורים פתוחים</option>
-        <option value="balanced">שמירה בהגדלה, חיסכון בהקלטות</option>
-        <option value="economy">חיסכון במיקוד ואחרי דקה ברקע</option>
-      </select>
       <SettingSwitch
         inputId="audio-by-default"
         title="שמע פעיל כברירת מחדל"
@@ -415,6 +390,40 @@ function ViewingSettings({
         checked={state.resumeSelection}
         change={actions?.resume}
       />
+    </>
+  );
+}
+
+/** How the pictures arrive. Set once and seldom changed, so it closes the menu. */
+function StreamSettings({ state, actions }: { state: Settings; actions: SettingsActions | undefined }) {
+  return (
+    <>
+      <label htmlFor="live-engine">מנוע צפייה חיה</label>
+      <select
+        id="live-engine"
+        value={state.engine}
+        onChange={event => actions?.engine(event.currentTarget.value as Preferences['engine'])}
+      >
+        <option value="go2rtc">go2rtc – צפייה מהירה</option>
+        <option value="xiaomi">Xiaomi – צפייה ושליטה</option>
+      </select>
+      <SettingSwitch
+        inputId="live-dual-view"
+        title="צפייה בשתי עדשות C500os דרך Xiaomi"
+        detail="שידור מקביל במצלמות נתמכות"
+        checked={state.dualView}
+        change={actions?.dualView}
+      />
+      <label htmlFor="stream-policy">שידורים ברקע</label>
+      <select
+        id="stream-policy"
+        value={state.policy}
+        onChange={event => actions?.policy(event.currentTarget.value as Preferences['policy'])}
+      >
+        <option value="keep">שמירה על שידורים פתוחים</option>
+        <option value="balanced">שמירה בהגדלה, חיסכון בהקלטות</option>
+        <option value="economy">חיסכון במיקוד ואחרי דקה ברקע</option>
+      </select>
     </>
   );
 }

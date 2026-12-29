@@ -14,9 +14,7 @@ export function playerPicture(player) {
     frame.width = Math.min(heldFrameWidth, video.videoWidth);
     frame.height = Math.round((frame.width * video.videoHeight) / video.videoWidth);
     frame.className = 'archive-held-frame';
-    frame.setAttribute('data-video-zoom-picture', '');
     frame.setAttribute('aria-hidden', 'true');
-    frame.style.transform = video.style.transform;
     try {
       frame.getContext('2d')?.drawImage(video, 0, 0, frame.width, frame.height);
     } catch {

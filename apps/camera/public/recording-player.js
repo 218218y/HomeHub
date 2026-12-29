@@ -152,8 +152,9 @@ export function recordingPlayer({
     }
     if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
     state.objectUrl = undefined;
-    if (!keepZoom) zoom.reset();
     const held = state.heldFrame !== undefined;
+    if (!keepZoom) zoom.reset();
+    else if (!held) zoom.release();
     show({ placeholder: !held, prompt: undefined, controls: held });
     renderIntent();
     status.text = '';

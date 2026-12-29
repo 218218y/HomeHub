@@ -3,6 +3,32 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { createHash } = require('node:crypto');
 
+// A playing video for each surface, and the part of it that was last drawn: its middle and its size, as fractions
+// of the video. Undefined while the video itself is what the page shows.
+const observed = `
+  const still = document.createElement('canvas');
+  still.width = 1280; still.height = 720;
+  let shade = 0;
+  const paintStill = () => { const c = still.getContext('2d'); c.fillStyle = shade++ % 2 ? '#123' : '#124'; c.fillRect(0, 0, 1280, 720); };
+  paintStill(); setInterval(paintStill, 50);
+  for (const video of document.querySelectorAll('video')) { video.muted = true; video.srcObject = still.captureStream(20); await video.play(); }
+  const parts = new WeakMap();
+  const { drawImage } = CanvasRenderingContext2D.prototype;
+  CanvasRenderingContext2D.prototype.drawImage = function (video, ...rest) {
+    drawImage.call(this, video, ...rest);
+    const [x, y, width, height] = rest;
+    parts.set(this.canvas, {
+      x: (x + width / 2) / video.videoWidth, y: (y + height / 2) / video.videoHeight, size: width / video.videoWidth });
+  };
+  window.partOf = selector => {
+    const canvas = document.querySelector(selector + ' > .enlarged-picture');
+    return canvas && !canvas.hidden ? parts.get(canvas) : undefined;
+  };
+  window.zoomOf = selector => {
+    const button = document.querySelector(selector + ' > .zoom-reset');
+    return button && !button.hidden ? button.textContent : '';
+  };`;
+
 // Use the production gesture module and styles in a small real Chromium page.
 // This isolates input and painting from network, video decoding and cameras.
 async function exerciseVideoZoom(browser) {
@@ -18,9 +44,10 @@ async function exerciseVideoZoom(browser) {
       <style>${read('../../../shared/ui/presentation.css')}</style><style>${read('../../../shared/ui/base.css')}</style><style>${read('../../../shared/ui/camera-archive.css')}
 ${read('../public/style.css')}
       body { margin: 0; min-height: 1800px; } #live { width: 100%; height: 280px; } #archive { width: 100%; height: 100%; }
-      </style></head><body><div class="camera-card"><div id="live" class="tile-screen"><div id="picture" class="video-layer"></div>
+      </style></head><body><div class="camera-card"><div id="live" class="tile-screen"><div id="picture" class="video-layer"><video></video></div>
       <div id="archive" class="archive-screen"><video id="recording"></video></div></div></div>
       <script type="module">${read('../public/video-zoom.js')}
+      ${observed}
       const lifetime = new AbortController();
       window.liveZoom = attachZoom(live, picture, () => true, lifetime.signal);
       window.archiveZoom = attachZoom(archive, recording, () => true, lifetime.signal);
@@ -74,8 +101,8 @@ ${read('../public/style.css')}
     });
     assert.equal(await page.locator('#archive').evaluate(node => getComputedStyle(node).touchAction), 'none');
     assert.equal(await wheel('#archive', true), true);
-    await page.waitForFunction(() => recording.style.transform.includes('scale('));
-    assert.equal(await page.locator('#picture').evaluate(node => node.style.transform), '');
+    await page.waitForFunction(() => window.partOf('#archive')?.size < 0.9);
+    assert.equal(await page.evaluate(() => window.partOf('#live')), undefined, 'one gesture enlarges one picture');
     const burst = await page.evaluate(() => {
       let reads = 0;
       const original = archive.getBoundingClientRect;
@@ -83,7 +110,7 @@ ${read('../public/style.css')}
         reads++;
         return original.call(this);
       };
-      const before = recording.style.transform;
+      const before = window.zoomOf('#archive');
       try {
         for (let i = 0; i < 40; i++)
           archive.dispatchEvent(
@@ -95,14 +122,28 @@ ${read('../public/style.css')}
               clientY: 140,
             }),
           );
-        return { reads, unchanged: before === recording.style.transform };
+        return { reads, unchanged: before === window.zoomOf('#archive') };
       } finally {
         archive.getBoundingClientRect = original;
       }
     });
     assert.ok(burst.reads <= 1 && burst.unchanged, 'one geometry read and no synchronous repaint for an input burst');
-    await page.waitForFunction(() => recording.style.transform.includes('scale(10)'));
-    const previous = await page.locator('#recording').evaluate(node => node.style.transform);
+    // The wheel leads the picture there in steps that can be seen, without a jump.
+    const glide = await page.evaluate(async () => {
+      const sizes = [];
+      while (window.zoomOf('#archive') !== '1000%') {
+        sizes.push(window.partOf('#archive').size);
+        await new Promise(requestAnimationFrame);
+      }
+      return sizes;
+    });
+    assert.ok(glide.length >= 5, `the picture glides to its new size: ${glide}`);
+    assert.ok(
+      glide.every((size, index) => !index || size <= glide[index - 1]),
+      `the picture only grows on its way: ${glide}`,
+    );
+    const previous = await page.evaluate(() => window.partOf('#archive'));
+    assert.ok(Math.abs(previous.size - 0.1) < 1e-6);
     const surface = page.locator('#archive');
     await surface.hover();
     const drag = await surface.boundingBox();
@@ -119,12 +160,12 @@ ${read('../public/style.css')}
     await page.mouse.down();
     await page.mouse.move(x + 40, y + 20, { steps: 5 });
     await page.mouse.up();
-    await page.waitForFunction(before => recording.style.transform !== before, previous);
+    await page.waitForFunction(before => window.partOf('#archive').x < before.x - 0.001, previous);
     await page.evaluate(() => {
       window.archiveZoom.setMode('page');
       window.liveZoom.setMode('page');
     });
-    assert.equal(await page.locator('#recording').evaluate(node => node.style.transform), '');
+    assert.equal(await page.evaluate(() => window.partOf('#archive')), undefined);
     assert.equal(await page.locator('#archive').evaluate(node => getComputedStyle(node).touchAction), 'auto');
     await page.evaluate(async () => {
       window.archiveZoom.setMode('fullscreen');
@@ -146,11 +187,10 @@ ${read('../public/style.css')}
         [230 + i * 5, touchY],
       ]);
     await touch('touchEnd');
-    await page.waitForFunction(() => recording.style.transform.includes('scale('));
+    await page.waitForFunction(() => window.partOf('#archive')?.size < 0.9);
     assert.equal(await page.evaluate(() => visualViewport.scale), 1);
     await page.evaluate(() => window.disposeZoom());
-    assert.equal(await page.locator('.zoom-reset').count(), 0);
-    assert.equal(await page.locator('#recording').evaluate(node => node.style.transform), '');
+    assert.equal(await page.locator('.zoom-reset, .enlarged-picture').count(), 0);
   } finally {
     await page.close();
   }
@@ -159,7 +199,7 @@ ${read('../public/style.css')}
 }
 
 // A fullscreen picture must not drift when its viewport changes or when
-// the browser tries to scroll its transformed overflow. Test both renderers
+// the browser tries to scroll its overflow. Test both renderers
 // in RTL, with the real styles and a non-central 10x focal point.
 async function exerciseStableZoom(browser) {
   const page = await browser.newPage({ viewport: { width: 1000, height: 1100 } });
@@ -169,9 +209,10 @@ async function exerciseStableZoom(browser) {
       <style>${read('../../../shared/ui/presentation.css')}</style><style>${read('../../../shared/ui/base.css')}</style><style>${read('../../../shared/ui/camera-archive.css')}
 ${read('../public/style.css')}
       body { margin: 0; } .test-surface { width: 800px; height: 450px; border: 0; }
-      </style></head><body><div id="live" class="tile-screen test-surface"><div id="picture" class="video-layer"></div></div>
+      </style></head><body><div id="live" class="tile-screen test-surface"><div id="picture" class="video-layer"><video></video></div></div>
       <div id="archive" class="archive-screen test-surface"><video id="recording"></video></div>
       <script type="module">${read('../public/video-zoom.js')}
+      ${observed}
       const lifetime = new AbortController();
       ${read('../public/playback-controls.js')}
       bindPlaybackActivity(live, { signal: lifetime.signal });
@@ -182,12 +223,11 @@ ${read('../public/style.css')}
       for (const zoom of zoomers) zoom.setMode('fullscreen');
       window.zoomLoaded = true;</script></body></html>`);
     await page.waitForFunction(() => window.zoomLoaded);
-    for (const [index, selector, pictureSelector] of [
-      [0, '#live', '#picture'],
-      [1, '#archive', '#recording'],
+    for (const [index, selector] of [
+      [0, '#live'],
+      [1, '#archive'],
     ]) {
-      const surface = page.locator(selector),
-        picture = page.locator(pictureSelector);
+      const surface = page.locator(selector);
       await surface.evaluate(node => {
         const box = node.getBoundingClientRect();
         for (let i = 0; i < 8; i++)
@@ -202,33 +242,15 @@ ${read('../public/style.css')}
             }),
           );
       });
-      await page.waitForFunction(
-        selector => document.querySelector(selector).style.transform.includes('scale(10)'),
-        pictureSelector,
-      );
+      await page.waitForFunction(selector => window.zoomOf(selector) === '1000%', selector);
       const result = await surface.evaluate(async (node, selector) => {
-        const image = document.querySelector(selector);
-        const transform = image.style.transform;
         const settle = () =>
           new Promise(resolve =>
             requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))),
           );
-        const focalPoint = () => {
-          const box = node.getBoundingClientRect(),
-            media = image.getBoundingClientRect();
-          return [
-            (box.left + box.width / 2 - media.left) / media.width,
-            (box.top + box.height / 2 - media.top) / media.height,
-          ];
-        };
-        const before = focalPoint();
-        let reads = 0,
-          writes = 0;
+        const before = window.partOf(selector);
+        let reads = 0;
         const original = node.getBoundingClientRect;
-        const mutation = new MutationObserver(records => {
-          writes += records.length;
-        });
-        mutation.observe(image, { attributes: true, attributeFilter: ['style'] });
         node.getBoundingClientRect = function () {
           reads++;
           return original.call(this);
@@ -239,13 +261,11 @@ ${read('../public/style.css')}
           node.scrollTop = 200;
           await settle();
           const scroll = [node.scrollLeft, node.scrollTop];
-          // An idle viewport resize, including display:none, must not clamp
-          // translations in pixels or cause any JS transform writes.
+          // An idle viewport resize, including display:none, must not move the picture.
           node.style.width = '400px';
           node.style.height = '225px';
           await settle();
-          const resized = focalPoint();
-          reads--; // Explicit test measurement, not a production read.
+          const resized = window.partOf(selector);
           node.style.display = 'none';
           await settle();
           node.style.display = '';
@@ -264,37 +284,30 @@ ${read('../public/style.css')}
               }),
             );
           await settle();
-          return { before, resized, scroll, reads, writes, unchanged: transform === image.style.transform };
+          return { before, resized, scroll, reads, after: window.partOf(selector) };
         } finally {
-          mutation.disconnect();
           node.getBoundingClientRect = original;
         }
-      }, pictureSelector);
+      }, selector);
       assert.deepEqual(result.scroll, [0, 0], 'the zoom surface restores its origin after browser scrolling');
-      assert.ok(
-        result.before.every((value, axis) => Math.abs(value - result.resized[axis]) < 1e-6),
-        'relative focal point survives viewport resize',
-      );
-      assert.ok(result.unchanged, 'temporary zero size must not reset the transform');
+      const same = (one, other) => ['x', 'y', 'size'].every(name => Math.abs(one[name] - other[name]) < 1e-6);
+      assert.ok(same(result.before, result.resized), 'the picture keeps its place through a viewport resize');
+      assert.ok(same(result.before, result.after), 'a temporary zero size must not reset the picture');
       assert.equal(result.reads, 0, 'idle resize and capped zoom perform no geometry reads');
-      assert.equal(result.writes, 0, 'idle resize and capped zoom perform no transform writes');
-      const stableTransform = await picture.evaluate(node => node.style.transform);
       await page.waitForFunction(
         selector => !document.querySelector(selector).classList.contains('playback-active'),
         selector,
       );
-      assert.equal(
-        await picture.evaluate(node => node.style.transform),
-        stableTransform,
-        'control auto-hide does not move the picture',
-      );
+      const part = () => page.evaluate(selector => window.partOf(selector), selector);
+      assert.ok(same(await part(), result.after), 'control auto-hide does not move the picture');
 
       // Drag while ready, lose readiness mid-gesture, then resume: only the
       // new five-pixel movement should be applied, not the buffered movement.
       const box = await surface.boundingBox();
       const x = box.x + box.width / 2,
         y = box.y + box.height / 2;
-      const translation = () => picture.evaluate(node => new DOMMatrixReadOnly(getComputedStyle(node).transform).m41);
+      // Dragging to the right brings the left of the video, a tenth of the way at 1000%.
+      const translation = async () => -(await part()).x * box.width * 10;
       await surface.evaluate(node => {
         const original = node.getBoundingClientRect;
         window.dragReads = 0;
@@ -334,7 +347,7 @@ ${read('../public/style.css')}
         'one-finger/mouse pan needs no viewport rect measurements',
       );
       await page.evaluate(index => window.zoomers[index].setMode('page'), index);
-      assert.equal(await picture.evaluate(node => node.style.transform), '');
+      assert.equal(await part(), undefined);
       assert.equal(await surface.evaluate(node => getComputedStyle(node).overflow), 'hidden');
     }
   } finally {
@@ -342,8 +355,7 @@ ${read('../public/style.css')}
   }
 }
 
-// Exercise the painted pixels of a continuously playing video, not just the
-// transform of an empty layer. A strict CSP also checks CSSOM zoom updates, and
+// Exercise the painted pixels of a continuously playing video. A strict CSP also checks CSSOM zoom updates, and
 // refuses an inline style in the pages that the server sends.
 async function exercisePlayingZoom(browser) {
   const read = path => readFileSync(join(__dirname, path), 'utf8').replace(/\r\n/g, '\n');
@@ -386,7 +398,7 @@ async function exercisePlayingZoom(browser) {
           video.requestVideoFrameCallback(frame);
           await video.play();
           bindPlaybackActivity(surface);
-          const zoom = attachZoom(surface, picture, () => video.readyState >= 2);
+          const zoom = (window.zoom = attachZoom(surface, picture, () => video.readyState >= 2));
           zoom.setMode('fullscreen');
           window.fixtureReady = true;
         `;
@@ -410,15 +422,7 @@ async function exercisePlayingZoom(browser) {
             }),
           );
       });
-      const picture = page.locator(archive ? '#surface video' : '#surface .video-layer');
-      await page.waitForFunction(
-        archive =>
-          document
-            .querySelector(archive ? '#surface video' : '#surface .video-layer')
-            .style.transform.includes('scale(10)'),
-        archive,
-      );
-      const before = await picture.evaluate(node => node.style.transform);
+      await page.waitForFunction(() => document.querySelector('#surface > .zoom-reset').textContent === '1000%');
       const firstFrames = await page.evaluate(() => window.zoomFrameCount);
       // Wait across control auto-hide and several watchdog-sized intervals.
       for (let sample = 0; sample < 5; sample++) {
@@ -440,8 +444,31 @@ async function exercisePlayingZoom(browser) {
           pixel[0] > 150 && pixel[1] < 100 && pixel[2] < 100,
           `painted video must stay visible at 10x: ${pixel}`,
         );
-        assert.equal(await picture.evaluate(node => node.style.transform), before, 'idle playback must preserve zoom');
+        assert.equal(
+          await page.locator('#surface > .zoom-reset').textContent(),
+          '1000%',
+          'idle playback keeps the zoom',
+        );
       }
+      // Without a picture the enlarged part goes too, and it comes back with the next player.
+      const enlarged = page.locator('#surface > .enlarged-picture');
+      await page.evaluate(() => {
+        const video = document.querySelector('#surface video');
+        window.stream = video.srcObject;
+        video.srcObject = null;
+        window.zoom.release();
+      });
+      await page.waitForTimeout(200);
+      assert.equal(await enlarged.isVisible(), false);
+      await page.evaluate(archive => {
+        const old = document.querySelector('#surface video');
+        const video = archive ? old : document.createElement('video');
+        video.muted = true;
+        if (!archive) old.replaceWith(video);
+        video.srcObject = window.stream;
+        return video.play();
+      }, archive);
+      await enlarged.waitFor({ state: 'visible', timeout: 3000 });
       assert.ok(
         (await page.evaluate(() => window.zoomFrameCount)) > firstFrames + 10,
         'real video frames must continue to be presented',
@@ -459,7 +486,6 @@ async function exercisePlayingZoom(browser) {
         await page.locator('[data-timeline-view]').evaluate(node => getComputedStyle(node).display),
         'contents',
       );
-      assert.equal(await picture.evaluate(node => getComputedStyle(node).willChange), 'auto');
       assert.deepEqual(errors, []);
     } finally {
       await page.close();
