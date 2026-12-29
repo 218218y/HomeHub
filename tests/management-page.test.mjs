@@ -62,7 +62,7 @@ async function platform(page, { clock }) {
       return json(route, 200, {
         apiVersion: 1,
         apps: [application('hub', components.hub.port), application('camera', components.camera.port)],
-        ...(state.clock ? { operationClock: 1 } : { operationRequests: 1 }),
+        ...(state.clock && { operationClock: 1 }),
       });
     }
     if (path === 'operations') return json(route, 200, state.jobs);

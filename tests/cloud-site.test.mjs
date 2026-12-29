@@ -321,7 +321,6 @@ test('Cloud site probes both gateways together in the site order and frames only
   assert.equal(elements['path-badge'].hidden, false);
   assert.equal(elements['path-label'].textContent, 'מרחוק');
   assert.equal(elements['path-badge'].getAttribute('data-path'), 'remote');
-  assert.equal(site.storage.get('homehub.connectedOnce'), 'remote');
   // Each path's last result is kept for this browser; only a path that connected has okAt.
   const memory = site.memory();
   assert.equal(memory.local.result, 'network');
@@ -362,7 +361,7 @@ test('Cloud site probes both gateways together in the site order and frames only
   assert.deepEqual(site.probes().slice(-1), ['local'], 'a switch connects to the chosen path only');
   site.ready('local');
   assert.equal(elements['path-label'].textContent, 'מקומי');
-  assert.equal(site.storage.get('homehub.connectedOnce'), 'local');
+  assert.equal(typeof site.memory().local.okAt, 'number');
   await site.fire(4000);
   assert.equal(elements['path-note'].hidden, true);
 });

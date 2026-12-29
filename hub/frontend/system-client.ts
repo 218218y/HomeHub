@@ -100,7 +100,6 @@ export interface SystemStatus {
   apiVersion: 1;
   apps: AppStatus[];
   operationJournal?: string;
-  operationRequests?: 1;
   operationClock?: 1;
   eventJournal?: { status: string; discarded?: number };
   versionRecovery?: { id: string }[];
@@ -209,7 +208,6 @@ function status(value: unknown): SystemStatus {
       value.apps.every(app) &&
       new Set(value.apps.map(item => item.id)).size === value.apps.length &&
       optional(value.operationJournal, text) &&
-      optional(value.operationRequests, item => item === 1) &&
       optional(value.operationClock, item => item === 1) &&
       optional(value.eventJournal, item => record(item) && text(item.status) && optional(item.discarded, integer)) &&
       optional(value.versionRecovery, item => Array.isArray(item) && item.every(row => record(row) && appId(row.id))) &&

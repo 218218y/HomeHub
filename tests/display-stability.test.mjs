@@ -1609,7 +1609,8 @@ test(
     assert.equal(probes, 2);
     assert.equal(await page.locator('#path-label').textContent(), 'מקומי');
     assert.equal(await page.locator('#path-badge').isVisible(), true);
-    assert.equal(await page.evaluate(() => localStorage.getItem('homehub.connectedOnce')), 'local');
+    const okAt = await page.evaluate(() => JSON.parse(localStorage.getItem('homehub.paths')).local.okAt);
+    assert.equal(typeof okAt, 'number', 'this browser keeps the path that connected');
     await page.locator('#path-badge').click();
     assert.equal(await page.getByRole('menuitem', { name: 'מעבר לחיבור מרחוק' }).isVisible(), true);
     await page.keyboard.press('Escape');

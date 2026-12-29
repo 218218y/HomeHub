@@ -150,9 +150,8 @@ export function remember(path, result, connectedNow = false) {
 /** @param {Path} path */
 export function rememberConnection(path) {
   remember(path, 'ok', true);
-  storage.set('homehub.connectedOnce', path);
 }
-// homehub.connectedOnce predates the per-path memory and still names a path that connected here.
+// homehub.connectedOnce was written before the per-path memory. A browser that has only it connected along that path.
 /** @type {(path: Path, memory: Memory) => boolean} */
 export const succeeded = (path, memory) =>
   memory[path]?.okAt !== undefined || storage.get('homehub.connectedOnce') === path;
