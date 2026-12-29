@@ -159,7 +159,10 @@ func storageReport(model string, found map[string]json.RawMessage) map[string]an
 	}
 	total, totalKnown := observationInt(found["sdTotal"], 1<<31)
 	free, freeKnown := observationInt(found["sdFree"], 1<<31)
-	if usableCard(state) &&
+	// After a restart the C500 Pro withholds the state of its card (-704220043), while it
+	// reports the capacity and records on it.
+	withheld := len(found["sdStatus"]) == 0
+	if (usableCard(state) || withheld) &&
 		totalKnown && freeKnown && total > 0 && free <= total {
 		result["sdTotalKiB"] = total
 		result["sdFreeKiB"] = free

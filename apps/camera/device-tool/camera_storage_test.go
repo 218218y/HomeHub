@@ -14,6 +14,8 @@ import (
 type cardFixture struct {
 	cameraReportFixture
 	actions []cameraAction
+	calls   []string
+	reply   string
 	writes  int
 	lost    bool
 }
@@ -28,11 +30,18 @@ func (f *cardFixture) MiotSetContext(_ context.Context, _ string, props []cloud.
 	return nil, errors.New("write acknowledgement lost")
 }
 func (f *cardFixture) MiotAction(did string, siid, aiid int, in []any) (json.RawMessage, error) {
-	f.actions = append(f.actions, cameraAction{siid, aiid})
+	f.actions = append(f.actions, cameraAction{service: siid, action: aiid})
 	if f.lost || len(in) != 0 {
 		return nil, errors.New("acknowledgement lost")
 	}
 	return json.RawMessage(fmt.Sprintf(`{"did":%q,"siid":%d,"aiid":%d,"code":0}`, did, siid, aiid)), nil
+}
+func (f *cardFixture) Raw(path, params string) (json.RawMessage, error) {
+	f.calls = append(f.calls, path+" "+params)
+	if f.lost {
+		return nil, errors.New("acknowledgement lost")
+	}
+	return json.RawMessage(f.reply), nil
 }
 func testCard() *cardFixture {
 	return &cardFixture{cameraReportFixture: cameraReportFixture{values: map[[2]int]json.RawMessage{
@@ -75,18 +84,31 @@ func TestCardCommandsAreClosedAndNeverReplayed(t *testing.T) {
 	}
 	f.values[[2]int{3, 1}] = json.RawMessage("0")
 	f.lost = true
-	if !errors.Is(run(format), errSettingUnknown) || !slices.Equal(f.actions, []cameraAction{{3, 1}}) {
+	if !errors.Is(run(format), errSettingUnknown) || !slices.Equal(f.actions, []cameraAction{{service: 3, action: 1}}) {
 		t.Fatal("lost ack must not trigger another action")
 	}
 	f.lost = false
-	if run(storageChange{Action: "restart"}) != nil || !slices.Equal(f.actions, []cameraAction{{3, 1}, {2, 2}}) {
+	if run(storageChange{Action: "restart"}) != nil || !slices.Equal(f.actions, []cameraAction{{service: 3, action: 1}, {service: 2, action: 2}}) {
 		t.Fatal("unexpected restart command")
-	}
-	if _, ok := storageCommand("chuangmi.camera.061a03", "restart"); ok {
-		t.Fatal("restart unavailable")
 	}
 	if _, ok := storageCommand("unknown", "format"); ok {
 		t.Fatal("unknown profile")
+	}
+}
+func TestCamerasOfTheOlderProtocolRestartOnce(t *testing.T) {
+	for _, model := range []string{"chuangmi.camera.046c04", "chuangmi.camera.061a03"} {
+		for _, c := range []struct {
+			reply string
+			lost  bool
+			want  error
+		}{{`["OK"]`, false, nil}, {`["ok"]`, false, nil}, {`["error"]`, false, errSettingUnknown}, {`{"code":-1}`, false, errSettingUnknown}, {`["OK"]`, true, errSettingUnknown}} {
+			f := testCard()
+			f.reply, f.lost = c.reply, c.lost
+			_, err := executeStorage(t.Context(), f, "camera", model, storageChange{Action: "restart"})
+			if !errors.Is(err, c.want) || len(f.actions) != 0 || !slices.Equal(f.calls, []string{`/home/rpc/camera {"id":1,"method":"restart_device","params":[]}`}) {
+				t.Fatalf("%s reply %s: %v %v %v", model, c.reply, err, f.actions, f.calls)
+			}
+		}
 	}
 }
 func TestCardReportPrecisionAndUnsupportedModes(t *testing.T) {
@@ -135,7 +157,7 @@ func TestEveryCameraWithACardOffersFormat(t *testing.T) {
 		if command.service != properties["sdStatus"].Siid || format(124834592) != nil || !slices.Equal(f.actions, []cameraAction{command}) {
 			t.Fatalf("%s did not format its card: %v", model, f.actions)
 		}
-		if _, restarts := storageCommand(model, "restart"); restarts != slices.Contains(actions, "restart") {
+		if !slices.Contains(actions, "restart") {
 			t.Fatalf("%s offers %v", model, actions)
 		}
 		// A damaged card reports no capacity, and formatting is what repairs it.
@@ -152,6 +174,16 @@ func TestEveryCameraWithACardOffersFormat(t *testing.T) {
 				t.Fatalf("%s formats a card in state %s", model, code)
 			}
 		}
+	}
+	// After a restart the C500 Pro reports the capacity of its card without its state.
+	pro := &cardFixture{cameraReportFixture: cameraReportFixture{values: map[[2]int]json.RawMessage{}}}
+	properties, _ := cameraObservationProperties("chuangmi.camera.061a03")
+	for name, value := range map[string]string{"recordingMode": "0", "sdTotal": "249972736", "sdFree": "172544"} {
+		pro.values[[2]int{properties[name].Siid, properties[name].Piid}] = json.RawMessage(value)
+	}
+	withheld := cameraObservations(t.Context(), pro, "camera", "chuangmi.camera.061a03")
+	if actions := storageActions("chuangmi.camera.061a03", withheld); withheld["sdStatus"] != nil || !slices.Equal(actions, []string{"restart", "format", "recordingMode"}) {
+		t.Fatal("a card without a state offers", actions, withheld)
 	}
 	// The restart is a remedy for a camera whose card service does not answer.
 	silent := testCard()

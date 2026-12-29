@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 )
 
 // The caller can request a named action, never a raw MIoT service or action id.
@@ -17,21 +18,28 @@ type storageChange struct {
 type storageAccount interface {
 	powerProperties
 	MiotAction(string, int, int, []any) (json.RawMessage, error)
+	Raw(string, string) (json.RawMessage, error)
 }
 
-type cameraAction struct{ service, action int }
+// A command is an action of a MIoT service, or a method of the older device protocol
+// where the camera refuses the action.
+type cameraAction struct {
+	service, action int
+	method          string
+}
 
 // MIoT actions are scoped to the service. In particular 2.1 on the mxiang
-// PTZ cameras calibrates the motor, whereas 2.2 restarts the device.
+// PTZ cameras calibrates the motor, whereas 2.2 restarts the device. The chuangmi
+// models refuse 2.2 (-704040005) and restart through the older protocol.
 func storageCommand(model, action string) (cameraAction, bool) {
 	var restart, format cameraAction
 	switch model {
 	case "mxiang.camera.c301", "mxiang.camera.moc006", "mxiang.camera.c500os":
-		restart, format = cameraAction{2, 2}, cameraAction{3, 1}
+		restart, format = cameraAction{service: 2, action: 2}, cameraAction{service: 3, action: 1}
 	case "isa.camera.hlc7", "isa.camera.hlc9a":
-		restart, format = cameraAction{6, 1}, cameraAction{4, 1}
+		restart, format = cameraAction{service: 6, action: 1}, cameraAction{service: 4, action: 1}
 	case "chuangmi.camera.061a03", "chuangmi.camera.046c04":
-		format = cameraAction{4, 1}
+		restart, format = cameraAction{method: "restart_device"}, cameraAction{service: 4, action: 1}
 	}
 	command := cameraAction{}
 	switch action {
@@ -50,8 +58,9 @@ func usableCard(state any) bool {
 
 // storageActions names what may be done now. A camera can be restarted whatever its
 // card reports, and also when it reports nothing, except while it works on the card.
+// A capacity is reported only for a card that can be used.
 func storageActions(model string, report map[string]any) []string {
-	state, known := report["sdStatus"].(string)
+	state, _ := report["sdStatus"].(string)
 	if state == "formatting" || state == "repairing" || state == "ejecting" {
 		return nil
 	}
@@ -59,11 +68,8 @@ func storageActions(model string, report map[string]any) []string {
 	if _, ok := storageCommand(model, "restart"); ok {
 		actions = append(actions, "restart")
 	}
-	if !known {
-		return actions
-	}
 	total, _ := report["sdTotalKiB"].(int64)
-	usable := usableCard(state) && total > 0
+	usable := total > 0
 	// Formatting is also the remedy for a card that the camera cannot use.
 	damaged := state == "fault" || state == "uninitialized" || state == "incompatible"
 	if _, ok := storageCommand(model, "format"); ok && (usable || damaged) {
@@ -149,6 +155,10 @@ func executeStorage(ctx context.Context, account storageAccount, did, model stri
 	if command, ok := storageCommand(model, change.Action); ok {
 		// No automatic retries, including after disconnect. An ack indicates
 		// acceptance only. Never infer deletion or a completed reboot from it.
+		if command.method != "" {
+			raw, err := account.Raw("/home/rpc/"+did, `{"id":1,"method":"`+command.method+`","params":[]}`)
+			return methodAcknowledgement(raw, err)
+		}
 		raw, err := account.MiotAction(did, command.service, command.action, []any{})
 		return storageAcknowledgement(raw, err, did, command)
 	}
@@ -159,6 +169,15 @@ func executeStorage(ctx context.Context, account storageAccount, did, model stri
 		return "", err
 	}
 	return "verified", nil
+}
+
+// methodAcknowledgement reads the reply of the older protocol: a list that holds "OK".
+func methodAcknowledgement(raw json.RawMessage, err error) (string, error) {
+	var reply []string
+	if err != nil || json.Unmarshal(raw, &reply) != nil || len(reply) != 1 || !strings.EqualFold(reply[0], "ok") {
+		return "", errSettingUnknown
+	}
+	return "accepted", nil
 }
 
 func storageAcknowledgement(raw json.RawMessage, err error, did string, command cameraAction) (string, error) {
