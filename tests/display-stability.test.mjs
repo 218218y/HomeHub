@@ -287,7 +287,7 @@ test(
           .locator('.panel')
           .first()
           .evaluate(node => getComputedStyle(node).backgroundColor),
-        'rgb(29, 44, 39)',
+        'rgb(25, 38, 34)',
       );
       assert.equal(await home.locator('html').getAttribute('data-theme'), 'light');
     });

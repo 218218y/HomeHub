@@ -677,25 +677,25 @@ test('the new driving console follows the selected palette, including held and s
       if ((await root.getAttribute('data-theme')) !== mode) await toggle.click();
       await expect(root).toHaveAttribute('data-theme', mode);
       const dark = mode === 'dark';
-      await expect(launcher).toHaveCSS('background-color', dark ? 'rgb(41, 74, 59)' : 'rgb(230, 243, 233)');
+      await expect(launcher).toHaveCSS('background-color', dark ? 'rgb(35, 70, 55)' : 'rgb(226, 242, 232)');
       await launcher.click();
       await page.mouse.move(0, 0);
       await expect(dialog).toBeVisible();
       await expect(dialog.locator('.drive-preview-map .map-stage')).toHaveCSS(
         'background-color',
-        dark ? 'rgb(38, 51, 47)' : 'rgb(247, 248, 249)',
+        dark ? 'rgb(31, 46, 41)' : 'rgb(247, 248, 249)',
       );
       await expect(dialog.locator('.drive-console')).toHaveCSS(
         'background-color',
-        dark ? 'rgb(25, 39, 35)' : 'rgb(251, 252, 250)',
+        dark ? 'rgb(21, 33, 29)' : 'rgb(251, 253, 251)',
       );
-      await expect(forward).toHaveCSS('background-color', dark ? 'rgb(29, 44, 39)' : 'rgb(255, 255, 255)');
+      await expect(forward).toHaveCSS('background-color', dark ? 'rgb(25, 38, 34)' : 'rgb(255, 255, 255)');
       await expect(stop).toHaveCSS('background-color', dark ? 'rgb(72, 44, 42)' : 'rgb(250, 240, 237)');
       await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
       await page.keyboard.down('ArrowUp');
       try {
         await expect(forward).toHaveAttribute('data-held', 'true');
-        await expect(forward).toHaveCSS('background-color', dark ? 'rgb(139, 212, 174)' : 'rgb(36, 102, 76)');
+        await expect(forward).toHaveCSS('background-color', dark ? 'rgb(139, 212, 174)' : 'rgb(27, 107, 80)');
         await expect(forward).toHaveCSS('color', dark ? 'rgb(20, 32, 29)' : 'rgb(255, 255, 255)');
         await expect(dialog.locator('.drive-status')).toHaveText('Sending direction…');
       } finally {

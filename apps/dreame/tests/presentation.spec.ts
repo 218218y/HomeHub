@@ -20,11 +20,11 @@ for (const viewport of [
       const dark = mode === 'dark';
       await expect(root).toHaveAttribute('data-theme', mode);
       await expect(root).toHaveCSS('color-scheme', mode);
-      await expect(root).toHaveCSS('background-color', dark ? 'rgb(20, 32, 29)' : 'rgb(245, 247, 244)');
-      await expect(panel).toHaveCSS('background-color', dark ? 'rgb(29, 44, 39)' : 'rgb(255, 255, 255)');
-      await expect(map).toHaveCSS('background-color', dark ? 'rgb(38, 51, 47)' : 'rgb(247, 248, 249)');
+      await expect(root).toHaveCSS('background-color', dark ? 'rgb(16, 26, 23)' : 'rgb(243, 247, 244)');
+      await expect(panel).toHaveCSS('background-color', dark ? 'rgb(25, 38, 34)' : 'rgb(255, 255, 255)');
+      await expect(map).toHaveCSS('background-color', dark ? 'rgb(31, 46, 41)' : 'rgb(247, 248, 249)');
       await expect(toggle).toHaveAccessibleName(dark ? 'מעבר למצב בהיר' : 'מעבר למצב כהה');
-      await expect(selected).toHaveCSS('background-color', dark ? 'rgb(54, 70, 80)' : 'rgb(230, 237, 243)');
+      await expect(selected).toHaveCSS('background-color', dark ? 'rgb(51, 97, 75)' : 'rgb(213, 236, 221)');
       await expect(selected).toHaveCSS('box-shadow', /inset/);
       await expect(primary).toHaveCSS('color', 'rgb(255, 255, 255)');
       for (const element of [selected, primary, toggle]) {
@@ -81,9 +81,9 @@ for (const viewport of [
     const selection = (group: typeof scope) => group.locator('button[aria-pressed="true"]');
     const assertSelected = async (button: typeof scope, dark: boolean) => {
       await expect(button).toHaveCount(1);
-      await expect(button).toHaveCSS('background-color', dark ? 'rgb(54, 70, 80)' : 'rgb(230, 237, 243)');
-      await expect(button).toHaveCSS('color', dark ? 'rgb(219, 232, 242)' : 'rgb(48, 77, 99)');
-      await expect(button).toHaveCSS('box-shadow', /-3px.*inset/);
+      await expect(button).toHaveCSS('background-color', dark ? 'rgb(51, 97, 75)' : 'rgb(213, 236, 221)');
+      await expect(button).toHaveCSS('color', dark ? 'rgb(227, 249, 236)' : 'rgb(20, 80, 58)');
+      await expect(button).toHaveCSS('box-shadow', /inset/);
       await expect(button).toHaveCSS('opacity', '1');
     };
     for (const mode of ['light', 'dark'] as const) {
@@ -142,7 +142,7 @@ for (const viewport of [
       await quiet.click();
       await page.mouse.move(0, 0);
       await assertSelected(quiet, dark);
-      await expect(quiet.locator('span')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      await expect(quiet.locator('span')).toHaveCSS('background-color', dark ? 'rgb(47, 125, 90)' : 'rgb(28, 112, 83)');
       await suction.getByRole('button', { name: 'רגילה', exact: true }).click();
       await page.mouse.move(0, 0);
       await assertSelected(selection(suction), dark);
@@ -187,8 +187,8 @@ for (const viewport of [
       const stop = dialog.getByRole('button', { name: 'הפסק את הניקיון ושנה יעד' });
       await expect(keep).toBeFocused();
       await page.mouse.move(0, 0);
-      await expect(keep).toHaveCSS('background-color', mode === 'dark' ? 'rgb(54, 70, 80)' : 'rgb(230, 237, 243)');
-      await expect(stop).toHaveCSS('background-color', mode === 'dark' ? 'rgb(29, 44, 39)' : 'rgb(255, 255, 255)');
+      await expect(keep).toHaveCSS('background-color', mode === 'dark' ? 'rgb(51, 97, 75)' : 'rgb(213, 236, 221)');
+      await expect(stop).toHaveCSS('background-color', mode === 'dark' ? 'rgb(25, 38, 34)' : 'rgb(255, 255, 255)');
       expect((await keep.boundingBox())!.y).toBeLessThan((await stop.boundingBox())!.y);
       expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       await page.keyboard.press('Enter');

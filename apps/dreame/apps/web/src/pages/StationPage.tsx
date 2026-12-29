@@ -17,7 +17,7 @@ export function StationPage({ dashboard }: { dashboard: Dashboard }) {
     <div className="secondary-content station-layout">
       <div className="station-controls-column">
         <section className="panel detail">
-          <h2>{t('station')}</h2>
+          <h2>{t('stationState')}</h2>
           {snapshot.stationStatus === 'stationDrying' ? (
             <DryingProgress snapshot={snapshot} t={t} />
           ) : (

@@ -23,14 +23,15 @@ test('Hebrew demo switches routes without changing water, and drives the cleanin
   await expect(metrics.getByText('100%')).toBeVisible();
   await expect(metrics.getByText('שטח ניקיון')).toBeVisible();
   await expect(metrics.getByText('משך ניקיון')).toBeVisible();
-  await expect(page.locator('.map-header .metrics')).toHaveCount(0);
-  const mapMetrics = page.locator('.map-stage .metrics .metric');
-  await expect(mapMetrics).toHaveCount(3);
-  const [battery, area, duration] = await Promise.all([0, 1, 2].map(index => mapMetrics.nth(index).boundingBox()));
-  expect(battery!.x).toBe(area!.x);
-  expect(area!.x).toBe(duration!.x);
-  expect(battery!.y).toBeLessThan(area!.y);
-  expect(area!.y).toBeLessThan(duration!.y);
+  // The numbers and the legend stand in one line above and below the map, never on the rooms.
+  await expect(page.locator('.map-stage').locator('.metrics, .map-legend')).toHaveCount(0);
+  const shown = page.locator('.map-header .metrics .metric');
+  await expect(shown).toHaveCount(3);
+  const [battery, area, duration] = await Promise.all([0, 1, 2].map(index => shown.nth(index).boundingBox()));
+  expect(area!.y).toBe(battery!.y);
+  expect(duration!.y).toBe(battery!.y);
+  expect(battery!.x).toBeGreaterThan(area!.x);
+  expect(area!.x).toBeGreaterThan(duration!.x);
   await expect(page.locator('.map-header .map-status')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Dreame L20 Ultra' })).toHaveCount(0);
   await expect(page.locator('.map-header').getByRole('button', { name: 'מסך מלא' })).toHaveCount(0);
