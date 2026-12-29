@@ -94,6 +94,18 @@ test('active rooms keep their colors while other rooms turn gray, with typed cle
   await expect(page.locator('[data-room-state="muted"]')).toHaveCount(0);
 });
 
+test('a robot that keeps no order for its rooms shows only which rooms were chosen', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('combobox', { name: 'קומה' }).selectOption('upper');
+  await page.getByRole('button', { name: 'חדרים', exact: true }).click();
+  await page.getByRole('button', { name: 'חדר שינה', exact: true }).click();
+  await page.getByRole('button', { name: 'חדר רחצה', exact: true }).click();
+  const marks = page.locator('.chosen-room');
+  await expect(marks).toHaveCount(2);
+  await expect(marks.locator('svg')).toHaveCount(2);
+  await expect(marks.locator('text')).toHaveCount(0);
+});
+
 test('area can be drawn on rotated map and the display resets independently', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'אזור', exact: true }).click();

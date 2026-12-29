@@ -596,6 +596,16 @@ test('Dreame shortcut binds robot identity and limits controls to the observed p
   assert.deepEqual(dreameShortcutActions({ ...cleaning, connection: 'reconnecting' }), []);
   assert.deepEqual(dreameShortcutActions({ ...cleaning, phase: 'stationBusy' }), []);
   assert.equal(decodeDreameShortcut(otherDreame, dreameSession), null);
+  const progress = { cleaningProgress: 42, cleaningTask: { program: 'sweepThenMop', stage: 1, stages: 2 } };
+  const measured = decodeDreameShortcut(dreameId, { snapshot: { ...dreameSession.snapshot, ...progress } });
+  assert.deepEqual(
+    [measured.battery, measured.cleaningProgress, measured.cleaningTask],
+    [51, 42, { stage: 1, stages: 2 }],
+  );
+  assert.deepEqual(decodeDreameShortcut(dreameId, { snapshot: measured }), measured);
+  const silent = { ...dreameSession.snapshot, cleaningProgress: null, cleaningTask: { stage: null, stages: 2 } };
+  assert.deepEqual(decodeDreameShortcut(dreameId, { snapshot: silent }), selected);
+  assert.throws(() => decodeDreameShortcut(dreameId, { snapshot: { ...silent, cleaningProgress: 101 } }));
   assert.throws(() => decodeDreameShortcut(dreameId, { ...dreameSession, apiVersion: 2 }));
   assert.throws(() => decodeDreameShortcut(dreameId, { snapshot: { ...dreameSession.snapshot, battery: 101 } }));
   assert.throws(() => readDreameIntent({ ...startDreame, kind: 'drive' }));

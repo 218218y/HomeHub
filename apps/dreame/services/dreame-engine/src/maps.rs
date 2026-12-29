@@ -2,7 +2,9 @@ mod edits;
 mod live;
 mod projection;
 
-pub use edits::{CheckEdit, MapEdit, VerifyEdit, prepare_edit, room_profiles, verify_edit};
+pub use edits::{
+    CheckEdit, MapEdit, VerifyEdit, prepare_edit, room_order, room_profiles, verify_edit,
+};
 pub use live::LiveMap;
 pub(crate) use live::active_zones;
 pub(super) use live::dock_pose;
@@ -530,6 +532,8 @@ async fn read_active_current_impl(
     Ok((map, live))
 }
 
+/// Names one version of the shape and the names of a map. The cleaning order of the rooms is not part of
+/// it: starting to clean chosen rooms writes that order, and changes nothing that a person sees.
 pub(crate) fn map_revision(map: &Map) -> String {
     let mut hash = DefaultHasher::new();
     (
@@ -553,7 +557,6 @@ pub(crate) fn map_revision(map: &Map) -> String {
             &room.name,
             room.room_type,
             room.index,
-            room.order,
             &room.neighbours,
         )
             .hash(&mut hash);

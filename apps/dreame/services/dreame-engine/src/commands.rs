@@ -26,7 +26,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::HashSet, time::Duration};
 
-use prepare::{prepare, station_command};
+use prepare::{prepare, station_command, thorough_route};
 pub(crate) use request::NativeSelection;
 pub use request::Request;
 pub(crate) use request::i64_string::Id as MapId;
@@ -119,6 +119,8 @@ pub enum Outcome {
     StopUnconfirmed,
     RunChanged,
     Partial,
+    /// The rooms are being cleaned, but the robot did not show that it saved their order.
+    RoomOrderUnconfirmed,
 }
 
 #[derive(Debug)]
@@ -204,6 +206,71 @@ pub async fn execute(
         anyhow::ensure!(!interrupt, "a schedule cannot replace a task");
         return schedules::execute(robot, *revision, change, stop, dispatch).await;
     }
+    let outcome = carry_out(
+        robot,
+        request,
+        interrupt,
+        force_navigation_stop,
+        &mut stop,
+        dispatch,
+    )
+    .await?;
+    if matches!(
+        (request, outcome),
+        (
+            Request::Mode {
+                thorough_route: true,
+                ..
+            },
+            Outcome::Verified | Outcome::SettingsChanged
+        )
+    ) {
+        return Ok(choose_thorough_route(robot, request, outcome, &mut stop, dispatch).await);
+    }
+    Ok(outcome)
+}
+
+/// Completes a new mode with its most thorough route. The mode itself is already set.
+async fn choose_thorough_route(
+    robot: &Robot,
+    request: &Request,
+    mode_outcome: Outcome,
+    stop: &mut tokio::sync::watch::Receiver<u64>,
+    dispatch: &mut Dispatch<'_>,
+) -> Outcome {
+    let properties = [MODE, ROUTE, status::WATER, WETNESS];
+    let read = tokio::select! {
+        biased;
+        _ = stop.changed() => return Outcome::Partial,
+        result = tokio::time::timeout_at(dispatch.deadline, fresh(robot, &properties)) => result,
+    };
+    let Ok(Ok(status)) = read else {
+        return Outcome::Partial;
+    };
+    let Some((command, verify)) = thorough_route(status) else {
+        return mode_outcome;
+    };
+    let last = LastStep {
+        command: &command,
+        verify,
+        second_step: false,
+        partial: true,
+    };
+    match send_and_verify(robot, request, last, stop, dispatch).await {
+        Ok(Outcome::Verified) => mode_outcome,
+        Ok(outcome @ (Outcome::Accepted | Outcome::SettingsChanged)) => outcome,
+        _ => Outcome::Partial,
+    }
+}
+
+async fn carry_out(
+    robot: &Robot,
+    request: &Request,
+    interrupt: bool,
+    force_navigation_stop: bool,
+    stop: &mut tokio::sync::watch::Receiver<u64>,
+    dispatch: &mut Dispatch<'_>,
+) -> anyhow::Result<Outcome> {
     let explicit_stop = matches!(request, Request::Stop);
     let mut partial = false;
     if interrupt {
@@ -223,7 +290,7 @@ pub async fn execute(
     if explicit_stop || interrupt {
         let Some(stopped) = cancel_work(
             robot,
-            (!explicit_stop).then_some(&mut stop),
+            (!explicit_stop).then_some(&mut *stop),
             force_navigation_stop,
             dispatch,
         )
@@ -244,13 +311,18 @@ pub async fn execute(
         },
     };
     let (mut command, mut verify) = match prepared.and_then(|prepared| {
-        dispatch.check(Some(&stop))?;
+        dispatch.check(Some(stop))?;
         Ok(prepared)
     }) {
         Ok(prepared) => prepared,
         Err(_) if partial => return Ok(Outcome::Partial),
         Err(error) => return Err(error),
     };
+    if let Verify::Rooms { order } = &mut verify
+        && let Some(order) = order.take()
+    {
+        return clean_in_order(robot, request, *order, partial, stop, dispatch).await;
+    }
     let prerequisite = match &verify {
         Verify::Composite {
             control,
@@ -263,7 +335,7 @@ pub async fn execute(
         // Record the conservative final proof before the first write. If
         // the firmware changes packed fields on shutdown, only a fresh,
         // guarded re-plan may replace this proof before the second write.
-        if let Err(error) = dispatch.record_check(&verify, &stop) {
+        if let Err(error) = dispatch.record_check(&verify, stop) {
             return if partial {
                 Ok(Outcome::Partial)
             } else {
@@ -327,7 +399,7 @@ pub async fn execute(
         if verify::composite_verification(control, expected, Some(0), observed, observed)
             == Verification::Passed
         {
-            if dispatch.persist_check(&new_verify, &stop).is_err() {
+            if dispatch.persist_check(&new_verify, stop).is_err() {
                 return Ok(Outcome::Partial);
             }
             return Ok(Outcome::Verified);
@@ -341,7 +413,66 @@ pub async fn execute(
         second_step: prerequisite.is_some(),
         partial,
     };
-    send_and_verify(robot, request, last, &mut stop, dispatch).await
+    send_and_verify(robot, request, last, stop, dispatch).await
+}
+
+/// Saves the chosen order of the rooms on the robot, and then starts cleaning them. The robot is read again in
+/// between. An order that the robot refuses or does not show does not keep the rooms from being cleaned; the
+/// outcome says so.
+async fn clean_in_order(
+    robot: &Robot,
+    request: &Request,
+    (write, saved): (Command, crate::maps::VerifyEdit),
+    replaced_work: bool,
+    stop: &mut tokio::sync::watch::Receiver<u64>,
+    dispatch: &mut Dispatch<'_>,
+) -> anyhow::Result<Outcome> {
+    let Request::Rooms { map_id, .. } = request else {
+        anyhow::bail!("only rooms have an order");
+    };
+    if let Err(error) = dispatch.before_send(Some(stop)) {
+        return if replaced_work {
+            Ok(Outcome::Partial)
+        } else {
+            Err(error)
+        };
+    }
+    // The start needs a part of the time that is left.
+    let last_moment = dispatch.deadline - Duration::from_secs(8);
+    let by = |seconds| last_moment.min(tokio::time::Instant::now() + Duration::from_secs(seconds));
+    let sent = tokio::time::timeout_at(by(8), send_once(robot, &write)).await;
+    let confirmed = if matches!(sent, Ok(Ok(Some(code))) if code != 0) {
+        false
+    } else {
+        let check = verify_after(robot, Verify::MapEdit(map_id.0, saved));
+        tokio::select! {
+            biased;
+            _ = stop.changed() => return Ok(Outcome::Partial),
+            result = tokio::time::timeout_at(by(6), check) => {
+                matches!(result, Ok(Ok(Verification::Passed)))
+            }
+        }
+    };
+    let prepared = tokio::select! {
+        biased;
+        _ = stop.changed() => return Ok(Outcome::Partial),
+        result = tokio::time::timeout_at(dispatch.deadline, prepare(robot, request, false)) => result,
+    };
+    let Ok(Ok((command, verify))) = prepared else {
+        return Ok(Outcome::Partial);
+    };
+    let last = LastStep {
+        command: &command,
+        verify,
+        second_step: false,
+        partial: true,
+    };
+    Ok(
+        match send_and_verify(robot, request, last, stop, dispatch).await? {
+            Outcome::Verified | Outcome::Accepted if !confirmed => Outcome::RoomOrderUnconfirmed,
+            outcome => outcome,
+        },
+    )
 }
 
 /// The write that completes a request, and what the robot already did for it.
@@ -679,6 +810,9 @@ pub(crate) async fn fresh(robot: &Robot, ids: &[PropId]) -> anyhow::Result<Statu
     }
     Ok(result)
 }
+
+#[cfg(test)]
+mod several_steps_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1079,6 +1213,7 @@ mod tests {
             } else {
                 Request::Mode {
                     value: value.into(),
+                    thorough_route: false,
                 }
             };
             let receipt = execute_with_journal(

@@ -35,13 +35,13 @@ export const demoMaps: Record<string, MapData> & { main: MapData; upper: MapData
     gridSize: 5,
     shapes: [...shapes],
     rooms: [
-      { id: 1, name: 'Living room', center: [277, 224] },
-      { id: 2, name: 'Kitchen', center: [544, 297] },
-      { id: 3, name: 'Dining room', center: [231, 452] },
-      { id: 4, name: 'Bedroom', center: [643, 108] },
-      { id: 5, name: 'Study', center: [659, 456] },
-      { id: 6, name: 'Hallway', center: [479, 421] },
-      { id: 7, name: 'Bathroom', center: [709, 289] },
+      { id: 1, name: 'Living room', center: [277, 224], order: 1 },
+      { id: 2, name: 'Kitchen', center: [544, 297], order: 2 },
+      { id: 3, name: 'Dining room', center: [231, 452], order: 3 },
+      { id: 4, name: 'Bedroom', center: [643, 108], order: 4 },
+      { id: 5, name: 'Study', center: [659, 456], order: 5 },
+      { id: 6, name: 'Hallway', center: [479, 421], order: 6 },
+      { id: 7, name: 'Bathroom', center: [709, 289], order: 7 },
     ],
     carpet: [],
     noGo: [],
@@ -171,11 +171,13 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
         command.value === 'sweep' || command.value === 'both'
           ? ['standard', 'quick']
           : ['standard', 'intensive', 'slow', 'quick'];
+      const kept = next.route && routes.includes(next.route) ? next.route : 'standard';
+      const thorough = routes.includes('slow') ? 'slow' : 'standard';
       return {
         ...next,
         mode: command.value,
         routes,
-        route: next.route && routes.includes(next.route) ? next.route : 'standard',
+        route: command.thoroughRoute && command.value !== 'sweep' ? thorough : kept,
       };
     }
     case 'suction':

@@ -382,7 +382,7 @@ function MapCanvas({ map, scene, props, heading, dock }: PartProps & { map: MapD
         angle={scene.angle}
         place={transform.worldToScreen}
         zones={shownZones}
-        order={editing ? noRooms : (focused ?? selected)}
+        chosen={editing ? noRooms : (focused ?? selected)}
         focused={focused}
         dock={dock}
         dockLive={props.liveDock !== undefined}

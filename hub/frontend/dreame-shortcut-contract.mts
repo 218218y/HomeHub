@@ -36,6 +36,9 @@ export type DreameShortcutSnapshot = {
   connection: (typeof connections)[number];
   phase: (typeof phases)[number];
   battery?: number;
+  /** Percent of the current stage of the cleaning, once the robot reported it. */
+  cleaningProgress?: number;
+  cleaningTask?: { stage: number; stages: number };
   cleaningScope?: 'all' | 'rooms' | 'zone';
   canCancel: boolean;
   workActive: boolean;
@@ -65,6 +68,11 @@ function oneOf<const T extends readonly string[]>(value: unknown, choices: T): T
   return choices.find(choice => value === choice) ?? invalid();
 }
 
+function percent(value: unknown): number | undefined {
+  if (value == null) return undefined;
+  return typeof value === 'number' && value >= 0 && value <= 100 ? value : invalid();
+}
+
 export function dreameSessionPath(id: string) {
   if (!dreameIdentity(id)) throw new Error('Invalid Dreame robot identity');
   return '/api/v1/session?homeShortcut=' + id;
@@ -84,9 +92,14 @@ export function decodeDreameShortcut(id: string, payload: unknown): DreameShortc
   if (device.id !== id) return null;
   const generation = snapshot.runtimeGeneration;
   if (generation != null && !dreameIdentity(generation)) return invalid();
-  const battery = snapshot.battery;
-  if (battery != null && (typeof battery !== 'number' || !Number.isFinite(battery) || battery < 0 || battery > 100))
-    return invalid();
+  const battery = percent(snapshot.battery);
+  const cleaningProgress = percent(snapshot.cleaningProgress);
+  const task = object(snapshot.cleaningTask) ? snapshot.cleaningTask : {};
+  const { stage, stages } = task;
+  const cleaningTask =
+    typeof stage === 'number' && typeof stages === 'number' && stage >= 1 && stage <= stages
+      ? { stage, stages }
+      : undefined;
   const suppliedScope = snapshot.cleaningScope;
   const cleaningScope = suppliedScope == null ? undefined : oneOf(suppliedScope, ['all', 'rooms', 'zone']);
   const active = snapshot.workActive;
@@ -124,7 +137,9 @@ export function decodeDreameShortcut(id: string, payload: unknown): DreameShortc
     workActive,
     canCancel: cancel ?? workActive,
     ...(typeof generation === 'string' && { runtimeGeneration: generation }),
-    ...(battery != null && { battery }),
+    ...(battery !== undefined && { battery }),
+    ...(cleaningProgress !== undefined && { cleaningProgress }),
+    ...(cleaningTask && { cleaningTask }),
     ...(cleaningScope && { cleaningScope }),
     ...(coordinationArmed && { coordinationArmed }),
     ...(snapshot.coordinationUnknown === true && { coordinationUnknown: true }),

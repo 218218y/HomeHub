@@ -664,6 +664,10 @@ export const en: Record<keyof typeof he, string> = {
   unknownReceipt: 'No acknowledgment. Check the robot before trying again.',
   settingsChanged: 'The requested setting changed and another setting also changed. Check the robot’s settings.',
   commandError: 'The command was rejected or is unavailable in this state',
+  resumeRejected:
+    'The robot does not report a paused cleaning that can go on, so no command was sent. You can start a new cleaning.',
+  roomOrderUnconfirmed:
+    'Cleaning has started, but the robot did not confirm the order of the rooms. It may clean them in another order.',
   conflict: 'The action conflicts with the current state. Check the robot, run and coordination status.',
   deviceMismatch: 'This request belongs to another robot or to a robot that is no longer available.',
   coordinationUnknown: 'The cloud run ledger could not be verified. HomeHub is reconnecting automatically.',

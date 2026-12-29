@@ -247,7 +247,10 @@ const detailed: Examples<Command, Exclude<Command['kind'], keyof typeof plain>> 
     { kind: 'zone', mapId: '7', revision: mapRevision, zone: bounds },
     { kind: 'zone', mapId: '7', revision: mapRevision, zones: [bounds], passes: 2, expectedMode: 'both' },
   ],
-  mode: (['sweep', 'mop', 'both', 'sweepThenMop'] as const).map(value => ({ kind: 'mode', value })),
+  mode: (['sweep', 'mop', 'both', 'sweepThenMop'] as const).flatMap(value => [
+    { kind: 'mode' as const, value },
+    { kind: 'mode' as const, value, thoroughRoute: true as const },
+  ]),
   route: (['quick', 'standard', 'intensive', 'slow'] as const).map(value => ({ kind: 'route', value })),
   suction: (['quiet', 'standard', 'strong', 'turbo', 'max', 'maximum'] as const).map(value => ({
     kind: 'suction',

@@ -3,6 +3,7 @@ import type { Bounds, MapData, Point } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { mapTransform } from '../../../packages/map-renderer/transform';
 import { BaseMap } from './map/BaseMap';
+import { ChosenRoom } from './map/ChosenRoom';
 import { localizedRoom } from './map/roomNames';
 import { savedMapAngle } from './map/savedView';
 
@@ -11,7 +12,7 @@ const ignore = () => undefined;
 /**
  * A read-only map for the shortcut stages. It draws the floor the way the main
  * map does: the viewer's saved angle, the same room colours, and every room's
- * name. The rooms of the stage are highlighted and numbered in cleaning order.
+ * name. The rooms of the stage are highlighted and marked like chosen rooms.
  */
 export function ShortcutMapPreview({
   map,
@@ -92,13 +93,12 @@ export function ShortcutMapPreview({
           <g pointerEvents="none">
             {map.rooms.map(room => {
               const [x, y] = transform.worldToScreen(room.center);
-              const order = rooms.indexOf(room.id) + 1;
               return (
                 <g
                   key={room.id}
                   transform={`translate(${x} ${y})`}
                   className="room-label"
-                  data-muted={(rooms.length > 0 && order === 0) || undefined}
+                  data-muted={(rooms.length > 0 && !rooms.includes(room.id)) || undefined}
                 >
                   <text
                     className="room-name"
@@ -109,14 +109,7 @@ export function ShortcutMapPreview({
                   >
                     {localizedRoom(room, false, t)}
                   </text>
-                  {order > 0 && (
-                    <g transform="translate(0 15)">
-                      <circle r="8" />
-                      <text y="3.5" textAnchor="middle">
-                        {order}
-                      </text>
-                    </g>
-                  )}
+                  <ChosenRoom map={map} chosen={rooms} id={room.id} y={15} />
                 </g>
               );
             })}

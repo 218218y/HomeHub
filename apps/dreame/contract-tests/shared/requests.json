@@ -340,7 +340,17 @@
     },
     {
       "kind": "mode",
+      "value": "sweep",
+      "thoroughRoute": true
+    },
+    {
+      "kind": "mode",
       "value": "mop"
+    },
+    {
+      "kind": "mode",
+      "value": "mop",
+      "thoroughRoute": true
     },
     {
       "kind": "mode",
@@ -348,7 +358,17 @@
     },
     {
       "kind": "mode",
+      "value": "both",
+      "thoroughRoute": true
+    },
+    {
+      "kind": "mode",
       "value": "sweepThenMop"
+    },
+    {
+      "kind": "mode",
+      "value": "sweepThenMop",
+      "thoroughRoute": true
     },
     {
       "kind": "route",
