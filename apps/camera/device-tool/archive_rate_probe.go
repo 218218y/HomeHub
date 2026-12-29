@@ -26,7 +26,7 @@ type archiveRateProbe struct {
 
 // Run outside normal playback output. A transport write or a change in frame
 // cadence is evidence for investigation, never an acknowledgement.
-func probeArchiveRate(ctx context.Context, device *stream.Session, frames <-chan *stream.Frame, command sessionCommand, livePTS int64) archiveRateProbe {
+func probeArchiveRate(ctx context.Context, device cameraLink, frames <-chan *stream.Frame, command sessionCommand, livePTS int64) archiveRateProbe {
 	result := archiveRateProbe{Result: "open-not-confirmed", Samples: []archiveRateSample{}}
 	defer device.StopPlayback()
 	reply, err := device.PlayArchive(ctx, command.Start, command.Start+command.Duration, 0, 1, nil,

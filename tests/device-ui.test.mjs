@@ -35,18 +35,15 @@ const run = promisify(execFile);
 
 test('Camera talk retries a lost stop reply without taking the microphone again', { timeout: 40000 }, async t => {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
-  const [talk, capture] = await Promise.all(
-    ['live-talk.js', 'talk-capture.js'].map(name => readFile(join('apps/camera/public', name))),
-  );
   const commands = [];
   const server = createServer(async (req, res) => {
     if (req.url === '/bounded-json.js')
       return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await readFile('shared/ui/bounded-json.js'));
-    if (req.url === '/live-talk.js' || req.url === '/assets/talk-capture.js') {
+    const script = /\/((?:live-talk|talk-[a-z]+)\.js)$/.exec(req.url ?? '')?.[1];
+    if (script)
       return res
         .writeHead(200, { 'Content-Type': 'text/javascript' })
-        .end(req.url === '/live-talk.js' ? talk : capture);
-    }
+        .end(await readFile(join('apps/camera/public', script)));
     if (req.method === 'POST') {
       const parts = [];
       for await (const part of req) parts.push(part);

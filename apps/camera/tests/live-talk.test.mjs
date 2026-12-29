@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bindLiveTalk, createTalkCoordinator, noTalk, playerAudioState, speechQueue } from '../public/live-talk.js';
+import { bindLiveTalk, createTalkCoordinator, noTalk, playerAudioState } from '../public/live-talk.js';
+import { speechQueue } from '../public/talk-speech.js';
 
 test('a 180 ms reply preserves captured speech and bounds the in-flight work', async () => {
   let at = 0;
