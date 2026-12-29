@@ -831,11 +831,10 @@ const turn = new SupervisorTurn(
   },
   incidents,
 );
-if (!trial) {
-  await turn.recover();
-  for (const directory of [data, stateDir])
-    await incidents.watch('system', 'interrupted-writes', () => removeInterruptedWrites(directory));
-}
+if (!trial) await turn.recover();
+// Also in a trial: after an update the same process stays on, and may not start again for weeks.
+for (const directory of [data, stateDir])
+  await incidents.watch('system', 'interrupted-writes', () => removeInterruptedWrites(directory));
 const server = rpcServer(await token(), webToken, dispatch, reportFailure);
 await new Promise((resolve, reject) => {
   server.once('error', reject);

@@ -70,8 +70,7 @@ test('safety state across Platform data transitions', async t => {
     transactions: { begin: async () => {}, finish: async () => {} },
     healthState: { clearFailure() {}, fail() {} },
   });
-  const release = { offlinePreflight: 1, dataSchema: 2, buildId: id(), voiceHold: 1 };
-  const olderEngine = { voiceHold: undefined };
+  const release = { offlinePreflight: 1, dataSchema: 2, buildId: id() };
   const layout = dataLayout(registry.apps.dreame, 2);
   const pointer = () => ({ buildId: release.buildId, generation: id() });
   async function generationWith(files) {
@@ -82,13 +81,13 @@ test('safety state across Platform data transitions', async t => {
     await prepareGeneration(directory, 2, 2);
     return { pointer: current, directory };
   }
-  async function transition(old, source, options = {}, engine = {}) {
+  async function transition(old, source, options = {}) {
     const candidate = pointer();
     await lifecycle.transition(
       'dreame',
       old && { active: old.pointer, previous: null, desired: 'stopped' },
       candidate,
-      { ...release, ...engine },
+      release,
       source,
       { desired: 'stopped', ...options },
     );
@@ -255,49 +254,6 @@ test('safety state across Platform data transitions', async t => {
     const target = await transition(active, backup, { systemRestore: true, snapshotSchema: 2 });
     assert.equal(await text(target, exclusionRun(robot)), run('cleaning'));
     assert.equal(await text(target, unreconciled(robot)), null);
-  });
-
-  const request = (delivery, age) =>
-    JSON.stringify({
-      device: robot,
-      request: robot,
-      model: 'fixture',
-      pack: 'HE',
-      md5: '0123',
-      before: 'EN',
-      issued: Date.now() - age,
-      delivery,
-    });
-  for (const delivery of ['sending', 'accepted', 'unknown']) {
-    await t.test(`a rollback to an engine without voice holds waits for a recent ${delivery} install`, async () => {
-      const active = await generationWith({ [attempt]: request(delivery, 60_000) });
-      await assert.rejects(transition(active, active.directory, {}, olderEngine), /voice pack/);
-      await transition(active, active.directory);
-    });
-  }
-  for (const [name, content] of [
-    ['verified', request('verified', 60_000)],
-    ['rejected', request('rejected', 60_000)],
-    ['old', request('unknown', 11 * 60_000)],
-  ]) {
-    await t.test(`a rollback to an engine without voice holds is allowed after a ${name} install`, async () => {
-      const active = await generationWith({ [attempt]: content });
-      await transition(active, active.directory, {}, olderEngine);
-    });
-  }
-  await t.test('an unreadable install record keeps the older engine out', async () => {
-    const active = await generationWith({ [attempt]: '{' });
-    await assert.rejects(transition(active, active.directory, {}, olderEngine), /voice pack/);
-  });
-  await t.test('a recent restore without history keeps the older engine out of a rollback', async () => {
-    const active = await generationWith({ [mark]: JSON.stringify({ since: Date.now() - 1000 }) });
-    await assert.rejects(transition(active, active.directory, {}, olderEngine), /voice pack/);
-  });
-  await t.test('restoring an older build onto a new computer is not blocked by its own marker', async () => {
-    const backup = join(workspace, 'backup-' + id());
-    await fs.mkdir(backup, { recursive: true });
-    const target = await transition(null, backup, { systemRestore: true, snapshotSchema: 2 }, olderEngine);
-    assert.ok(await text(target, mark));
   });
 
   const power = 'camera-power-state.json';

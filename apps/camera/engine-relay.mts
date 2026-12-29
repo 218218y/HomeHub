@@ -8,7 +8,7 @@ import { engineInfo } from './engine-client.mts';
 import { observeGo2rtcMse } from './go2rtc-recording.mts';
 import { engine, engineVersion, rejectUpgrade } from './server-profile.mts';
 
-const recordingEngineVersions = new Set(['1.10.0', '1.11.0']);
+const recordingEngineVersions = new Set(['1.11.0']);
 
 type Devices = ReturnType<typeof createDeviceService>;
 type Viewer = { id: string; key: string; tab: string | null; view: string | null };

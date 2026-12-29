@@ -28,9 +28,6 @@
   },
   "go2rtc": {
     "version": "1.11.0", "sha256": "c2b2610d27c31a57554233d5bced7e7ed85024d4caff83d6e90cf1aa3346363d", "entry": "go2rtc.exe",
-    "compatible": [
-      { "version": "1.10.0", "sha256": "2bd3bbeceb099eb24474e00efdb3f50477eb252295cd30c2ea2ee99709e7af96" },
-      { "version": "1.9.15", "sha256": "994aa42768d2d6e1bbcf561c85bf9c46cafa705a90a13537cd38be2faee287de" }
-    ]
+    "compatible": []
   }
 }

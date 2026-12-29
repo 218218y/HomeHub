@@ -122,7 +122,7 @@ test(
     let activeProducer = false;
     let malformed = false;
     const engine = createServer((req, res) => {
-      if (req.url === '/api') return res.end(JSON.stringify({ version: '1.10.0' }));
+      if (req.url === '/api') return res.end(JSON.stringify({ version: '1.11.0' }));
       if (malformed) return res.end('bad catalog');
       const producers = activeProducer
         ? [{ id: 42, format_name: 'xiaomi/miss' }]

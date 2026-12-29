@@ -26,12 +26,12 @@ type Source =
   | { active: null };
 
 /**
- * Settles the safety state of an unpublished candidate. The component must be stopped.
- * `unknown` means nothing on this computer could say what the devices were last told.
+ * Settles the safety state of an unpublished candidate. The component must be stopped. When nothing on this
+ * computer can say what the devices were last told, the candidate's data says so.
  */
-export async function carrySafetyState(id: ComponentId, target: string, source: Source): Promise<'known' | 'unknown'> {
+export async function carrySafetyState(id: ComponentId, target: string, source: Source): Promise<void> {
   const names = safetyStateNames(id);
-  if (!names.length) return 'known';
+  if (!names.length) return;
   if (source.active !== null) {
     const stage = join(target, '.safety-' + crypto.randomUUID().replaceAll('-', ''));
     try {
@@ -51,7 +51,7 @@ export async function carrySafetyState(id: ComponentId, target: string, source: 
           });
           if (entry) await fs.rename(join(stage, name), join(target, name));
         }
-        return 'known';
+        return;
       }
     } finally {
       await fs.rm(stage, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 });
@@ -69,7 +69,6 @@ export async function carrySafetyState(id: ComponentId, target: string, source: 
     await write(join(target, voiceFolder, historyMark), { since: Date.now() });
     await setAsideUnfinishedExclusions(join(target, 'command-receipts'));
   }
-  return 'unknown';
 }
 
 const voiceFolder = 'voice-attempts';
@@ -113,29 +112,4 @@ async function setAsideUnfinishedExclusions(receipts: string) {
     await fs.mkdir(review, { recursive: true });
     await fs.rename(join(runs, name), join(review, name));
   }
-}
-
-// Mirrors UNRESOLVED_MS in the engine's voice/attempts.rs.
-const voiceWindow = 600_000;
-
-/** Whether a voice pack request in this data may still be running on a vacuum. */
-export async function voicePackRequestOpen(directory: string, now = Date.now()): Promise<boolean> {
-  const folder = join(directory, voiceFolder);
-  for (const name of await names(folder)) {
-    if (name !== historyMark && !deviceFile.test(name)) continue;
-    const record = await json(join(folder, name));
-    if (typeof record !== 'object' || record === null) return true;
-    if ('delivery' in record && (record.delivery === 'verified' || record.delivery === 'rejected')) continue;
-    const at =
-      name === historyMark
-        ? 'since' in record
-          ? record.since
-          : undefined
-        : 'issued' in record
-          ? record.issued
-          : undefined;
-    // A time in the future means the clock moved; that proves nothing either.
-    if (typeof at !== 'number' || at > now || now - at < voiceWindow) return true;
-  }
-  return false;
 }

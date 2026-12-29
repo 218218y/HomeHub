@@ -398,13 +398,13 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
   assert.deepEqual(unsettled, { away: allIds.length - 1, seen: [] });
   await page.route(
     url => url.pathname === mount + '/health',
-    route => route.fulfill({ json: { go2rtc: { version: '1.10.0' } } }),
+    route => route.fulfill({ json: { go2rtc: { version: '1.11.0' } } }),
   );
   await page.locator('.view-settings > summary').click();
   const download = page.waitForEvent('download');
   await page.locator('#save-playback-report').click();
   const report = JSON.parse(await readFile(await (await download).path(), 'utf8'));
-  assert.equal(report.go2rtcVersion, '1.10.0');
+  assert.equal(report.go2rtcVersion, '1.11.0');
   assert.equal(report.schemaVersion, 2);
   assert.equal(report.activePlayers, allIds.length);
   assert.equal(report.batch.presented, allIds.length);
