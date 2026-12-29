@@ -1016,7 +1016,6 @@ export const he = {
   nativeAliasConflict: 'מחשב אחר שינה כינוי קודם. הערך המשותף מוצג ואפשר לערוך אותו שוב.',
   nativeAliasPending: 'שינויי הכינויים ממתינים לסנכרון.',
   cleaningProgressTitle: 'התקדמות הניקיון',
-  cleaningProgramLabel: 'התוכנית הפעילה',
   cleaningProgramUnknown: 'תוכנית ניקיון',
   cleaningProgramShortcut: 'קיצור דרך של דרימי',
   cleaningProgramSchedule: 'ניקיון מתוזמן',

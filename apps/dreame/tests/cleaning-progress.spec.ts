@@ -168,7 +168,9 @@ test('mop after vacuuming shows the running stage, its percentage and an estimat
   await expect(card.locator('.cleaning-progress-stage')).toHaveText('Stage 1 of 2 · Vacuum');
   await expect(stage).toHaveAttribute('aria-valuenow', '94');
   await expect(program).toHaveAttribute('aria-valuenow', '47');
-  await expect(card.getByText('Estimate, each stage weighted equally')).toBeVisible();
+  await expect(card.getByTitle('Estimate, each stage weighted equally')).toContainText('47%');
+  // On a wide card everything stands in one row, so that the map keeps the height.
+  expect((await card.boundingBox())!.height).toBeLessThan(90);
 
   // The robot ends the vacuum task at the station, then starts mopping by itself.
   await pushSnapshot(page, {
