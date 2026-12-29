@@ -22,6 +22,8 @@ struct Kept {
     mode: i64,
     route: i64,
     cleaning: bool,
+    /// What the robot reports of a job at the station, in place of `cleaning`.
+    at_station: Option<(State, TaskStatus, SelfWashBaseStatus)>,
     written: Vec<&'static str>,
 }
 
@@ -76,15 +78,16 @@ impl Fake {
 
     fn properties(&self) -> Value {
         let kept = self.kept.lock().unwrap();
-        let (state, task) = if kept.cleaning {
-            (State::Sweeping, TaskStatus::SegmentCleaning)
+        let idle = SelfWashBaseStatus::Idle;
+        let (state, task, station) = kept.at_station.unwrap_or(if kept.cleaning {
+            (State::Sweeping, TaskStatus::SegmentCleaning, idle)
         } else {
-            (State::Charging, TaskStatus::Completed)
-        };
+            (State::Charging, TaskStatus::Completed, idle)
+        });
         json!([
             {"siid":2,"piid":1,"code":0,"value":state.code()},
             {"siid":4,"piid":7,"code":0,"value":task.code()},
-            {"siid":4,"piid":25,"code":0,"value":SelfWashBaseStatus::Idle.code()},
+            {"siid":4,"piid":25,"code":0,"value":station.code()},
             {"siid":4,"piid":23,"code":0,"value":kept.mode},
             {"siid":4,"piid":50,"code":0,"value":json!([
                 {"k":"SmartHost","v":0}, {"k":"CleanRoute","v":kept.route}
@@ -122,6 +125,28 @@ impl Fake {
                     .collect();
             }
             return json!({"code": i64::from(self.new_order == NewOrder::Refuses)});
+        }
+        if kept.at_station.is_some() {
+            use SelfWashBaseStatus::{Idle, Paused, Washing};
+            let washes = TaskStatus::SegmentCleaning;
+            let waits = TaskStatus::CustomCleaningWashingPaused;
+            let (name, next) = match (
+                action["siid"].as_i64().unwrap(),
+                action["aiid"].as_i64().unwrap(),
+                action["in"][0]["value"].as_str(),
+            ) {
+                (4, 4, Some("1,0")) => ("pauseWash", (State::WashingPaused, waits, Paused)),
+                (4, 4, Some("2,1")) => ("wash", (State::Washing, washes, Washing)),
+                (2, 2, None) => (
+                    "pause",
+                    (State::Paused, TaskStatus::SegmentCleaningPaused, Idle),
+                ),
+                (2, 1, None) => ("start", (State::Sweeping, washes, Idle)),
+                other => panic!("unexpected action: {other:?}"),
+            };
+            kept.at_station = Some(next);
+            kept.written.push(name);
+            return json!({"code":0});
         }
         assert_eq!((&action["siid"], &action["aiid"]), (&json!(4), &json!(1)));
         kept.written.push("start");
@@ -179,6 +204,10 @@ impl HttpTransport for Fake {
 }
 
 async fn run(fake: &Arc<Fake>, request: &Request) -> Outcome {
+    run_with(fake, request, None).await
+}
+
+async fn run_with(fake: &Arc<Fake>, request: &Request, routes: Option<&RouteChoices>) -> Outcome {
     let config = CloudConfig::default().with_transport(fake.clone());
     let client = CloudClient::login_with(config, Region::Eu, "test@example.invalid", "test")
         .await
@@ -204,6 +233,7 @@ async fn run(fake: &Arc<Fake>, request: &Request) -> Outcome {
     let (_signal, stop) = tokio::sync::watch::channel(0);
     let mut dispatch = Dispatch {
         authorize: None,
+        routes,
         id,
         journal: &journal,
         entry: &mut entry,
@@ -269,11 +299,11 @@ async fn an_order_that_the_robot_does_not_take_is_told_and_the_rooms_are_cleaned
 }
 
 #[tokio::test]
-async fn a_new_mode_that_mops_begins_with_its_most_thorough_route() {
+async fn a_new_mode_begins_with_its_own_route() {
     // The robot offers fewer routes when it vacuums, alone or while it mops.
     for (value, thorough_route, written, route) in [
-        ("mop", true, &["mode", "route"][..], 3),
-        ("sweepThenMop", true, &["mode", "route"], 3),
+        ("mop", true, &["mode", "route"][..], 2),
+        ("sweepThenMop", true, &["mode", "route"], 2),
         ("both", true, &["mode", "route"], 1),
         ("mop", false, &["mode"], 4),
     ] {
@@ -293,5 +323,83 @@ async fn a_new_mode_that_mops_begins_with_its_most_thorough_route() {
         assert!(matches!(outcome, Outcome::Verified), "{value}: {outcome:?}");
         let kept = fake.kept.lock().unwrap();
         assert_eq!((&kept.written[..], kept.route), (written, route), "{value}");
+    }
+}
+
+#[tokio::test]
+async fn a_mode_that_mops_comes_back_with_the_route_that_was_chosen_in_it() {
+    let folder = std::env::temp_dir().join(format!("dreame-test-{}", uuid::Uuid::new_v4()));
+    let routes = RouteChoices::of(&folder, uuid::Uuid::from_u128(1));
+    let fake = Arc::new(Fake {
+        kept: Mutex::new(Kept {
+            mode: SWEEP,
+            route: 1,
+            ..Kept::default()
+        }),
+        new_order: NewOrder::Keeps,
+    });
+    let mode = |value: &str| Request::Mode {
+        value: value.into(),
+        thorough_route: true,
+    };
+    let route = |value: &str, expected_mode| Request::Route {
+        value: value.into(),
+        expected_mode,
+    };
+    for (request, now) in [
+        (mode("mop"), 2),
+        (route("slow", None), 3),
+        (mode("sweepThenMop"), 2),
+        (mode("both"), 1),
+        // A step of a run brings its own route, which is not a choice for the next time.
+        (mode("mop"), 3),
+        (
+            route("quick", Some(crate::living_kitchen::PlanMode::Mop)),
+            4,
+        ),
+        (mode("sweep"), 4),
+        (mode("mop"), 3),
+    ] {
+        let outcome = run_with(&fake, &request, Some(&routes)).await;
+        assert!(
+            matches!(outcome, Outcome::Verified),
+            "{request:?}: {outcome:?}"
+        );
+        assert_eq!(fake.kept.lock().unwrap().route, now, "{request:?}");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[tokio::test]
+async fn a_job_is_paused_and_goes_on_while_the_robot_is_at_the_station() {
+    use SelfWashBaseStatus::{Idle, Returning, Washing};
+    let cleaning = TaskStatus::SegmentCleaning;
+    for (activity, written) in [
+        ((State::Washing, cleaning, Washing), ["pauseWash", "wash"]),
+        ((State::AutoEmptying, cleaning, Idle), ["pause", "start"]),
+        (
+            (State::ReturningAutoEmpty, cleaning, Idle),
+            ["pause", "start"],
+        ),
+        (
+            (State::ReturningToWash, cleaning, Returning),
+            ["pause", "start"],
+        ),
+    ] {
+        let fake = Arc::new(Fake {
+            kept: Mutex::new(Kept {
+                at_station: Some(activity),
+                ..Kept::default()
+            }),
+            new_order: NewOrder::Keeps,
+        });
+        for request in [Request::Pause, Request::Resume] {
+            let outcome = run(&fake, &request).await;
+            assert!(
+                matches!(outcome, Outcome::Verified),
+                "{activity:?} {request:?}: {outcome:?}"
+            );
+        }
+        assert_eq!(fake.kept.lock().unwrap().written, written, "{activity:?}");
     }
 }

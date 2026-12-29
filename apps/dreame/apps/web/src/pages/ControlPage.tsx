@@ -126,6 +126,7 @@ function DashboardMap({ dashboard, hosts }: { dashboard: Dashboard; hosts: Drive
                 : undefined
       }
       retryMap={session.csrf && !access.readOnlyAccount ? () => void mapRefresh.refresh() : maps.retry}
+      refresh={controlled ? { run: () => void mapRefresh.refresh(), busy: mapRefresh.refreshing } : undefined}
       warning={!demo && <MapWarnings dashboard={dashboard} />}
       headerAction={
         <div className="map-header-controls">
@@ -161,7 +162,7 @@ function DashboardMap({ dashboard, hosts }: { dashboard: Dashboard; hosts: Drive
 }
 
 /** The rooms and zones on the map: of the running job while there is one, otherwise the person's choice. */
-export function shownTargets({ snapshot, robot, maps, draft }: Dashboard) {
+function shownTargets({ snapshot, robot, maps, draft }: Dashboard) {
   if (!robot.scopeLocked) return { rooms: draft.rooms, zones: [] };
   const job = !maps.stale && !maps.progressStale && maps.onActiveMap ? maps.live : undefined;
   return {

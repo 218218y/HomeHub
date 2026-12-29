@@ -23,7 +23,9 @@ export function robotState(snapshot: Snapshot, demo: boolean, clock: number) {
 }
 
 function sharedRunState(snapshot: Snapshot, demo: boolean, clock: number) {
-  const { phase } = snapshot;
+  const reported =
+    snapshot.jobControl ??
+    (snapshot.phase === 'cleaning' ? 'pause' : snapshot.phase === 'paused' ? 'resume' : undefined);
   const sharedRun = !demo && snapshot.coordinationArmed === true ? snapshot.sharedRun : undefined;
   const mapHold = sharedRun?.mapHold;
   const coordinationFresh =
@@ -44,15 +46,12 @@ function sharedRunState(snapshot: Snapshot, demo: boolean, clock: number) {
       ? pendingControl.action === 'pause'
         ? 'resume'
         : 'pause'
-      : phase === 'cleaning'
-        ? 'pause'
-        : phase === 'paused'
-          ? 'resume'
-          : (durableControl || sharedRun?.state === 'ready') && sharedRun
-            ? sharedRun.controlPaused
-              ? 'resume'
-              : 'pause'
-            : undefined;
+      : (reported ??
+        ((durableControl || sharedRun?.state === 'ready') && sharedRun
+          ? sharedRun.controlPaused
+            ? 'resume'
+            : 'pause'
+          : undefined));
   return {
     sharedRun,
     mapHold,
@@ -70,7 +69,7 @@ function sharedRunState(snapshot: Snapshot, demo: boolean, clock: number) {
         snapshot.exclusionCanPause === true ||
         snapshot.localNativeActive === true ||
         sharedRun?.state === 'ready' ||
-        (sharedRun?.state === 'dispatching' && (phase === 'cleaning' || phase === 'paused'))),
+        (sharedRun?.state === 'dispatching' && Boolean(reported))),
     jobAction,
   };
 }

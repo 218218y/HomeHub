@@ -1,7 +1,8 @@
 use super::fresh;
 use super::status::{
-    ACTIVITY, CUSTOMIZED_CLEANING, MODE, ROUTE, STATION, SUCTION, SUCTION_MAX_KEY, WATER, WETNESS,
-    cleaning_scope, customized_cleaning_off, genius, phase, station_state,
+    ACTIVITY, CUSTOMIZED_CLEANING, JobControl, MODE, ROUTE, STATION, SUCTION, SUCTION_MAX_KEY,
+    WATER, WETNESS, cleaning_scope, customized_cleaning_off, genius, job_control, phase,
+    station_state,
 };
 use crate::device_settings::dnd_task_json;
 use crate::device_settings::{OFF_PEAK_CHARGING, StationGuard, off_peak_charging};
@@ -18,6 +19,8 @@ use std::time::Duration;
 
 pub(super) enum Verify {
     State(&'static str),
+    /// The job got paused, or it goes on: what a person can do with it next.
+    Job(JobControl),
     /// Cleaning goes on, in the scope of the paused task when the task names one.
     Resumed(Option<&'static str>),
     /// Cleaning of rooms. `order`: the write that comes first, when the robot has another order saved.
@@ -328,6 +331,7 @@ pub(super) async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Resul
             let status = fresh(robot, ACTIVITY).await?;
             phase(&status) == expected || expected == "returning" && phase(&status) == "docked"
         }
+        Verify::Job(expected) => job_control(&fresh(robot, ACTIVITY).await?) == Some(expected),
         Verify::Rooms { .. } => phase(&fresh(robot, ACTIVITY).await?) == "cleaning",
         Verify::Resumed(scope) => {
             let status = fresh(robot, ACTIVITY).await?;

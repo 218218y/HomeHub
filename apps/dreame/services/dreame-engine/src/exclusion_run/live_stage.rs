@@ -1,5 +1,6 @@
 //! Pause and resume of the stage that this process runs now.
 use super::*;
+use crate::commands::JobControl;
 use crate::fault::Intact;
 
 pub(super) struct ShortcutCommand {
@@ -115,10 +116,11 @@ impl<'a> LiveShortcutStage<'a> {
                     );
                     check_lease(self.app, self.device, self.link.as_ref())
                 };
+                // What the button offers once the wanted state is reached.
                 let wanted = if matches!(input.command, commands::Request::Pause) {
-                    "paused"
+                    JobControl::Resume
                 } else {
-                    "cleaning"
+                    JobControl::Pause
                 };
                 let already = tokio::time::timeout(
                     Duration::from_secs(3),
@@ -126,7 +128,7 @@ impl<'a> LiveShortcutStage<'a> {
                 );
                 match interruptible_read(stop, already).await {
                     Ok(Ok(Ok(observed)))
-                        if observed.phase == wanted
+                        if observed.control == Some(wanted)
                             && observed.scope == Some(self.target.scope()) =>
                     {
                         authorize()

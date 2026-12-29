@@ -319,7 +319,9 @@ async fn dispatch(
     entry: &mut journal::Entry,
 ) -> Result<Receipt, StatusCode> {
     let authorize = || permit.map_or(Ok(()), Permit::check);
+    let routes = commands::RouteChoices::of(&app.data_dir, input.device_id);
     let mut dispatch = commands::Dispatch {
+        routes: Some(&routes),
         authorize: permit.map(|_| &authorize as &(dyn Fn() -> anyhow::Result<()> + Sync)),
         id: input.id,
         deadline,

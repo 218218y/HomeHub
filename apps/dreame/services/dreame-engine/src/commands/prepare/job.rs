@@ -1,10 +1,14 @@
-//! Continuing the job that the robot reports as paused, and nothing else.
+//! Pausing the job that the robot has now, and continuing the job that it reports as paused.
+//!
+//! While the station washes the pads, the wash is what is paused. Everywhere else the robot has one pause.
 //!
 //! The robot has one start action. It continues a paused job, but with no such job it begins to clean the
 //! whole home. It also does that when only the drive to the station was paused. So the reported task decides
 //! what is sent, and without a job that can go on nothing is sent.
 use super::station::station_command;
-use crate::commands::status::{station_state, task_scope};
+use crate::commands::status::{
+    JobControl, station_state, task_scope, washing, washing_paused, washing_paused_in_task,
+};
 use crate::commands::verify::Verify;
 use dreame::Robot;
 use dreame_model::codec::station::StationOp;
@@ -15,6 +19,8 @@ use dreame_model::{Command, Status, commands as wire};
 enum Paused {
     /// Cleaning, of a scope that the task names when it can.
     Cleaning(Option<&'static str>),
+    /// Washing the pads at the station.
+    Washing,
     /// The drive to the station to wash the pads.
     ReturningToWash,
     /// The drive to the station to empty the dust.
@@ -25,6 +31,9 @@ enum Paused {
 
 fn paused(status: &Status) -> Option<Paused> {
     use TaskStatus::*;
+    if washing_paused(status) {
+        return Some(Paused::Washing);
+    }
     if matches!(
         station_state(status),
         Some(SelfWashBaseStatus::Returning | SelfWashBaseStatus::ReturningForDryMop)
@@ -57,11 +66,34 @@ fn paused(status: &Status) -> Option<Paused> {
     }
 }
 
+pub(super) fn pause(robot: &Robot, status: &Status) -> (Command, Verify) {
+    let command = if washing(status) {
+        station_command(robot, StationOp::PauseWashing)
+    } else {
+        wire::pause()
+    };
+    (command, Verify::Job(JobControl::Resume))
+}
+
+/// Continues a paused wash. When the task itself tells of the pause, the wash is asked for again: that is how
+/// a wash in the middle of a job goes on.
+pub(super) fn resume_washing(status: &Status) -> StationOp {
+    if washing_paused_in_task(status) {
+        StationOp::ReturnAndWash
+    } else {
+        StationOp::ResumeWashing
+    }
+}
+
 pub(super) fn resume(robot: &Robot, status: &Status) -> anyhow::Result<(Command, Verify)> {
     let paused =
         paused(status).ok_or_else(|| anyhow::anyhow!("the robot reports no paused cleaning"))?;
     Ok(match paused {
         Paused::Cleaning(scope) => (wire::start(), Verify::Resumed(scope)),
+        Paused::Washing => (
+            station_command(robot, resume_washing(status)),
+            Verify::Job(JobControl::Pause),
+        ),
         Paused::ReturningToWash => (
             station_command(robot, StationOp::ReturnAndWash),
             Verify::State("returning"),

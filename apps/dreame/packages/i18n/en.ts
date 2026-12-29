@@ -445,10 +445,6 @@ export const en: Record<keyof typeof he, string> = {
   removeZone: 'Remove area',
   zoneLimit: 'Area limit reached; remove an area to add another',
   clear: 'Clear selection',
-  jobScopeUnknown: 'The robot has not reported the current cleaning scope.',
-  jobScopeReported: 'Current cleaning job as reported by the robot.',
-  jobTargetsUnknown: 'Cleaning targets not reported yet',
-  jobPassesUnknown: 'The number of passes for the current job was not reported.',
   jobCustomizedSettings:
     'Displayed values are the reported robot settings. Per-room overrides for the current job are not reported here.',
   goToPoint: 'Go to point',
@@ -509,7 +505,6 @@ export const en: Record<keyof typeof he, string> = {
   stationMaintenanceKeep: 'Cancel',
   stationDrainingWater: 'Draining water',
   stationCleaningWashboard: 'Cleaning base station',
-  resumeWash: 'Resume pad washing',
   startNew: 'Start new cleaning',
   cancelWork: 'Stop and cancel',
   cancelWorkTitle: 'Stop and cancel the operation?',
@@ -529,7 +524,6 @@ export const en: Record<keyof typeof he, string> = {
   dryingNotStopped: 'The drying was not confirmed as stopped, so the cleaning did not start.',
   dryingStartCancelled:
     'The drying stopped, but the robot was not confirmed ready or the selection changed. The cleaning did not start.',
-  scopeChangeHint: 'To choose another target, first confirm ending the active cleaning job.',
   changeScopeTitle: 'Change the cleaning target?',
   changeScopeHelp:
     'Changing the target ends the current cleaning job. Once the stop is verified, you can prepare the new selection and start cleaning separately.',

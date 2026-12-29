@@ -595,6 +595,16 @@ test('Dreame shortcut binds robot identity and limits controls to the observed p
   assert.deepEqual(dreameShortcutActions({ ...cleaning, connection: 'stale' }), ['stop']);
   assert.deepEqual(dreameShortcutActions({ ...cleaning, connection: 'reconnecting' }), []);
   assert.deepEqual(dreameShortcutActions({ ...cleaning, phase: 'stationBusy' }), []);
+  for (const jobControl of ['pause', 'resume']) {
+    const atStation = {
+      ...dreameSession.snapshot,
+      phase: 'stationBusy',
+      workActive: true,
+      canCancel: true,
+      jobControl,
+    };
+    assert.deepEqual(dreameShortcutActions(decodeDreameShortcut(dreameId, { snapshot: atStation })), [jobControl]);
+  }
   assert.equal(decodeDreameShortcut(otherDreame, dreameSession), null);
   const progress = { cleaningProgress: 42, cleaningTask: { program: 'sweepThenMop', stage: 1, stages: 2 } };
   const measured = decodeDreameShortcut(dreameId, { snapshot: { ...dreameSession.snapshot, ...progress } });

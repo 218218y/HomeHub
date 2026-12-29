@@ -412,10 +412,6 @@ export const he = {
   removeZone: 'הסרת אזור',
   zoneLimit: 'הגעתם למספר האזורים המרבי; הסירו אזור כדי להוסיף אחר',
   clear: 'ניקוי בחירה',
-  jobScopeUnknown: 'השואב לא דיווח על סוג תוכנית הניקיון הנוכחית.',
-  jobScopeReported: 'תוכנית הניקיון הפעילה כפי שדווחה מהשואב.',
-  jobTargetsUnknown: 'יעדי הניקיון טרם דווחו',
-  jobPassesUnknown: 'מספר הסבבים בתוכנית הפעילה לא דווח.',
   jobCustomizedSettings:
     'הערכים המוצגים הם הגדרות השואב המדווחות. הגדרות ייחודיות לכל חדר בתוכנית הפעילה אינן מדווחות כאן.',
   goToPoint: 'שליחה לנקודה',
@@ -475,7 +471,6 @@ export const he = {
   stationMaintenanceKeep: 'בטל',
   stationDrainingWater: 'מתבצע ניקוז מים',
   stationCleaningWashboard: 'מתבצע ניקוי תחנת הבית',
-  resumeWash: 'המשך שטיפת מגבים',
   startNew: 'התחל ניקיון חדש',
   cancelWork: 'עצירה וביטול',
   cancelWorkTitle: 'לעצור ולבטל את הפעולה?',
@@ -494,7 +489,6 @@ export const he = {
   dryingStopping: 'עוצר את ייבוש המגבים. הניקיון יתחיל כשהשואב יהיה פנוי…',
   dryingNotStopped: 'עצירת הייבוש לא אושרה, ולכן הניקיון לא התחיל.',
   dryingStartCancelled: 'הייבוש נעצר, אבל השואב לא אישר שהוא מוכן או שהבחירה השתנתה. הניקיון לא התחיל.',
-  scopeChangeHint: 'לבחירת יעד אחר יש לאשר תחילה את סיום הניקיון הפעיל.',
   changeScopeTitle: 'לשנות את יעד הניקיון?',
   changeScopeHelp:
     'שינוי היעד יפסיק את משימת הניקיון הנוכחית. לאחר אימות העצירה תוכלו להכין את הבחירה החדשה ולהתחיל ניקיון בנפרד.',

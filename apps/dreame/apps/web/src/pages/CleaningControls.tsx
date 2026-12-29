@@ -8,7 +8,7 @@ import { RoomProfiles } from '../RoomProfiles';
 import { RoomShortcuts } from '../RoomShortcuts';
 import { JobButtons } from '../shell/JobButtons';
 import { DashboardStation } from '../shell/StationButtons';
-import { shownTargets, type ControlsLayout } from './ControlPage';
+import type { ControlsLayout } from './ControlPage';
 import { GeniusControls, ModeControls } from './ModeControls';
 
 const scopeItems = [
@@ -84,30 +84,12 @@ function ScopeChoice({ dashboard, collapse }: Props & { collapse: () => void }) 
   );
 }
 
-/** What the running job reports about itself, and what the chosen scope still needs. */
+/** What a person has to know about the levels of the running job, or about the map before choosing on it. */
 function ScopeNotes({ dashboard }: Props) {
-  const { t, demo, snapshot, robot, draft, maps, plan, controlled, mapRefresh } = dashboard;
+  const { t, demo, snapshot, robot, draft, maps } = dashboard;
   const { scopeLocked } = robot;
-  const reportedScope = snapshot.cleaningScope;
-  const { rooms, zones } = shownTargets(dashboard);
   return (
     <>
-      {scopeLocked && (
-        <p className="info-copy" role="status">
-          {t(!reportedScope ? 'jobScopeUnknown' : 'jobScopeReported')}
-        </p>
-      )}
-      {plan.scopeNeedsStop && plan.scopeChangeAvailable && (
-        <p className="info-copy scope-change-hint">{t('scopeChangeHint')}</p>
-      )}
-      {scopeLocked && (reportedScope === 'rooms' || reportedScope === 'zone') && (
-        <p className="info-copy">
-          {reportedScope === 'rooms' && rooms.length ? `${rooms.length} ${t('selected')} · ` : ''}
-          {reportedScope === 'zone' && zones.length ? `${zones.length} ${t('zone')} · ` : ''}
-          {!(reportedScope === 'rooms' ? rooms.length : zones.length) && `${t('jobTargetsUnknown')} · `}
-          {t('jobPassesUnknown')}
-        </p>
-      )}
       {scopeLocked && snapshot.deviceSettings?.customizedCleaning && (
         <p className="info-copy">{t('jobCustomizedSettings')}</p>
       )}
@@ -115,16 +97,6 @@ function ScopeNotes({ dashboard }: Props) {
         <p className="info-copy" role="status">
           {t(maps.onActiveMap ? 'mapNeedsRefresh' : 'mapWarning')}
         </p>
-      )}
-      {controlled && (
-        <button
-          type="button"
-          className="text-button"
-          disabled={mapRefresh.refreshing}
-          onClick={() => void mapRefresh.refresh()}
-        >
-          {t(mapRefresh.refreshing ? 'mapLoading' : 'refreshRobotMap')}
-        </button>
       )}
     </>
   );

@@ -2,6 +2,8 @@ import { Activity, Pause, Play, Square } from 'lucide-react';
 import type { TextKey } from '../../../../packages/i18n';
 import type { Dashboard } from '../robot/useDashboard';
 
+const icons = { pause: Pause, resume: Play, stopDry: Square } as const;
+
 export function statusText({ t, snapshot, robot }: Dashboard) {
   return robot.phase === 'stationBusy' && snapshot.stationStatus && snapshot.stationStatus !== 'stationIdle'
     ? t(snapshot.stationStatus as TextKey)
@@ -13,18 +15,8 @@ export function StatusControl({ dashboard }: { dashboard: Dashboard }) {
   const { t, demo, snapshot, robot, plan, command, work } = dashboard;
   const { phase, jobAction } = robot;
   if (!demo && !snapshot.device) return null;
-  const station = snapshot.station;
-  const action =
-    jobAction ??
-    (station.includes('stopDry')
-      ? 'stopDry'
-      : station.includes('stopWash')
-        ? 'stopWash'
-        : station.includes('wash') && snapshot.stationStatus === 'stationPaused'
-          ? 'resumeWash'
-          : undefined);
-  const Icon =
-    action === 'stopDry' ? Square : action === 'pause' || action === 'stopWash' ? Pause : action ? Play : Activity;
+  const action = jobAction ?? (snapshot.station.includes('stopDry') ? 'stopDry' : undefined);
+  const Icon = action ? icons[action] : Activity;
   const text = statusText(dashboard);
   return (
     <div className="map-status" role="group" aria-label={t('robotState')}>
@@ -36,9 +28,7 @@ export function StatusControl({ dashboard }: { dashboard: Dashboard }) {
           disabled={jobAction ? plan.jobDisabled : plan.disabled}
           aria-label={`${text} · ${t(action)}`}
           title={t(action)}
-          onClick={() =>
-            void (jobAction ? work.controlJob(jobAction) : command({ kind: action === 'resumeWash' ? 'wash' : action }))
-          }
+          onClick={() => void (jobAction ? work.controlJob(jobAction) : command({ kind: 'stopDry' }))}
         >
           <Icon size={15} aria-hidden="true" />
           <span>{text}</span>

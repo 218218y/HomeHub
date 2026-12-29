@@ -140,14 +140,37 @@ function demoSetting(settings: Snapshot['deviceSettings'], setting: Extract<Comm
   };
 }
 
+/** Washing the pads, or its pause: `jobControl` is what can be done next. */
+function demoWash(snapshot: Snapshot, jobControl: 'pause' | 'resume'): Snapshot {
+  const washing = jobControl === 'pause';
+  return {
+    ...snapshot,
+    phase: 'stationBusy',
+    station: [washing ? 'stopWash' : 'wash'],
+    stationStatus: washing ? 'stationWashing' : 'stationPaused',
+    jobControl,
+  };
+}
+
+/** The mode, with the route that it starts at. */
+function demoMode(route: Snapshot['route'], command: Extract<Command, { kind: 'mode' }>): Partial<Snapshot> {
+  const mops = command.value === 'mop' || command.value === 'sweepThenMop';
+  const routes: Snapshot['routes'] = mops ? ['standard', 'intensive', 'slow', 'quick'] : ['standard', 'quick'];
+  const kept = route && routes.includes(route) ? route : 'standard';
+  const starting = mops ? 'intensive' : 'standard';
+  return { mode: command.value, routes, route: command.thoroughRoute && command.value !== 'sweep' ? starting : kept };
+}
+
 export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
-  const next = { ...snapshot, updatedAt: Date.now() };
+  const next: Snapshot = { ...snapshot, updatedAt: Date.now() };
+  // A new state of the job; a wash says by itself what can be done next.
+  const moved: Snapshot = { ...next, jobControl: null };
   switch (command.kind) {
     case 'start':
     case 'rooms':
     case 'zone':
       return {
-        ...next,
+        ...moved,
         phase: 'cleaning',
         charging: false,
         area: 0,
@@ -157,29 +180,17 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
         live: next.live && { ...next.live, activeRooms: command.kind === 'rooms' ? command.rooms : [] },
       };
     case 'resume':
-      return { ...next, phase: 'cleaning' };
+      return next.stationStatus === 'stationPaused' ? demoWash(next, 'pause') : { ...moved, phase: 'cleaning' };
     case 'pause':
-      return { ...next, phase: 'paused' };
+      return next.stationStatus === 'stationWashing' ? demoWash(next, 'resume') : { ...moved, phase: 'paused' };
     case 'stop':
       return next.phase === 'stationBusy'
-        ? { ...next, phase: 'docked', charging: true, station: idleStation, stationStatus: 'stationIdle' }
-        : { ...next, phase: 'idle', station: ['wash'], stationStatus: 'stationIdle' };
+        ? { ...moved, phase: 'docked', charging: true, station: idleStation, stationStatus: 'stationIdle' }
+        : { ...moved, phase: 'idle', station: ['wash'], stationStatus: 'stationIdle' };
     case 'dock':
-      return { ...next, phase: 'docked', charging: true, station: idleStation, stationStatus: 'stationIdle' };
-    case 'mode': {
-      const routes: Snapshot['routes'] =
-        command.value === 'sweep' || command.value === 'both'
-          ? ['standard', 'quick']
-          : ['standard', 'intensive', 'slow', 'quick'];
-      const kept = next.route && routes.includes(next.route) ? next.route : 'standard';
-      const thorough = routes.includes('slow') ? 'slow' : 'standard';
-      return {
-        ...next,
-        mode: command.value,
-        routes,
-        route: command.thoroughRoute && command.value !== 'sweep' ? thorough : kept,
-      };
-    }
+      return { ...moved, phase: 'docked', charging: true, station: idleStation, stationStatus: 'stationIdle' };
+    case 'mode':
+      return { ...next, ...demoMode(next.route, command) };
     case 'suction':
       return command.value === 'maximum'
         ? { ...next, maximumSuctionActive: true }
@@ -280,13 +291,13 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
     case 'locate':
       return next;
     case 'stopWash':
-      return { ...next, phase: 'stationBusy', station: ['wash'], stationStatus: 'stationPaused' };
+      return demoWash(next, 'resume');
     case 'stopDry':
-      return { ...next, phase: 'docked', station: idleStation, stationStatus: 'stationIdle' };
+      return { ...moved, phase: 'docked', station: idleStation, stationStatus: 'stationIdle' };
     case 'wash':
-      return { ...next, phase: 'stationBusy', station: ['stopWash'], stationStatus: 'stationWashing' };
+      return demoWash(next, 'pause');
     case 'dry':
-      return { ...next, phase: 'stationBusy', station: ['stopDry'], stationStatus: 'stationDrying' };
+      return { ...moved, phase: 'stationBusy', station: ['stopDry'], stationStatus: 'stationDrying' };
     case 'empty':
       return { ...next, stationStatus: 'empty' };
     // The demonstration does not pretend to be a qualified maintenance device.

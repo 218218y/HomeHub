@@ -974,6 +974,7 @@ mod tests {
             };
             journal.reserve(id, &entry).unwrap();
             let mut dispatch = Dispatch {
+                routes: None,
                 authorize: None,
                 id,
                 deadline: tokio::time::Instant::now() + Duration::from_secs(2),
@@ -1033,6 +1034,7 @@ mod tests {
             ..Default::default()
         };
         let dispatch = Dispatch {
+            routes: None,
             authorize: None,
             id: Uuid::new_v4(),
             journal: &journal,

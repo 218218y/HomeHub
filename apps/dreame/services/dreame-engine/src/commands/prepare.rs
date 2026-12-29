@@ -1,14 +1,14 @@
 //! Checks a request against the robot as it is now, and builds the command and the proof of its effect.
 mod areas;
+mod job;
 mod levels;
 mod native;
-mod resume;
 mod settings;
 mod station;
 
 use super::status::{
-    ACTIVITY, AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, GENIUS_MODE, MODE, ROUTE, STATION_READINESS,
-    SUCTION, WATER, WETNESS, active_work, free_for_work, phase,
+    ACTIVITY, AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, GENIUS_MODE, JobControl, MODE, ROUTE,
+    STATION_READINESS, SUCTION, WATER, WETNESS, active_work, free_for_work, job_control, phase,
 };
 use super::{
     Request, fresh,
@@ -21,7 +21,7 @@ use dreame_model::{Command, commands as wire};
 
 use areas::{Floor, Passes, ZoneTarget, independent_mode_guard};
 pub(crate) use areas::{MAX_CLEANING_ZONES, build_zone_command};
-pub(super) use levels::thorough_route;
+pub(super) use levels::starting_route;
 pub(super) use station::station_command;
 
 /// The commands that read what they need by themselves.
@@ -126,8 +126,8 @@ pub(super) async fn prepare(
     let phase = phase(&status);
     anyhow::ensure!(
         match request {
-            Pause => phase == "cleaning",
-            Resume => phase == "paused",
+            Pause => job_control(&status) == Some(JobControl::Pause),
+            Resume => job_control(&status) == Some(JobControl::Resume),
             Dock =>
                 after_cancel
                     || free_for_work(&status)
@@ -141,8 +141,8 @@ pub(super) async fn prepare(
     );
     match request {
         Start => Ok((wire::start(), Verify::State("cleaning"))),
-        Resume => resume::resume(robot, &status),
-        Pause => Ok((wire::pause(), Verify::State("paused"))),
+        Resume => job::resume(robot, &status),
+        Pause => Ok(job::pause(robot, &status)),
         Dock => Ok((wire::dock(), Verify::State("returning"))),
         Locate { .. } => settings::locate(&status),
         Setting { setting } => settings::write(robot, status, setting),

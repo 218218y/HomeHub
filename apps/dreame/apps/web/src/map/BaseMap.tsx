@@ -1,15 +1,16 @@
 import { memo } from 'react';
 import type { MapData } from '../../../../packages/api-contracts';
 
-type RoomColours = [fill: string, outline: string];
+/** `job`: the stronger colour of a room that the robot cleans now, beside rooms that lost theirs. */
+type RoomColours = [fill: string, outline: string, job: string];
 const palette: [RoomColours, ...RoomColours[]] = [
-  ['#c3dfd1', '#93bba9'],
-  ['#c5dce7', '#a3bfcb'],
-  ['#e1d6eb', '#c5b3d7'],
-  ['#dce6c6', '#b8c8a7'],
-  ['#edddc4', '#cbb99b'],
-  ['#dae3dd', '#b8c7bd'],
-  ['#d1e4e6', '#a6c3c7'],
+  ['#c3dfd1', '#93bba9', '#8fd0ae'],
+  ['#c5dce7', '#a3bfcb', '#8ec5e2'],
+  ['#e1d6eb', '#c5b3d7', '#c6abe2'],
+  ['#dce6c6', '#b8c8a7', '#bfda8c'],
+  ['#edddc4', '#cbb99b', '#f0c988'],
+  ['#dae3dd', '#b8c7bd', '#a3d3c4'],
+  ['#d1e4e6', '#a6c3c7', '#8dd4da'],
 ];
 const colorFor = (id: number) => palette[(((id - 1) % palette.length) + palette.length) % palette.length] ?? palette[0];
 
@@ -34,7 +35,7 @@ export const BaseMap = memo(function BaseMap({
   return (
     <>
       {map.shapes.map(({ id, d }) => {
-        const [fill, stroke] = colorFor(id);
+        const [fill, stroke, job] = colorFor(id);
         const picked = selected.includes(id);
         const state = id && focused ? (focused.includes(id) ? 'active' : 'muted') : undefined;
         const outline = picked ? '#4680b2' : state === 'muted' ? '#c6ccd4' : stroke;
@@ -44,7 +45,7 @@ export const BaseMap = memo(function BaseMap({
             data-room-shape={id}
             key={id}
             d={d}
-            fill={id ? fill : '#aebcb5'}
+            fill={id ? (state === 'active' ? job : fill) : '#aebcb5'}
             stroke={id && demo ? outline : undefined}
             strokeWidth={picked ? 2 : 1.5}
             vectorEffect="non-scaling-stroke"

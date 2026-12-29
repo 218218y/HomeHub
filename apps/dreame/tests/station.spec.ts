@@ -10,9 +10,9 @@ test('dashboard can pause, resume and cancel station work and replace drying aft
   await controls.getByRole('button', { name: 'שטיפת מגבים', exact: true }).click();
   const status = page.locator('.map-status .control-state');
   await expect(status).toHaveText('המגבים נשטפים');
-  await controls.getByRole('button', { name: 'השהיית שטיפת מגבים' }).click();
+  await controls.getByRole('button', { name: 'השהה ניקיון' }).click();
   await expect(status).toHaveText('שטיפת המגבים הושהתה');
-  await controls.getByRole('button', { name: 'המשך שטיפת מגבים' }).click();
+  await controls.getByRole('button', { name: 'המשך ניקיון' }).click();
   await expect(status).toHaveText('המגבים נשטפים');
   await controls.getByRole('button', { name: 'עצירה וביטול' }).click();
   await page.getByRole('button', { name: 'השאר את הפעולה הקיימת' }).click();
@@ -127,6 +127,47 @@ test('station maintenance is unavailable while busy or not reported by the engin
     { ...emptySnapshot, connection: 'online', phase: 'docked', device, stationMaintenance: [] },
   );
   await expect(panel).toHaveCount(0);
+});
+
+test('a cleaning that washes its pads at the station is paused and continued with the same button', async ({
+  page,
+}) => {
+  const washing: Partial<Snapshot> = {
+    phase: 'stationBusy',
+    workActive: true,
+    canCancel: true,
+    cleaningJob: true,
+    jobControl: 'pause',
+    station: ['stopWash'],
+    stationStatus: 'stationWashing',
+  };
+  await mockBridge(page, washing);
+  const sent: string[] = [];
+  await page.route('**/api/v1/commands', async route => {
+    const { id, command } = route.request().postDataJSON();
+    sent.push(command.kind);
+    await route.fulfill({ json: { id, status: 'verified' } });
+  });
+  await page.goto('/');
+  const controls = page.getByRole('region', { name: 'Cleaning settings' });
+  await controls.getByRole('button', { name: 'Pause cleaning', exact: true }).click();
+  await expect.poll(() => sent).toEqual(['pause']);
+  await expect(page.getByRole('button', { name: 'Pause pad washing' })).toHaveCount(0);
+  await expect(controls.getByRole('button', { name: 'Stop and cancel' })).toBeVisible();
+  await page.evaluate(
+    snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
+    {
+      ...emptySnapshot,
+      connection: 'online',
+      device,
+      ...washing,
+      jobControl: 'resume',
+      station: ['wash'],
+      stationStatus: 'stationPaused',
+    },
+  );
+  await controls.getByRole('button', { name: 'Resume cleaning', exact: true }).click();
+  await expect.poll(() => sent).toEqual(['pause', 'resume']);
 });
 
 test('station service during cleaning never sends a task replacement', async ({ page }) => {

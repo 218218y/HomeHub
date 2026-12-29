@@ -107,7 +107,7 @@ pub enum Request {
     },
     Mode {
         value: String,
-        /// Also choose the most thorough route of the new mode, so that it can be started as it is.
+        /// Also choose the route that the new mode starts with, so that it can be started as it is.
         #[serde(default)]
         thorough_route: bool,
     },
