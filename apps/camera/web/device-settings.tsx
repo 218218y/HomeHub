@@ -9,6 +9,7 @@ import {
   type CameraObservations,
   type RecordingMode,
 } from '../device-observations.mts';
+import { followFormat, type FormatOutcome } from '../card-format.mts';
 import { StorageControls, type StorageChange } from './storage-controls.tsx';
 import { ObservationCards } from './camera-observations.tsx';
 import { CameraRestart } from './camera-restart.tsx';
@@ -54,6 +55,17 @@ function choiceLabel(option: Option) {
   return optionLabels[option.label] ?? option.label;
 }
 
+const formatOutcomes: Record<FormatOutcome, string> = {
+  formatted: 'הפרמוט הושלם. הכרטיס ריק וזמין להקלטה.',
+  unchanged:
+    'המצלמה לא ביצעה את הפרמוט, ומצב הכרטיס לא השתנה. הפעילו מחדש את המצלמה, המתינו שתחזור לרשת ונסו לפרמט שוב.',
+  wasEmpty: 'הכרטיס זמין וכמעט ריק, אבל כך היה גם לפני הבקשה. לכן אי אפשר לדעת אם הוא פורמט שוב.',
+  formatting: 'המצלמה עדיין מפרמטת את הכרטיס. השאירו אותה מחוברת לחשמל ורעננו בעוד כמה דקות.',
+  unknown: 'לא התקבל מהמצלמה מצב שמאשר את הפרמוט. רעננו בעוד דקה ובדקו את מצב הכרטיס.',
+};
+/** The camera may have acted on a request that ended like this. */
+const lostAnswers: readonly unknown[] = ['cameraSettingsUnverified', 'timedOut'];
+
 type Value = boolean | number;
 type Option = { value: number; label: string };
 export type DeviceReply = {
@@ -77,7 +89,14 @@ type Host<Camera> = {
   power: (camera: Camera, signal: AbortSignal) => Promise<boolean>;
   switchPower: (camera: Camera, on: boolean, expected: boolean) => Promise<void>;
 };
-type Session<Camera> = { camera: Camera; lifetime: AbortController; busy: boolean; power?: boolean | undefined };
+type Session<Camera> = {
+  camera: Camera;
+  lifetime: AbortController;
+  busy: boolean;
+  power?: boolean | undefined;
+  /** What the camera reported last. */
+  observations: CameraObservations;
+};
 type View = {
   name: string;
   status: string;
@@ -148,6 +167,7 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     const observations = validCameraObservations(reply?.observations) ? reply.observations : {};
     const problem =
       settings.status === 'rejected' ? (settings.reason as Error).message : 'לא התקבלו הגדרות שניתן לאמת במצלמה זו.';
+    session.observations = observations;
     session.power = power.status === 'fulfilled' ? power.value : undefined;
     session.busy = false;
     view.update({
@@ -186,27 +206,48 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     (part(`[name="${setting}"]:enabled`) ?? part('#camera-device-settings-refresh'))?.focus({ preventScroll: true });
   }
 
+  /** Shows the card while the camera works on it, and tells what became of it. */
+  function followCard({ camera, lifetime, observations }: Session<Camera>): Promise<FormatOutcome> {
+    view.update({
+      ...blank,
+      name: camera.name,
+      status: 'הבקשה נשלחה. בודק בכרטיס אם הפרמוט בוצע, עד שתי דקות. השאירו את המצלמה מחוברת לחשמל.',
+    });
+    return followFormat(observations, {
+      signal: lifetime.signal,
+      async read() {
+        const reply = await host.settings(camera, lifetime.signal);
+        return validCameraObservations(reply?.observations) ? reply.observations : undefined;
+      },
+      seen: reading => view.update({ observations: reading }),
+    }).catch(() => 'unknown');
+  }
+
+  /** Sends the request once, and returns what is known of its result. */
+  async function sendStorage(session: Session<Camera>, change: StorageChange) {
+    const format = change.action === 'format';
+    try {
+      const reply = await host.settings(session.camera, session.lifetime.signal, change);
+      if (reply?.storageResult === 'verified') return 'המצלמה אישרה את שינוי ההגדרה.';
+      if (reply?.storageResult !== 'accepted') throw new Error('לא התקבל אישור מהמצלמה.');
+    } catch (error) {
+      const { message, code } = error as Error & { code?: unknown };
+      const lost = format && valid(session) && lostAnswers.includes(code);
+      if (lost && (await followCard(session)) === 'formatted') return formatOutcomes.formatted;
+      return message + ' בדקו את המצב לפני ניסיון נוסף.';
+    }
+    if (!format) return 'בקשת ההפעלה מחדש התקבלה. רעננו אחרי שהמצלמה תחזור לרשת.';
+    return valid(session) ? formatOutcomes[await followCard(session)] : '';
+  }
+
   async function updateStorage(change: StorageChange) {
     const session = current;
     if (!valid(session) || session.busy) return;
     hold(session, { status: 'שולח בקשה למצלמה…' });
-    let message: string;
-    try {
-      const reply = await host.settings(session.camera, session.lifetime.signal, change);
-      if (reply?.storageResult === 'accepted') {
-        message =
-          change.action === 'restart'
-            ? 'בקשת ההפעלה מחדש התקבלה. רעננו אחרי שהמצלמה תחזור לרשת.'
-            : 'בקשת הפרמוט התקבלה. השאירו את המצלמה מחוברת לחשמל ורעננו בהמשך כדי לבדוק את הכרטיס.';
-      } else if (reply?.storageResult === 'verified') {
-        message = 'המצלמה אישרה את שינוי ההגדרה.';
-      } else throw new Error('לא התקבל אישור מהמצלמה.');
-    } catch (error) {
-      message = (error as Error).message + ' בדקו את המצב לפני ניסיון נוסף.';
-    }
+    const message = await sendStorage(session, change);
     if (!valid(session)) return;
     session.busy = false;
-    if (change.action === 'restart' || change.action === 'format') {
+    if (change.action === 'restart') {
       view.update({ ...blank, name: session.camera.name, status: message, busy: false });
       return;
     }
@@ -229,7 +270,7 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
   return {
     open(camera: Camera) {
       if (!host.allowed(camera) || dialog.current?.open) return;
-      current = { camera, lifetime: new AbortController(), busy: false };
+      current = { camera, lifetime: new AbortController(), busy: false, observations: {} };
       view.update({ ...blank, name: camera.name });
       dialog.current?.showModal();
       void load(current);

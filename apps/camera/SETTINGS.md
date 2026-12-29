@@ -135,9 +135,18 @@ of each model: both replied `["OK"]`, stopped answering about ten seconds later 
 answered again after 20 to 30 seconds. Their card indexes miss 91 seconds (061a03) and
 27 seconds (046c04), then recording goes on. For at least six minutes afterwards 061a03
 answered its card state with -704220043 while it reported the capacity and recorded, so
-a capacity without a state counts as a usable card. Format, and restart on the other
-models, are tested with simulated accounts only. Acknowledgement means
-accepted, not complete. Check the camera after it reconnects. Never replay on lost response.
+a capacity without a state counts as a usable card. Restart on the other models is tested
+with simulated accounts only. Acknowledgement means accepted, not complete. Check the
+camera after it reconnects. Never replay on lost response.
+
+On 2026-12-29 one installed camera accepted a format and did nothing; after a restart
+the same request erased the card. The owner knows this from Xiaomi Home too. The settings
+window therefore reads the card every five seconds for up to two minutes after a format and
+sends nothing again (`card-format.mts`). Used space that fell below half, or a faulty card
+that reports a capacity again, proves the format. The former content means that the camera
+did not do it, and the window asks for a restart. A card that was almost empty before proves
+neither, unless it was seen formatting; the window says so. This follow-up is tested with
+simulated cards only.
 Both lenses share a card. The inspected profiles offer no deletion by date
 or clip. HomeHub does not emulate it with a format.
 

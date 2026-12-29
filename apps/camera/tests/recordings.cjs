@@ -1547,6 +1547,8 @@ async function exerciseRecordingControl(browser, mount = '') {
     const settingCommands = [];
     const storagePosts = [];
     let cardOn = true;
+    const cardReadings = [];
+    let freeKiB = 175000;
     let playedDuringWork;
     const livePictures = () => page.locator('.camera-card .tile-screen video').count();
     await page.route('**/api/devices/' + id + '/settings', async route => {
@@ -1558,6 +1560,7 @@ async function exerciseRecordingControl(browser, mount = '') {
           storagePosts.push(change);
           if (change.action === 'localStorage') cardOn = change.value;
           if (['format', 'restart'].includes(change.action)) playedDuringWork = await livePictures();
+          if (change.action === 'format') cardReadings.push('formatting');
           return route.fulfill({
             json: {
               storageResult: change.action === 'restart' || change.action === 'format' ? 'accepted' : 'verified',
@@ -1582,6 +1585,17 @@ async function exerciseRecordingControl(browser, mount = '') {
         }
         settingCommands.push(change);
       }
+      // While it formats, the camera reports no capacity.
+      const formatting = cardReadings.pop();
+      const card = formatting
+        ? { sdStatus: formatting }
+        : {
+            sdStatus: 'ready',
+            sdTotalKiB: 250000000,
+            sdFreeKiB: freeKiB,
+            sdFreePercent: (freeKiB * 100) / 250000000,
+          };
+      if (formatting) freeKiB = 249900000;
       return route.fulfill({
         json: {
           values: {
@@ -1611,10 +1625,7 @@ async function exerciseRecordingControl(browser, mount = '') {
           observations: {
             recordingMode: 'motion',
             localStorage: cardOn,
-            sdStatus: 'ready',
-            sdTotalKiB: 250000000,
-            sdFreeKiB: 175000,
-            sdFreePercent: 0.07,
+            ...card,
             surveillanceStart: '20:00:00',
             surveillanceEnd: '06:30:00',
             detectMotion: false,
@@ -1831,12 +1842,15 @@ async function exerciseRecordingControl(browser, mount = '') {
     await storage.getByRole('button', { name: 'פרמוט כרטיס הזיכרון' }).click();
     await storage.getByRole('textbox').fill('פרמוט');
     await storage.getByRole('button', { name: 'מחיקה ופרמוט' }).click();
-    await deviceSettings.getByText(/בקשת הפרמוט התקבלה/).waitFor();
+    await deviceSettings.getByText(/בודק בכרטיס אם הפרמוט בוצע/).waitFor();
     assert.deepEqual(storagePosts.at(-1), { action: 'format', ticket: 'fixture-ticket', confirmation: 'פרמוט' });
     assert.equal(playedDuringWork, 0);
     await page.locator('.camera-card .tile-screen video').waitFor({ state: 'attached' });
-    await deviceSettings.getByRole('button', { name: 'רענון' }).click();
-    await storage.waitFor();
+    await storage.getByText('באתחול', { exact: true }).waitFor();
+    assert.equal(await storage.getByRole('button').count(), 0, 'nothing is offered while the card is followed');
+    await deviceSettings.getByText(/הפרמוט הושלם/).waitFor({ timeout: 20000 });
+    assert.equal(storagePosts.filter(post => post.action === 'format').length, 1);
+    await storage.getByRole('button', { name: 'פרמוט כרטיס הזיכרון' }).waitFor();
     await restart.getByRole('button', { name: 'הפעלה מחדש של המצלמה' }).click();
     await restart.getByRole('button', { name: 'אישור הפעלה מחדש' }).click();
     await deviceSettings.getByText(/בקשת ההפעלה מחדש התקבלה/).waitFor();
