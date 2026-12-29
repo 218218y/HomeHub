@@ -255,7 +255,7 @@ export function MapView(props: Props) {
         className={`map-stage ${scene.drawing ? 'drawing' : ''}`}
         data-picking={props.driveTarget?.selecting || undefined}
       >
-        <MapOverlay metrics={props.metrics} coverage={map && cleaned} t={t} />
+        {readOnly && map && <CoverageLegend coverage={cleaned} t={t} />}
         {!map || !scene.measured || saved.pending ? (
           <MapPlaceholder
             text={
@@ -302,6 +302,7 @@ export function MapView(props: Props) {
           edit={props.canEdit ? () => editor.selectTool('renameRoom') : undefined}
           t={t}
         >
+          {map && <CoverageLegend coverage={cleaned} t={t} />}
           <ViewSaving saved={saved} t={t} />
         </MapFooter>
       )}
@@ -334,6 +335,7 @@ function MapHeader({ props, heading, dock }: PartProps) {
           {props.savedCatalogue && <span className="map-label">{t('mapCatalogueVerified')}</span>}
         </div>
       </div>
+      {props.metrics}
       {props.headerAction}
     </div>
   );
@@ -416,28 +418,22 @@ function robotPose({ map, live, liveDock, dockedOnMap, readOnly, drivePreview, .
   return live?.robot ?? (drivePreview || props.hideSavedRobot ? undefined : map?.savedRobot);
 }
 
-function MapOverlay(props: { metrics?: ReactNode; coverage?: MapLive['coverage']; t: Props['t'] }) {
-  const { metrics, coverage, t } = props;
-  const typed = coverage?.sweep || coverage?.mop;
-  if (!metrics && !typed) return null;
+/** What the drawn lines mean: below the map, or in the corner of a map that has nothing below it. */
+function CoverageLegend({ coverage, t }: { coverage?: MapLive['coverage']; t: Props['t'] }) {
+  if (!coverage?.sweep && !coverage?.mop) return null;
   return (
-    <div className="map-overlay">
-      {metrics}
-      {typed && (
-        <div className="map-legend">
-          {coverage.sweep && (
-            <span>
-              <i className="legend-sweep" />
-              {t('sweep')}
-            </span>
-          )}
-          {coverage.mop && (
-            <span>
-              <i className="legend-mop" />
-              {t('mop')}
-            </span>
-          )}
-        </div>
+    <div className="map-legend">
+      {coverage.sweep && (
+        <span>
+          <i className="legend-sweep" />
+          {t('sweep')}
+        </span>
+      )}
+      {coverage.mop && (
+        <span>
+          <i className="legend-mop" />
+          {t('mop')}
+        </span>
       )}
     </div>
   );

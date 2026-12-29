@@ -100,7 +100,6 @@ export function Sidebar({ dashboard, page, open }: Props) {
         <Brand t={t} open={open} />
       </header>
       <div className="sidebar-content">
-        <div className="nav-label">{t('sectionMain')}</div>
         <nav aria-label={t('workspace')}>
           {pages.map(([key, Icon]) => (
             <button

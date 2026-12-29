@@ -79,14 +79,14 @@ html[data-presentation="aircare"][data-theme="dark"] {
   --accent: #8bdcee; --accent-soft: #1f4753; --warn: #ffc080;
 }
 html[data-presentation="dreame"] {
-  --page: #f5f7f4; --surface: #ffffff; --raised: #eef4ef; --edge: #d8e2da;
-  --text: #202c26; --muted: #5e7066;
-  --accent: #24664c; --accent-soft: #e6f3e9; --warn: #78501a;
+  --page: #f3f7f4; --surface: #ffffff; --raised: #edf4ef; --edge: #d9e5dd;
+  --text: #1d2b25; --muted: #586b61;
+  --accent: #1b6b50; --accent-soft: #e2f2e8; --warn: #78501a;
 }
 html[data-presentation="dreame"][data-theme="dark"] {
-  --page: #14201d; --surface: #1d2c27; --raised: #2b4036; --edge: #52685c;
-  --text: #e5eee8; --muted: #aebfb6;
-  --accent: #a3e5bd; --accent-soft: #294a3b; --warn: #f7d79e;
+  --page: #101a17; --surface: #192622; --raised: #243630; --edge: #364c43;
+  --text: #e6f0ea; --muted: #aabdb3;
+  --accent: #93e0b6; --accent-soft: #234637; --warn: #f7d79e;
 }
 /* What an air conditioner does, in Climate and on its Home shortcut (climate-mode.mts): the tint of the
    surface behind it and the ink of what stands on that surface. The tint is registered, so that a card

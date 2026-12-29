@@ -8,6 +8,9 @@ test('mobile layout fits and English switches both direction and labels', async 
   await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeInViewport();
   const hasOverflow = () => page.evaluate(() => document.documentElement.scrollWidth > innerWidth);
   expect(await hasOverflow()).toBe(false);
+  const actions = (await page.locator('.action-group').boundingBox())!;
+  const navigation = (await page.locator('.sidebar').boundingBox())!;
+  expect(actions.y + actions.height).toBeLessThanOrEqual(navigation.y + 1);
   await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
   await page.getByRole('button', { name: 'English', exact: true }).click();
   await page.getByRole('button', { name: 'Dashboard' }).click();

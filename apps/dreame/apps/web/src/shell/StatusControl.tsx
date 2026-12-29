@@ -27,8 +27,7 @@ export function StatusControl({ dashboard }: { dashboard: Dashboard }) {
     action === 'stopDry' ? Square : action === 'pause' || action === 'stopWash' ? Pause : action ? Play : Activity;
   const text = statusText(dashboard);
   return (
-    <div className="map-status">
-      <span className="map-status-caption">{t('robotState')}</span>
+    <div className="map-status" role="group" aria-label={t('robotState')}>
       {action ? (
         <button
           type="button"

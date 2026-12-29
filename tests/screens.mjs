@@ -10,7 +10,7 @@ export const screens = [
   ['aircare', '/', 'aircare-theme', 'light', '#eef4f7'],
   ['climate', '/', 'climate.display-theme', 'dark', '#101c1b'],
   // Dreame opens the real vacuum unless this browser chose the demonstration; the demonstration map is measured here.
-  ['dreame', '/', 'dreame.lang', 'en', '#f5f7f4', { 'dreame.mode': 'demo' }],
+  ['dreame', '/', 'dreame.lang', 'en', '#f3f7f4', { 'dreame.mode': 'demo' }],
 ];
 // What appears once the screen has its data.
 export const readiness = {

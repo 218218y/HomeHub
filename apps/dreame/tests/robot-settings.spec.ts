@@ -64,9 +64,9 @@ test('reported vacuum route stays selected and disabled during non-cancellable w
     await expect(quick).toBeDisabled();
     await expect(group.getByRole('button', { name: 'Standard', exact: true })).toBeDisabled();
     await expect(quick).toHaveAttribute('aria-pressed', 'true');
-    await expect(quick).toHaveCSS('background-color', theme === 'dark' ? 'rgb(48, 61, 69)' : 'rgb(237, 241, 244)');
-    await expect(quick).toHaveCSS('color', theme === 'dark' ? 'rgb(196, 212, 223)' : 'rgb(67, 89, 104)');
-    await expect(quick).toHaveCSS('box-shadow', /-3px.*inset/);
+    await expect(quick).toHaveCSS('background-color', theme === 'dark' ? 'rgb(42, 61, 53)' : 'rgb(230, 239, 233)');
+    await expect(quick).toHaveCSS('color', theme === 'dark' ? 'rgb(180, 200, 189)' : 'rgb(76, 99, 86)');
+    await expect(quick).toHaveCSS('box-shadow', /inset/);
     await expect(quick).toHaveCSS('opacity', '1');
   }
 });
