@@ -54,7 +54,7 @@ export function CleaningProgress({
         {percent === undefined ? (
           <ActivityIcon value={activity} size={23} />
         ) : (
-          <bdi>
+          <bdi data-estimated={estimated}>
             {estimated && '~'}
             {percent}
             <small>%</small>
@@ -62,7 +62,6 @@ export function CleaningProgress({
         )}
       </div>
       <div className="cleaning-progress-main">
-        <span className="cleaning-progress-label">{t('cleaningProgramLabel')}</span>
         <strong>{t(view.title)}</strong>
         {(position || doing) && (
           <span className="cleaning-progress-stage">
@@ -89,9 +88,6 @@ export function CleaningProgress({
           >
             {steps.map(({ state, activity: kind }, index) => (
               <span className="cleaning-step" data-state={state} key={index}>
-                <i>
-                  <i style={{ width: `${state === 'done' ? 100 : state === 'current' ? (percent ?? 0) : 0}%` }} />
-                </i>
                 {kind && (
                   <span>
                     {state === 'done' ? (
@@ -99,16 +95,19 @@ export function CleaningProgress({
                     ) : (
                       <ActivityIcon value={kind} size={13} />
                     )}
-                    {t(kind)}
+                    <span>{t(kind)}</span>
                   </span>
                 )}
+                <i>
+                  <i style={{ width: `${state === 'done' ? 100 : state === 'current' ? (percent ?? 0) : 0}%` }} />
+                </i>
               </span>
             ))}
           </div>
           {overall !== undefined && (
-            <p className="cleaning-overall">
-              {t('cleaningOverall')} <bdi>{t('cleaningOverallAbout').replace('{percent}', String(overall))}</bdi>
-              <small>{t('cleaningOverallHint')}</small>
+            <p className="cleaning-overall" title={t('cleaningOverallHint')}>
+              <bdi>{t('cleaningOverallAbout').replace('{percent}', String(overall))}</bdi>
+              <small>{t('cleaningOverall')}</small>
             </p>
           )}
         </div>

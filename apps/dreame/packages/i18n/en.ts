@@ -1063,7 +1063,6 @@ export const en: Record<keyof typeof he, string> = {
     'Another computer changed a nickname first. The shared value is shown; edit it again to choose a new value.',
   nativeAliasPending: 'Nickname changes are waiting to synchronize.',
   cleaningProgressTitle: 'Cleaning progress',
-  cleaningProgramLabel: 'Active program',
   cleaningProgramUnknown: 'Cleaning program',
   cleaningProgramShortcut: 'Dreame shortcut',
   cleaningProgramSchedule: 'Scheduled cleaning',
