@@ -240,7 +240,7 @@ select { color: inherit; }
 .map-canvas { display: block; width: 100%; height: 100%; position: absolute; inset: 0; cursor: grab; touch-action: none; user-select: none; }
 .map-canvas:active { cursor: grabbing; }
 .drawing .map-canvas { cursor: crosshair; }
-.orientation { position: absolute; z-index: 1; right: 12px; top: 12px; display: flex; gap: 5px; align-items: center; justify-content: center;
+.orientation { position: absolute; z-index: 1; right: 12px; top: 12px; min-height: 34px; display: flex; gap: 5px; align-items: center; justify-content: center;
   background: var(--overlay); border: 1px solid var(--edge); border-radius: var(--radius-sm); padding: 4px 7px; color: var(--control-text); font-size: var(--text-xs); cursor: pointer; }
 .orientation:hover { background: var(--raised); }
 .orientation span { font-size: var(--text-md); }
