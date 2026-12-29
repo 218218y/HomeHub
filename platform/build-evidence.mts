@@ -4,11 +4,9 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sha256 } from './integrity.mts';
+import { isRecord } from './record.mts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** The gateway serves an application under /apps/ID/, so its files must not name others from the root. */
 export async function requireRelativePages(directory: string) {

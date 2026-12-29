@@ -94,7 +94,8 @@ export class SupervisorTurn {
         timer = setTimeout(() => {
           // The step could not run either while the computer slept, so it gets a whole wait again.
           if (this.#clock() - asked - this.#longestWait > suspended) return arm();
-          this.#incidents.failed('system', action, new Error(name + ' has not finished and is no longer waited for'));
+          const message = name + ' has not finished and is no longer waited for';
+          this.#incidents.failed('system', action, Object.assign(new Error(message), { code: 'STEP_UNFINISHED' }));
           resolve(false);
         }, this.#longestWait);
         timer.unref();

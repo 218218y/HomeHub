@@ -182,6 +182,7 @@ test(
       'scripts/dev/resources.mts',
       'scripts/error-code.mts',
       'scripts/dev/workspaces.json',
+      'platform/record.mts',
       'platform/runtime-contract.mts',
       'platform/schema-contract.mts',
       'apps/lighting/requirements.txt',

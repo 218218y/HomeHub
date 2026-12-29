@@ -4,7 +4,6 @@ import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeAtomicJson } from './atomic-json.mts';
 import { runtimeRegistry } from './runtime-contract.mts';
-import type { Unchecked } from './unchecked.mts';
 export { stateId as safeId } from './component-state.mts';
 
 export const runtime = fileURLToPath(new URL('.', import.meta.url));
@@ -18,10 +17,10 @@ export const data = resolve(process.env.HOMEHUB_DATA || join(localAppData(), 'Ho
 export const pipe =
   '\\\\.\\pipe\\HomeHub-' + createHash('sha256').update(install.toLowerCase()).digest('hex').slice(0, 32);
 export const stateDir = join(data, 'state');
-/** Parsed JSON from disk. Callers validate its shape. */
-export const read = async (path: string): Promise<Unchecked> =>
+/** Parsed JSON from disk. Its shape is unknown until the caller has checked it. */
+export const read = async (path: string): Promise<unknown> =>
   JSON.parse((await fs.readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
-export async function optional(path: string, fallback: unknown): Promise<Unchecked> {
+export async function optional(path: string, fallback: unknown): Promise<unknown> {
   try {
     return await read(path);
   } catch (error) {

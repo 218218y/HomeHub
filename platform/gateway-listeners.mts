@@ -1,6 +1,7 @@
 import type { Server } from 'node:https';
 import { join } from 'node:path';
 import { optional } from './paths.mts';
+import { isRecord } from './record.mts';
 import { gatewayHost } from './gateway-host.mts';
 import type { HostTls } from './gateway-host.mts';
 import { gatewayBinding, gatewayFailure, gatewayPath, gatewaySettings, listenerIdPattern } from './gateway-network.mts';
@@ -22,8 +23,6 @@ export interface GatewayConfiguration {
   readonly source: 'gateways.json' | null;
   readonly listeners: ReadonlyMap<string, ListenerEntry>;
 }
-const plain = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 export const noGateway: GatewayConfiguration = Object.freeze({
   source: null,
   listeners: new Map(),
@@ -66,7 +65,7 @@ function entries(values: Record<string, unknown>, reserved: readonly number[]) {
       id,
       Object.freeze({
         id,
-        requested: plain(value) && value.enabled === true,
+        requested: isRecord(value) && value.enabled === true,
         settings: conflicting.has(id) ? null : settings,
         error: conflicting.has(id)
           ? gatewayFailure('Gateway listener conflicts with another listener', 'conflict')
@@ -83,10 +82,10 @@ function entries(values: Record<string, unknown>, reserved: readonly number[]) {
 export function gatewayConfiguration(file: unknown, reserved: readonly number[] = []): GatewayConfiguration {
   if (file === undefined) return noGateway;
   if (
-    !plain(file) ||
+    !isRecord(file) ||
     Object.keys(file).some(key => key !== 'format' && key !== 'listeners') ||
     file.format !== 2 ||
-    !plain(file.listeners) ||
+    !isRecord(file.listeners) ||
     Object.keys(file.listeners).length > maxListeners ||
     Object.keys(file.listeners).some(id => !listenerIdPattern.test(id))
   ) {

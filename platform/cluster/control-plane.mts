@@ -5,6 +5,7 @@ import type { DreameMutation, DreameScope } from './dreame-sync.mts';
 import type { LanTransition } from './dreame-lan.mts';
 import { homeSettings } from '../home-settings.mts';
 import { localAuthorityHost, projectOrigin, projectRequest } from './project-transport.mts';
+import { isRecord } from '../record.mts';
 
 export { projectOrigin };
 
@@ -37,7 +38,7 @@ export function clientKey(value: unknown): string {
 }
 
 export function jsonObject(value: unknown): Record<string, unknown> {
-  if (value !== null && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
+  if (isRecord(value)) return value;
   throw new Error('Expected a cluster JSON object');
 }
 

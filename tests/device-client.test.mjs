@@ -1,7 +1,14 @@
 // When a device page may tell the user that a command was not sent.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { boundedJson, deviceClient, jsonObject, refusedRequest } from '../shared/ui/react/device-client.ts';
+import {
+  boundedJson,
+  deviceClient,
+  jsonObject,
+  optionalOutcome,
+  refusedRequest,
+} from '../shared/ui/react/device-client.ts';
 
 import { readJson } from '../shared/ui/bounded-json.js';
 
@@ -201,4 +208,13 @@ test('a withdrawn page does not regain controls without a fresh page', async t =
   await page.recheckPageRole();
   await page.recheckPageRole();
   assert.equal(page.pageRole(), 'view');
+});
+
+test('every outcome that the Python applications send is accepted, and nothing beside them', async () => {
+  // test_command_state.py proves that these are what the applications write, one for every state they have.
+  const examples = JSON.parse(await readFile(new URL('./command-outcomes.json', import.meta.url), 'utf8'));
+  for (const example of examples) assert.equal(optionalOutcome(example), true, example.code);
+  const [accepted] = examples;
+  for (const wrong of [{ state: 'done' }, { retryable: true }, { code: null }, { retryable: undefined }])
+    assert.equal(optionalOutcome({ ...accepted, ...wrong }), false, JSON.stringify(wrong));
 });

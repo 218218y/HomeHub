@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { components } from './config.mts';
 import type { DreameShortcutSnapshot } from '../../hub/frontend/dreame-shortcut-contract.mts';
-import type { Unchecked } from '../../platform/unchecked.mts';
+import type { Unchecked } from '../unchecked.mts';
 import {
   dreameIdentity,
   dreameShortcutActions,

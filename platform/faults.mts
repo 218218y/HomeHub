@@ -12,6 +12,7 @@ const codes = new Map([
   ['RPC_RESPONSE_UNAVAILABLE', 'responseUnavailable'],
   ['DATA_SCHEMA_MISMATCH', 'dataSchemaMismatch'],
   ['BACKUP_STORAGE_UNAVAILABLE', 'backupStorageUnavailable'],
+  ['STEP_UNFINISHED', 'stepUnfinished'],
   ['EACCES', 'accessDenied'],
   ['EPERM', 'accessDenied'],
   ['ENOENT', 'fileMissing'],

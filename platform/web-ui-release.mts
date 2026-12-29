@@ -1,6 +1,7 @@
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
 import { lstat, open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isRecord } from './record.mts';
 
 type KeyInput = import('node:crypto').KeyObject | string | Buffer;
 export type WebUiPolicy = { trustedKey: KeyInput; connectorApi: number; minimumSequence: number; channel: string };
@@ -35,11 +36,7 @@ export const manifestName = 'web-ui.json';
 export const signatureName = 'web-ui.sig';
 export const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const exactKeys = <K extends string>(value: unknown, keys: readonly K[]): value is Record<K, unknown> =>
-  typeof value === 'object' &&
-  value !== null &&
-  !Array.isArray(value) &&
-  Object.keys(value).length === keys.length &&
-  keys.every(key => Object.hasOwn(value, key));
+  isRecord(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const integer = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 const keyOf = (key: KeyInput, kind: 'private' | 'public') => {

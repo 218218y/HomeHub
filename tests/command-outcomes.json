@@ -1,0 +1,10 @@
+[
+  { "state": "accepted", "code": "accepted", "retryable": false },
+  { "state": "sent", "code": "sending", "retryable": false },
+  { "state": "acknowledged", "code": "acknowledged", "retryable": false },
+  { "state": "verified", "code": "verified", "retryable": false },
+  { "state": "partial", "code": "partial", "retryable": false },
+  { "state": "uncertain", "code": "unverified", "retryable": false },
+  { "state": "rejected", "code": "canceled", "retryable": false },
+  { "state": "rejected", "code": "offline", "retryable": true }
+]

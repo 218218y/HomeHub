@@ -1,5 +1,7 @@
 import asyncio
+import json
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 from local_home.command_state import (
@@ -13,18 +15,12 @@ from local_home.command_state import (
 
 class CommandStateTests(unittest.IsolatedAsyncioTestCase):
     def test_public_outcomes_distinguish_dispatch_and_readback(self):
-        for code, state, retryable in [
-            ("offline", CommandState.REJECTED, True),
-            ("canceled", CommandState.REJECTED, False),
-            ("accepted", CommandState.ACCEPTED, False),
-            ("sending", CommandState.SENT, False),
-            ("acknowledged", CommandState.ACKNOWLEDGED, False),
-            ("verified", CommandState.VERIFIED, False),
-            ("partial", CommandState.PARTIAL, False),
-            ("unverified", CommandState.UNCERTAIN, False),
-        ]:
-            with self.subTest(code=code):
-                self.assertEqual(command_outcome(code), {"state": state, "code": code, "retryable": retryable})
+        # tests/device-client.test.mjs reads the same examples, so both sides of a reply know the same states.
+        examples = json.loads((Path(__file__).parents[4] / "tests/command-outcomes.json").read_text("utf-8"))
+        self.assertEqual({example["state"] for example in examples}, set(CommandState))
+        for example in examples:
+            with self.subTest(code=example["code"]):
+                self.assertEqual(command_outcome(example["code"]), example)
 
     async def test_lost_ack_retries_readback_without_replaying_the_write(self):
         attempt = CommandAttempt()

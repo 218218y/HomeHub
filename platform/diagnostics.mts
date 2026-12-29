@@ -3,7 +3,7 @@ import { data, optional, safeId, write } from './paths.mts';
 import { parseActivityLine } from './activity-log.mts';
 import { linePrefix } from './request-log.mts';
 import { isComponentId } from './runtime-contract.mts';
-import type { Unchecked } from './unchecked.mts';
+import { isRecord } from './record.mts';
 
 const location = join(data, 'process-events.json');
 const component = (value: unknown) => value === 'go2rtc' || isComponentId(value);
@@ -23,17 +23,20 @@ const lineTypes: readonly (readonly [RegExp, string])[] = [
 const limit = 64000;
 let lastWrite = Promise.resolve();
 
-function summarize(entry: Record<string, Unchecked>) {
+const oneOf = (known: readonly string[], value: unknown) =>
+  typeof value === 'string' && known.includes(value) ? value : null;
+
+function summarize(entry: Record<string, unknown>) {
   const integer = (value: unknown) => (Number.isSafeInteger(value) ? value : null);
   return {
     id: entry.id,
     buildId: entry.buildId,
-    date: Number.isFinite(Date.parse(entry.date)) ? entry.date : null,
-    kind: kinds.includes(entry.kind) ? entry.kind : null,
+    date: typeof entry.date === 'string' && Number.isFinite(Date.parse(entry.date)) ? entry.date : null,
+    kind: oneOf(kinds, entry.kind),
     pid: integer(entry.pid),
     exitCode: integer(entry.exitCode),
-    signal: signals.includes(entry.signal) ? entry.signal : null,
-    errorCode: knownErrors.includes(entry.errorCode) ? entry.errorCode : null,
+    signal: oneOf(signals, entry.signal),
+    errorCode: oneOf(knownErrors, entry.errorCode),
     stdoutBytes: integer(entry.stdoutBytes),
     stderrBytes: integer(entry.stderrBytes),
     messages: Array.isArray(entry.messages)
@@ -122,7 +125,7 @@ export async function processEvents() {
   const list = await optional(location, []);
   return Array.isArray(list)
     ? list
-        .filter(entry => entry && component(entry.id) && safeId(entry.buildId))
+        .filter(entry => isRecord(entry) && component(entry.id) && safeId(entry.buildId))
         .slice(-120)
         .map(summarize)
     : [];

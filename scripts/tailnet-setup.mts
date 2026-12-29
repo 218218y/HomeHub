@@ -15,7 +15,7 @@ import { currentListeners, dataDirectory } from './gateway-config.mts';
 import { defaultCloudConfig, readCloudConfig } from './build-cloud-web.mts';
 import type { CloudSite } from './cloud-web-artifact.mts';
 import { hasCode } from './error-code.mts';
-import type { Unchecked } from '../platform/unchecked.mts';
+import type { Unchecked } from './unchecked.mts';
 
 type Interfaces = NodeJS.Dict<NetworkInterfaceInfo[]>;
 type TailscaleStatus = ReturnType<typeof readTailscaleStatus>;

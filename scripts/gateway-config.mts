@@ -9,7 +9,7 @@ import { gatewayConfiguration, maxListeners } from '../platform/gateway-listener
 import { loadFailureReason } from '../platform/gateway-host.mts';
 import { runtimeRegistry } from '../platform/runtime-contract.mts';
 import { writeAtomicJson } from '../shared/node/atomic-json.mts';
-import type { Unchecked } from '../platform/unchecked.mts';
+import type { Unchecked } from './unchecked.mts';
 import { hasCode } from './error-code.mts';
 
 /** One listener as gateways.json holds it. gatewaySettings checks it before anything uses it. */

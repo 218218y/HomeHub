@@ -8,7 +8,7 @@ import { buildCloudWeb, defaultCloudConfig, readCloudConfig } from './build-clou
 
 import { snapshotPublicFiles } from './cloud-web-artifact.mts';
 import { hasCode } from './error-code.mts';
-import type { Unchecked } from '../platform/unchecked.mts';
+import type { Unchecked } from './unchecked.mts';
 export { snapshotPublicFiles } from './cloud-web-artifact.mts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));

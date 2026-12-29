@@ -1,5 +1,6 @@
 import { stateId } from './component-state.mts';
 import { storageParts, uniqueStorageName } from './storage-paths.mts';
+import { isRecord } from './record.mts';
 
 // Format 1 (HOMEHUB\x01) limits; keep the wire format and existing ceilings.
 export const archiveLimit = 8 * 1024 ** 3;
@@ -17,13 +18,9 @@ export function backupParts(name: unknown): string[] {
   }
 }
 
-function object(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 /** Validate before extraction, using the exact spelling of every parent. */
 export function validateBackupIndex(index: unknown): BackupIndex {
-  if (!object(index) || !stateId(index.id) || !Array.isArray(index.entries) || index.entries.length > recordLimit) {
+  if (!isRecord(index) || !stateId(index.id) || !Array.isArray(index.entries) || index.entries.length > recordLimit) {
     throw new Error('Invalid backup index');
   }
   const names = new Map<string, BackupIndexEntry['kind']>();
@@ -32,7 +29,7 @@ export function validateBackupIndex(index: unknown): BackupIndex {
   let total = 0;
   const input: unknown[] = index.entries;
   for (const raw of input) {
-    if (!object(raw) || typeof raw.name !== 'string') throw new Error('Invalid backup path');
+    if (!isRecord(raw) || typeof raw.name !== 'string') throw new Error('Invalid backup path');
     const name = raw.name;
     const parts = backupParts(name);
     const parent = parts.slice(0, -1).join('/');

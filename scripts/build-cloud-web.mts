@@ -2,7 +2,7 @@ import { readFile, writeFile, mkdir, mkdtemp, copyFile, rm, lstat, rename, realp
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
 import { cloudOrigins } from '../platform/cloud-origin.mts';
-import type { Unchecked } from '../platform/unchecked.mts';
+import type { Unchecked } from './unchecked.mts';
 import { hasCode } from './error-code.mts';
 
 import {

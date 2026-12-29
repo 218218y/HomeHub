@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { createSecureContext, rootCertificates } from 'node:tls';
 import { optional, write } from './paths.mts';
+import { isRecord } from './record.mts';
 import { isTailnetHostname } from './gateway-network.mts';
 export { gatewaySettings } from './gateway-network.mts';
 import { lanApps } from './gateway-policy.mts';
@@ -25,8 +26,6 @@ export const sessionAge = (remember: boolean) => (remember ? rememberedLifetime 
 const cookieName = '__Host-homehub-lan';
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
-const plain = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 type Role = 'view' | 'control';
 type AccountRecord = { name: string; role: Role; apps: import('./gateway-policy.mts').LanApp[]; digest: string };
@@ -197,9 +196,9 @@ export async function gatewayTls(
   return certificateContext(hostname, cert, key, managed || tailnet);
 }
 
-function validAccount(entry: unknown) {
+function validAccount(entry: unknown): entry is Omit<AccountRecord, 'digest'> {
   return (
-    plain(entry) &&
+    isRecord(entry) &&
     typeof entry.name === 'string' &&
     namePattern.test(entry.name) &&
     (entry.role === 'view' || entry.role === 'control') &&
@@ -209,6 +208,8 @@ function validAccount(entry: unknown) {
     entry.apps.every(id => (lanApps as readonly unknown[]).includes(id))
   );
 }
+const isStoredAccount = (entry: unknown): entry is AccountRecord =>
+  validAccount(entry) && 'digest' in entry && typeof entry.digest === 'string' && hexPattern.test(entry.digest);
 export function cookieValue(headers: { cookie?: string | undefined }, name: string) {
   const values = (headers.cookie || '')
     .split(';')
@@ -224,20 +225,16 @@ export async function gatewayAccess(directory: string) {
   const file = join(directory, 'lan-accounts.json');
   const saved = await optional(file, { format: 1, accounts: [] });
   if (
-    saved?.format !== 1 ||
+    !isRecord(saved) ||
+    saved.format !== 1 ||
     !Array.isArray(saved.accounts) ||
     saved.accounts.length > 32 ||
-    saved.accounts.some(
-      (record: Record<string, unknown>) =>
-        !validAccount(record) || typeof record.digest !== 'string' || !hexPattern.test(record.digest),
-    ) ||
-    new Set(saved.accounts.map((record: AccountRecord) => record.name)).size !== saved.accounts.length
+    !saved.accounts.every(isStoredAccount)
   ) {
     throw new Error('Invalid LAN account store');
   }
-  let accounts: Map<string, AccountRecord> = new Map(
-    saved.accounts.map((record: AccountRecord) => [record.name, record]),
-  );
+  let accounts: Map<string, AccountRecord> = new Map(saved.accounts.map(record => [record.name, record]));
+  if (accounts.size !== saved.accounts.length) throw new Error('Invalid LAN account store');
   // Only token digests are written to disk, together with the account store so
   // revocation and key rotation cannot leave a usable remembered session behind.
   const sessions: Map<string, Session> = new Map();
@@ -277,7 +274,7 @@ export async function gatewayAccess(directory: string) {
     armExpiry();
   }
   const validRecord = (record: unknown): record is SessionRecord =>
-    plain(record) &&
+    isRecord(record) &&
     typeof record.id === 'string' &&
     hexPattern.test(record.id) &&
     typeof record.name === 'string' &&

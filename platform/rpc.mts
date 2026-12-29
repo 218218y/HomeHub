@@ -1,13 +1,12 @@
 import { createServer, request } from 'node:http';
 import { timingSafeEqual } from 'node:crypto';
+import { isRecord } from './record.mts';
 
 export type Access = 'operator' | 'web';
 export type Failure = { error: string; errorCode?: string; errorId?: string };
 type Request = { command: string; args: string[] };
 const requestLimit = 16384;
 const responseLimit = 512000;
-const object = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 const decoder = new TextDecoder('utf-8', { fatal: true });
 function equal(candidate: unknown, secret: string) {
   if (typeof candidate !== 'string' || candidate.length !== secret.length) return false;
@@ -18,7 +17,7 @@ function equal(candidate: unknown, secret: string) {
 
 function validRequest(value: unknown): value is Request {
   return (
-    object(value) &&
+    isRecord(value) &&
     Object.keys(value).length === 2 &&
     typeof value.command === 'string' &&
     /^[a-z][a-z0-9-]{0,63}$/.test(value.command) &&
@@ -43,7 +42,7 @@ function parse(chunks: Buffer[]): unknown {
 export async function safelyReportFailure(report: () => Failure | Promise<Failure>): Promise<Failure> {
   try {
     const value: unknown = await report();
-    if (!object(value) || typeof value.error !== 'string' || !value.error || value.error.length > 4096) {
+    if (!isRecord(value) || typeof value.error !== 'string' || !value.error || value.error.length > 4096) {
       throw new Error('Invalid failure');
     }
     return {
@@ -87,7 +86,7 @@ export function rpc(socketPath: string, token: string, command: string, args: st
             const value = parse(chunks);
             if (response.statusCode === 200) resolve(value);
             else {
-              const error = object(value) ? value : {};
+              const error = isRecord(value) ? value : {};
               reject(
                 Object.assign(new Error(typeof error.error === 'string' ? error.error : 'Supervisor request failed'), {
                   status: response.statusCode,

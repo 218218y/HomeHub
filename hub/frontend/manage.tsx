@@ -58,6 +58,16 @@ const actions: Readonly<Record<string, string>> = {
   'dreame-manual': 'שליטה ידנית ב־Dreame',
   diagnostics: 'יומן התקלות',
 };
+const steps: Readonly<Record<string, string>> = {
+  gateway: 'השער לגישה מהרשת',
+  'event-journal': 'יומן האירועים',
+  'platform-trial': 'בדיקת גרסה חדשה של הפלטפורמה',
+  'trial-verification': 'אימות גרסה חדשה של הפלטפורמה',
+  'automatic-backup': 'גיבוי אוטומטי',
+  'restore-recovery': 'השלמת שחזור שנקטע',
+  'web-ui': 'עדכון מסך הבית',
+  components: 'הפעלת הרכיבים ובדיקתם',
+};
 // These actions carry the name of the step or of the shared data after the colon.
 const actionKinds: Readonly<Record<string, string>> = {
   loop: 'שלב בפיקוח',
@@ -66,7 +76,8 @@ const actionKinds: Readonly<Record<string, string>> = {
 };
 function actionLabel(action: string): string {
   const [kind = '', name] = action.split(':');
-  return actions[action] ?? (name && actionKinds[kind] ? actionKinds[kind] + ' ' + name : action);
+  if (actions[action] || !name || !actionKinds[kind]) return actions[action] ?? action;
+  return actionKinds[kind] + ': ' + (steps[name] ?? actions[name] ?? name);
 }
 const outcomes: Readonly<Record<string, string>> = {
   ready: 'הושלם',
@@ -91,6 +102,7 @@ const outcomes: Readonly<Record<string, string>> = {
   databaseFailed: 'שגיאה במסד הנתונים',
   ioFailed: 'שגיאה באחסון',
   timedOut: 'לא התקבלה תשובה בזמן',
+  stepUnfinished: 'השלב לא הסתיים והעבודה שלו ממתינה. אם לא יופיע אחריו "שוחזר", הפעילו מחדש את המחשב',
   connectionFailed: 'החיבור נכשל',
   serviceFailed: 'השירות נכשל',
   serviceRefused: 'השירות דחה את הבקשה',

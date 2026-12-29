@@ -11,7 +11,7 @@ import {
   WebUiReleaseError,
   webUiAssets,
 } from './web-ui-release.mts';
-import type { Unchecked } from './unchecked.mts';
+import { isRecord } from './record.mts';
 
 const configName = 'web-ui-gateway.json';
 const channel = 'gateway';
@@ -71,19 +71,16 @@ function publicKey(value: unknown) {
   return key;
 }
 
-function parseSettings(input: unknown): Config {
-  // Every field is checked before the value is returned as Settings.
-  const value = input as Record<string, Unchecked>;
+const within = (value: unknown, minimum: number, maximum: number): value is number =>
+  Number.isSafeInteger(value) && Number(value) >= minimum && Number(value) <= maximum;
+
+function parseSettings(value: unknown): Config {
   if (
-    !value ||
+    !isRecord(value) ||
     value.version !== 1 ||
     typeof value.enabled !== 'boolean' ||
-    !Number.isSafeInteger(value.minimumSequence) ||
-    value.minimumSequence < 1 ||
-    !Number.isSafeInteger(value.refreshMinutes) ||
-    value.refreshMinutes < 0 ||
-    value.refreshMinutes > 1440 ||
-    (value.refreshMinutes > 0 && value.refreshMinutes < 5) ||
+    !within(value.minimumSequence, 1, Number.MAX_SAFE_INTEGER) ||
+    !(value.refreshMinutes === 0 || within(value.refreshMinutes, 5, 1440)) ||
     Object.keys(value).some(
       key => !['version', 'enabled', 'source', 'trustedPublicKey', 'minimumSequence', 'refreshMinutes'].includes(key),
     )

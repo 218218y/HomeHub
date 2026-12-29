@@ -4,7 +4,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runtimeRegistry } from '../../platform/runtime-contract.mts';
 import { hasCode } from '../error-code.mts';
-import type { Unchecked } from '../../platform/unchecked.mts';
+import type { Unchecked } from '../unchecked.mts';
 
 export const root = realpathSync.native(fileURLToPath(new URL('../../', import.meta.url)));
 export const registryPath = join(root, 'config/apps.json');

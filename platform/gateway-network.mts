@@ -2,6 +2,7 @@ import { isIPv4 } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import type { NetworkInterfaceInfo } from 'node:os';
 import { cloudOrigins } from './cloud-origin.mts';
+import { isRecord } from './record.mts';
 
 export type GatewayScope = 'lan' | 'this-pc' | 'tailnet';
 export type GatewayTlsSource = 'acme' | 'tailscale';
@@ -28,8 +29,6 @@ const privateRanges = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'];
 const tailnetReserved = ['100.100.0.0/24', '100.100.100.0/24', '100.115.92.0/23'];
 /** One listener name in gateways.json; also the first element of its session binding. */
 export const listenerIdPattern = /^[a-z][a-z0-9-]{0,15}$/;
-const object = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 const mask = (bits: number) => (0xffffffff << (32 - bits)) >>> 0;
 function ipv4(address: unknown): number {
   return typeof address === 'string' && isIPv4(address)
@@ -82,7 +81,7 @@ export function gatewaySettings(
   if (!listenerIdPattern.test(id)) throw new Error('Invalid gateway listener name');
   if (value === null) return null;
   if (
-    !object(value) ||
+    !isRecord(value) ||
     Object.keys(value).some(
       key =>
         ![

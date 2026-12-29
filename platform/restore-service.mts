@@ -44,10 +44,10 @@ export async function restoreBackup(
   recovery: RestoreRecovery,
 ) {
   const directory = join(backupRoot, backupId);
-  const record: BackupManifest = await verify(
+  const record = await verify(
     directory,
     'backup.json',
-    (entry: unknown) =>
+    (entry): entry is BackupManifest =>
       isBackupManifest(entry, backupId) &&
       entry.format === (transfer ? 3 : portable ? 2 : 1) &&
       (!transfer || entry.credentialState === 'local'),

@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path';
+import { isRecord } from './record.mts';
 import { validComponentSchema } from './schema-contract.mts';
 import type { ComponentSchema } from './schema-contract.mts';
 
@@ -39,8 +40,6 @@ export interface Registry {
   go2rtc: Engine;
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
 export const isComponentId = (value: unknown): value is ComponentId =>
   typeof value === 'string' &&
   /^[a-z][a-z0-9-]{0,31}$/.test(value) &&
@@ -69,7 +68,7 @@ const route = (value: unknown) => typeof value === 'string' && /^\/(?!\/)[a-zA-Z
 const text = (value: unknown) => typeof value === 'string' && value.length > 0;
 const filename = (value: unknown): value is string => typeof value === 'string' && /^[\w-][\w.-]*$/.test(value);
 const tool = (value: unknown): value is Registry['node'] & Record<string, unknown> =>
-  isObject(value) &&
+  isRecord(value) &&
   typeof value.version === 'string' &&
   /^\d+\.\d+\.\d+$/.test(value.version) &&
   typeof value.sha256 === 'string' &&
@@ -77,7 +76,7 @@ const tool = (value: unknown): value is Registry['node'] & Record<string, unknow
 
 function component(value: unknown): value is RuntimeComponent {
   return (
-    isObject(value) &&
+    isRecord(value) &&
     validComponentSchema(value) &&
     text(value.label) &&
     ['node', 'rust', 'python'].some(adapter => value.adapter === adapter) &&
@@ -89,14 +88,14 @@ function component(value: unknown): value is RuntimeComponent {
     (value.ready === undefined || text(value.ready)) &&
     (value.gateway === undefined || typeof value.gateway === 'boolean') &&
     (value.home === undefined ||
-      (isObject(value.home) &&
+      (isRecord(value.home) &&
         text(value.home.summary) &&
         token(value.home.icon) &&
         (value.home.art === undefined || token(value.home.art)) &&
         (value.home.ltr === undefined || typeof value.home.ltr === 'boolean'))) &&
     (value.build === undefined ||
       (value.adapter === 'python' &&
-        isObject(value.build) &&
+        isRecord(value.build) &&
         typeof value.build.script === 'string' &&
         /^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.ps1$/.test(value.build.script) &&
         typeof value.build.versionModule === 'string' &&
@@ -111,7 +110,7 @@ function port(value: unknown): value is number {
 }
 
 export function runtimeRegistry(defaults: unknown, settings: unknown): Registry {
-  if (!isObject(defaults) || defaults.apiVersion !== 1 || !tool(defaults.node) || !tool(defaults.go2rtc))
+  if (!isRecord(defaults) || defaults.apiVersion !== 1 || !tool(defaults.node) || !tool(defaults.go2rtc))
     throw new Error('Invalid runtime manifest');
   const { apps, go2rtc } = defaults;
   const entry = go2rtc.entry;
@@ -127,20 +126,20 @@ export function runtimeRegistry(defaults: unknown, settings: unknown): Registry 
     throw new Error('Invalid go2rtc compatibility pins');
   }
   if (
-    !isObject(apps) ||
+    !isRecord(apps) ||
     !component(apps.hub) ||
     !component(apps.camera) ||
     Object.entries(apps).some(([id, spec]) => !isComponentId(id) || !component(spec))
   )
     throw new Error('Invalid component data manifest');
-  if (!isObject(settings) || Object.keys(settings).some(key => key !== 'ports' && key !== 'go2rtcExecutable')) {
+  if (!isRecord(settings) || Object.keys(settings).some(key => key !== 'ports' && key !== 'go2rtcExecutable')) {
     throw new Error('Invalid or conflicting HomeHub ports');
   }
   const overrides = settings.ports === undefined ? {} : settings.ports;
   const executable = settings.go2rtcExecutable;
   if (
-    !isObject(defaults.ports) ||
-    !isObject(overrides) ||
+    !isRecord(defaults.ports) ||
+    !isRecord(overrides) ||
     (executable !== undefined && (typeof executable !== 'string' || !isAbsolute(executable)))
   ) {
     throw new Error('Invalid or conflicting HomeHub ports');

@@ -10,7 +10,7 @@ import { isIP } from 'node:net';
 import { readJsonRecord } from './camera-data-contract.mts';
 
 import { transferComponents } from './backup-contract.mts';
-import type { Unchecked } from './unchecked.mts';
+import { isRecord } from './record.mts';
 export { transferComponents } from './backup-contract.mts';
 const localName = 'camera-xiaomi.dpapi';
 const portableName = 'camera-xiaomi.transfer';
@@ -42,11 +42,10 @@ async function credentialFile(path: string, limit: number) {
 // Match the version-one protected Camera inventory contract. Preserve the exact
 // original bytes, including optional freshness metadata, rather than reconstructing it.
 function validateVault(clear: Buffer) {
-  const value = JSON.parse(clear.toString('utf8'));
-  const record = (item: Unchecked) => item !== null && typeof item === 'object' && !Array.isArray(item);
+  const value: unknown = JSON.parse(clear.toString('utf8'));
   const nonempty = (item: unknown) => typeof item === 'string' && item.length > 0;
   if (
-    !record(value) ||
+    !isRecord(value) ||
     value.version !== 1 ||
     !Array.isArray(value.accounts) ||
     !value.accounts.length ||
@@ -56,21 +55,21 @@ function validateVault(clear: Buffer) {
   const accounts = new Set(),
     channels = new Set();
   for (const account of value.accounts) {
-    if (!record(account) || ![account.user, account.region, account.token].every(nonempty))
+    if (!isRecord(account) || ![account.user, account.region, account.token].every(nonempty))
       throw new Error('Invalid Camera account');
     const identity = JSON.stringify([account.user, account.region]);
     if (accounts.has(identity)) throw new Error('Duplicate Camera account');
     accounts.add(identity);
     // Go permits a nil map on a valid account with no discovered channels.
     const inventory = account.channels ?? {};
-    if (!record(inventory) || Object.keys(inventory).length > 1024) throw new Error('Invalid Camera inventory');
-    for (const [name, channel] of Object.entries<Unchecked>(inventory)) {
+    if (!isRecord(inventory) || Object.keys(inventory).length > 1024) throw new Error('Invalid Camera inventory');
+    for (const [name, channel] of Object.entries(inventory)) {
       if (
         !name ||
         channels.has(name) ||
-        !record(channel) ||
+        !isRecord(channel) ||
         ![channel.did, channel.model].every(nonempty) ||
-        !['0', '1'].includes(channel.lens) ||
+        (channel.lens !== '0' && channel.lens !== '1') ||
         typeof channel.host !== 'string' ||
         !isIP(channel.host)
       )

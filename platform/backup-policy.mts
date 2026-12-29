@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { optional, safeId } from './paths.mts';
 import { verify } from './integrity.mts';
 import { isBackupManifest } from './backup-contract.mts';
+import type { BackupManifest } from './backup-contract.mts';
 
 export function backupPolicy(value: unknown) {
   if (value === null) return null;
@@ -70,7 +71,8 @@ export async function pruneAutomatic(root: string, keep: number, inUse: (id: str
     const verified = await verify(
       target,
       'backup.json',
-      manifest => isBackupManifest(manifest, id) && manifest.format === 1 && manifest.automatic === true,
+      (manifest): manifest is BackupManifest =>
+        isBackupManifest(manifest, id) && manifest.format === 1 && manifest.automatic === true,
     ).catch(() => null);
     if (!verified) continue;
     if (retained < keep) {

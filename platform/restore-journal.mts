@@ -2,12 +2,12 @@ import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { read, stateDir, write } from './paths.mts';
 import { endTransaction, save, state } from './state.mts';
+import { isRecord } from './record.mts';
 import { isComponentState, isVersionPointer, sameVersion } from './component-state.mts';
 
 import type { ComponentId } from './runtime-contract.mts';
 import type { ComponentState } from './component-state.mts';
 import type { VersionPointer } from './component-state.mts';
-import type { Unchecked } from './unchecked.mts';
 type RestoreEntry = { id: ComponentId; candidate: VersionPointer; before: ComponentState | null; holdOriginal?: true };
 type RestoreRecord =
   { format: 1; entries: RestoreEntry[] } | { format: 2; phase: 'applying' | 'committed'; entries: RestoreEntry[] };
@@ -36,23 +36,28 @@ async function journalExists() {
   );
 }
 
+const isEntry = (value: unknown, components: readonly string[]): value is RestoreEntry =>
+  isRecord(value) &&
+  components.some(id => id === value.id) &&
+  isVersionPointer(value.candidate) &&
+  isComponentState(value.before) &&
+  (value.holdOriginal === undefined || value.holdOriginal === true);
+
+function isRestoreRecord(value: unknown, components: readonly string[]): value is RestoreRecord {
+  if (!isRecord(value) || !Array.isArray(value.entries) || !value.entries.length) return false;
+  if (value.format !== 1 && !(value.format === 2 && (value.phase === 'applying' || value.phase === 'committed')))
+    return false;
+  const { entries } = value;
+  return (
+    entries.every(entry => isEntry(entry, components)) &&
+    new Set(entries.map(entry => entry.id)).size === entries.length
+  );
+}
+
 export async function restoreRecord(components: readonly string[]): Promise<RestoreRecord | null> {
   if (!(await journalExists())) return null;
   const record = await read(journal);
-  if (
-    !(record?.format === 1 || (record?.format === 2 && ['applying', 'committed'].includes(record.phase))) ||
-    !Array.isArray(record.entries) ||
-    !record.entries.length ||
-    new Set(record.entries.map((entry: Unchecked) => entry?.id)).size !== record.entries.length ||
-    record.entries.some(
-      (entry: Unchecked) =>
-        !components.includes(entry?.id) ||
-        !isVersionPointer(entry.candidate) ||
-        !isComponentState(entry.before) ||
-        (entry.holdOriginal !== undefined && entry.holdOriginal !== true),
-    )
-  )
-    throw new Error('Invalid interrupted restore journal.');
+  if (!isRestoreRecord(record, components)) throw new Error('Invalid interrupted restore journal.');
   return record;
 }
 

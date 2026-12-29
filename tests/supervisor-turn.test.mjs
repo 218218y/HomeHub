@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { setImmediate as settle } from 'node:timers/promises';
+import { faultCode } from '../platform/faults.mts';
 import { Incidents } from '../platform/incidents.mts';
 import { SupervisorTurn } from '../platform/supervisor-turn.mts';
 
@@ -11,6 +12,7 @@ const ordinary = ['agent', 'schedules', 'backup', 'components'];
 function fixture(changes = {}) {
   const calls = [],
     failed = [],
+    codes = [],
     recovered = [];
   const state = { closing: false, trial: false, now: 0, fail: new Map(), ...changes };
   const step = (name, options = {}) => ({
@@ -37,14 +39,17 @@ function fixture(changes = {}) {
       ordinary: ordinary.map(name => step(name, { detached: name === 'backup' })),
     },
     new Incidents(
-      (_id, action, error) => failed.push([action.replace('loop:', ''), error.message]),
+      (_id, action, error) => {
+        failed.push([action.replace('loop:', ''), error.message]);
+        codes.push(faultCode(error));
+      },
       (_id, action) => recovered.push(action.replace('loop:', '')),
       () => state.now,
     ),
     state.wait,
     state.clock,
   );
-  return { turn, state, calls, failed, recovered };
+  return { turn, state, calls, failed, codes, recovered };
 }
 
 test('a failure injected into any step stops neither the other steps nor the next turn', async () => {
@@ -135,13 +140,14 @@ test('a detached step does not hold the turn and never runs twice at once', asyn
 
 test('a step that never ends is reported, left behind and not started again', async () => {
   let finish;
-  const { turn, state, calls, failed, recovered } = fixture({
+  const { turn, state, calls, failed, codes, recovered } = fixture({
     wait: 20,
     run: name => (name === 'schedules' ? new Promise(resolve => (finish = resolve)) : undefined),
   });
   await turn.run();
   assert.deepEqual(calls, ['gateway', 'recovery', ...ordinary]);
   assert.deepEqual(failed, [['schedules', 'schedules has not finished and is no longer waited for']]);
+  assert.deepEqual(codes, ['stepUnfinished']);
   calls.length = 0;
   await turn.run();
   assert.deepEqual(calls, ['gateway', 'agent', 'backup', 'components']);
