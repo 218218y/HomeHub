@@ -246,7 +246,7 @@ test('pad drying fills a bar by its reported percentage on the main and station 
     await open();
     await expect(card).toContainText('42%');
     await expect(bar).toHaveAttribute('aria-valuenow', '42');
-    await expect.poll(share).toEqual({ filled: 42, height: 10, distinct: true });
+    await expect.poll(share).toEqual({ filled: 42, height: 8, distinct: true });
   }
   const publish = (patch: Partial<Snapshot>) =>
     page.evaluate(
