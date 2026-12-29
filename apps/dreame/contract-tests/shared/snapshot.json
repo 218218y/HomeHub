@@ -173,7 +173,7 @@
     "autoRewashing": null,
     "storedDryingTime": 3,
     "dryingTime": 3,
-    "dndReadUnavailable": false
+    "dndUnavailable": null
   },
   "cleanGenius": {
     "level": "off",

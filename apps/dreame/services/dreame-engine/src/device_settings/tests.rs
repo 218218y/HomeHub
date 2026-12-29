@@ -422,12 +422,12 @@ fn valid_legacy_window_survives_unusable_task_observation_as_in_both_hardware_re
                 }
             }
             let mut projection = values(&status);
-            retain_fresh_dnd(&mut projection, |_| false);
+            retain_fresh_dnd(&mut projection, &status, |_| false);
             assert_eq!(
                 projection["dndSchedule"],
                 json!({"source":"legacy","enabled":true,"start":"22:00","end":"08:00"})
             );
-            assert_eq!(projection["dndReadUnavailable"], false);
+            assert!(projection["dndUnavailable"].is_null());
             assert!(projection["dndTaskList"].is_null());
             assert!(projection["dndTaskEmptyRevision"].is_null());
             let probe = dnd_probe(&status, |_| false, true);
@@ -485,10 +485,10 @@ fn valid_legacy_window_survives_unusable_task_observation_as_in_both_hardware_re
             // Never initialize or overwrite the undecodable task list.
             let task: DeviceSetting = serde_json::from_value(json!({"kind":"dndTaskWindow","value":{"enabled":true,"start":"23:30","end":"07:00"}})).unwrap();
             assert!(task.command(&status).is_err());
-            retain_fresh_dnd(&mut projection, |id| id == DND_START);
+            retain_fresh_dnd(&mut projection, &status, |id| id == DND_START);
             assert!(projection["dndSchedule"].is_null());
             assert!(projection["dndDisableAutoEmpty"].is_null());
-            assert_eq!(projection["dndReadUnavailable"], true);
+            assert_eq!(projection["dndUnavailable"], "stale");
             assert_eq!(
                 dnd_probe(&status, |id| id == DND_START, true)["selectedSource"],
                 "unavailable"
@@ -533,8 +533,8 @@ fn usable_task_list_always_wins_over_legacy_even_when_empty_weekly_or_disabled()
             dnd_probe(&status, |_| false, true)["selectedSource"],
             "task"
         );
-        retain_fresh_dnd(&mut projection, |id| id == DND_TASK);
-        assert_eq!(projection["dndReadUnavailable"], true);
+        retain_fresh_dnd(&mut projection, &status, |id| id == DND_TASK);
+        assert_eq!(projection["dndUnavailable"], "stale");
         assert!(projection["dndDisableAutoEmpty"].is_null());
         assert_eq!(
             dnd_probe(&status, |id| id == DND_TASK, true)["selectedSource"],
@@ -589,8 +589,8 @@ fn explicitly_empty_dnd_task_text_supports_creation_but_invalid_text_does_not() 
         let mut projection = values(&status);
         let revision = empty_dnd_revision(&status).unwrap();
         assert_eq!(projection["dndTaskEmptyRevision"], json!(revision));
-        retain_fresh_dnd(&mut projection, |_| false);
-        assert_eq!(projection["dndReadUnavailable"], false);
+        retain_fresh_dnd(&mut projection, &status, |_| false);
+        assert!(projection["dndUnavailable"].is_null());
         let command = DeviceSetting::DndTaskAdd {
             value: DndTaskAdd {
                 revision,
@@ -611,8 +611,8 @@ fn explicitly_empty_dnd_task_text_supports_creation_but_invalid_text_does_not() 
             dnd_task_json(&value),
             Some(json!([{"id":1,"en":true,"st":"22:00","et":"08:00","wk":127,"ss":0}]))
         );
-        retain_fresh_dnd(&mut projection, |id| id == DND_TASK);
-        assert_eq!(projection["dndReadUnavailable"], true);
+        retain_fresh_dnd(&mut projection, &status, |id| id == DND_TASK);
+        assert_eq!(projection["dndUnavailable"], "stale");
     }
     for raw in [
         RawValue::Str(" ".into()),
@@ -633,13 +633,32 @@ fn explicitly_empty_dnd_task_text_supports_creation_but_invalid_text_does_not() 
 }
 
 #[test]
+fn missing_quiet_hours_name_why_they_cannot_be_shown() {
+    let reason = |status: &Status, stale: Option<PropId>| {
+        let mut settings = values(status);
+        retain_fresh_dnd(&mut settings, status, |id| Some(id) == stale);
+        settings["dndUnavailable"].clone()
+    };
+    let mut status = Status::default();
+    assert_eq!(reason(&status, None), "notReported");
+    status.update(DND_TASK, &RawValue::Str("not a list".into()));
+    assert_eq!(reason(&status, None), "unreadable");
+    assert_eq!(reason(&status, Some(DND_TASK)), "stale");
+    status.update(DND_TASK, &RawValue::Str("[]".into()));
+    assert_eq!(reason(&status, None), Value::Null);
+    assert_eq!(reason(&status, Some(DND_TASK)), "stale");
+}
+
+#[test]
 fn expired_optional_dnd_reports_do_not_remain_editable() {
     let mut settings = json!({"dndSchedule":{"source":"legacy","enabled":true,"start":"22:00","end":"08:00"},"dndReduceVolume":true,"volume":50});
-    retain_fresh_dnd(&mut settings, |id| id == DND_REDUCE_VOLUME);
+    retain_fresh_dnd(&mut settings, &Status::default(), |id| {
+        id == DND_REDUCE_VOLUME
+    });
     assert!(settings["dndSchedule"].is_object());
     assert!(settings["dndReduceVolume"].is_null());
     settings["dndReduceVolume"] = json!(true);
-    retain_fresh_dnd(&mut settings, |id| id == DND_END);
+    retain_fresh_dnd(&mut settings, &Status::default(), |id| id == DND_END);
     assert!(settings["dndSchedule"].is_null());
     assert!(settings["dndReduceVolume"].is_null());
     assert_eq!(settings["volume"], json!(50));
@@ -726,12 +745,12 @@ fn dnd_policies_follow_the_full_task_list_and_independent_freshness() {
                 Command::write(DND_DISABLE_EMPTY, RawValue::Int(1))
             );
             let mut fresh = projection.clone();
-            retain_fresh_dnd(&mut fresh, |id| id == DND_END);
+            retain_fresh_dnd(&mut fresh, &status, |id| id == DND_END);
             assert_eq!(fresh["dndDisableAutoEmpty"], false);
-            retain_fresh_dnd(&mut fresh, |id| id == DND_DISABLE_EMPTY);
+            retain_fresh_dnd(&mut fresh, &status, |id| id == DND_DISABLE_EMPTY);
             assert!(fresh["dndDisableAutoEmpty"].is_null());
             let mut stale = projection;
-            retain_fresh_dnd(&mut stale, |id| id == DND_TASK);
+            retain_fresh_dnd(&mut stale, &status, |id| id == DND_TASK);
             assert!(stale["dndDisableAutoEmpty"].is_null());
         }
     }
@@ -860,7 +879,7 @@ fn existing_dnd_list_edits_one_task_with_revision_and_preserves_other_data() {
     status.update(DND_TASK, &RawValue::Str(changed.to_string()));
     assert!(values(&status)["dndTaskList"].is_null());
     let mut settings = json!({"dndTaskList":projection});
-    retain_fresh_dnd(&mut settings, |id| id == DND_TASK);
+    retain_fresh_dnd(&mut settings, &status, |id| id == DND_TASK);
     assert!(settings["dndTaskList"].is_null());
 }
 
@@ -914,7 +933,7 @@ fn empty_dnd_revision_and_last_task_deletion_are_distinct_from_missing_reports()
     assert!(projection["dndTaskList"].is_null());
     let revision = projection["dndTaskEmptyRevision"].clone();
     assert!(revision.is_string());
-    retain_fresh_dnd(&mut projection, |id| id == DND_TASK);
+    retain_fresh_dnd(&mut projection, &status, |id| id == DND_TASK);
     assert!(projection["dndTaskEmptyRevision"].is_null());
     let add: DeviceSetting = serde_json::from_value(json!({"kind":"dndTaskAdd","value":{
             "revision":revision,"window":{"enabled":false,"start":"14:00","end":"16:00"}}}))

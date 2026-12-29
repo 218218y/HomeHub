@@ -98,7 +98,7 @@ pub(crate) use status::{
     drive_status_safe, drying_progress, floor_activity, motion_readiness_properties, reported_mode,
     robot_supports_wetness, task_scope, vacuum_routes, wetness_level,
 };
-pub use status::{phase, read_hardware_probe, route_probe, snapshot};
+pub(crate) use status::{phase, read_hardware_probe, route_probe, snapshot};
 pub(crate) async fn shortcut_qualification_ready(robot: &Robot) -> anyhow::Result<bool> {
     let fresh = fresh(robot, &status::shortcut_readiness_properties()).await?;
     let faults = PropId::new(4, 18);

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import releaseManifest from '../package.json' with { type: 'json' };
-import { emptySnapshot } from '../packages/api-contracts';
+import { emptySnapshot, type Snapshot } from '../packages/api-contracts';
 import { device, expandRobotSettings, mockBridge } from './support/dreame-page';
 
 // Editing a three-field charging window is local until explicit save. The
@@ -377,7 +377,7 @@ test('a matching release exposes reported legacy quiet hours without a version w
     page,
     {
       deviceSettings: {
-        dndReadUnavailable: false,
+        dndUnavailable: null,
         dndSchedule: { source: 'legacy', enabled: false, start: '22:00', end: '08:00' },
       },
     },
@@ -393,27 +393,32 @@ test('a matching release exposes reported legacy quiet hours without a version w
 test('unavailable quiet-hours observation explains the missing controls and recovers without a command', async ({
   page,
 }) => {
-  await mockBridge(page, { deviceSettings: { volume: 55, dndReadUnavailable: true } });
+  await mockBridge(page, { deviceSettings: { volume: 55, dndUnavailable: 'stale' } });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expandRobotSettings(page);
-  await expect(page.getByText(/No valid quiet-hours data was received/)).toBeVisible();
-  await expect(page.getByRole('switch', { name: 'Enable quiet hours' })).toHaveCount(0);
-  await page.evaluate(
-    snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
-    {
-      ...emptySnapshot,
-      connection: 'online',
-      phase: 'docked',
-      device,
-      deviceSettings: {
-        volume: 55,
-        dndReadUnavailable: false,
-        dndSchedule: { source: 'legacy', enabled: false, start: '22:00', end: '08:00' },
-      },
-    },
-  );
-  await expect(page.getByText(/No valid quiet-hours data was received/)).toHaveCount(0);
+  const publish = (deviceSettings: Snapshot['deviceSettings']) =>
+    page.evaluate(
+      snapshot => window.dispatchEvent(new MessageEvent('mock-drive-snapshot', { data: JSON.stringify(snapshot) })),
+      { ...emptySnapshot, connection: 'online', phase: 'docked', device, deviceSettings },
+    );
+  const reasons = {
+    stale: 'The last data from the robot is old.',
+    unreadable: 'The robot reported quiet hours in an unknown form.',
+    notReported: 'The robot does not report quiet hours.',
+  } as const;
+  for (const reason of ['stale', 'unreadable', 'notReported'] as const) {
+    await publish({ volume: 55, dndUnavailable: reason });
+    for (const [name, text] of Object.entries(reasons))
+      await expect(page.getByText(text)).toHaveCount(name === reason ? 1 : 0);
+    await expect(page.getByRole('switch', { name: 'Enable quiet hours' })).toHaveCount(0);
+  }
+  await publish({
+    volume: 55,
+    dndUnavailable: null,
+    dndSchedule: { source: 'legacy', enabled: false, start: '22:00', end: '08:00' },
+  });
+  await expect(page.getByText(reasons.notReported)).toHaveCount(0);
   await expect(page.getByRole('switch', { name: 'Enable quiet hours' })).toBeVisible();
 });
 

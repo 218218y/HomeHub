@@ -352,9 +352,29 @@ pub(super) fn suppress_unobserved_task_fallback(
     }
 }
 
+/// Why there are no quiet hours to show. A robot that never reported any may simply not have them,
+/// an old report only waits for the next one, and a report that cannot be read is worth a diagnosis.
+fn dnd_unavailable(status: &Status, is_stale: impl Fn(PropId) -> bool) -> &'static str {
+    let mut reported = DND_WINDOW_PROPERTIES
+        .iter()
+        .filter(|id| status.raw.contains_key(id))
+        .peekable();
+    if reported.peek().is_none() {
+        "notReported"
+    } else if reported.any(|id| is_stale(*id)) {
+        "stale"
+    } else {
+        "unreadable"
+    }
+}
+
 /// Do not keep an expired optional DND observation visible while the rest of
 /// the robot remains online. Preflight independently requires fresh values.
-pub(crate) fn retain_fresh_dnd(settings: &mut Value, is_stale: impl Fn(PropId) -> bool) {
+pub(crate) fn retain_fresh_dnd(
+    settings: &mut Value,
+    status: &Status,
+    is_stale: impl Fn(PropId) -> bool,
+) {
     let Some(fields) = settings.as_object_mut() else {
         return;
     };
@@ -407,7 +427,8 @@ pub(crate) fn retain_fresh_dnd(settings: &mut Value, is_stale: impl Fn(PropId) -
     let available = ["dndSchedule", "dndTaskList", "dndTaskEmptyRevision"]
         .iter()
         .any(|key| fields.get(*key).is_some_and(|value| !value.is_null()));
-    fields.insert("dndReadUnavailable".into(), json!(!available));
+    let unavailable = (!available).then(|| dnd_unavailable(status, &is_stale));
+    fields.insert("dndUnavailable".into(), json!(unavailable));
     for (field, id) in [
         ("dndDisableResumeCleaning", DND_DISABLE_RESUME),
         ("dndDisableAutoEmpty", DND_DISABLE_EMPTY),
@@ -489,7 +510,7 @@ pub(crate) fn dnd_probe(
         "dndTaskEmptyRevision": empty_dnd_revision(status),
     });
     suppress_unobserved_task_fallback(&mut projection, status, known_task);
-    retain_fresh_dnd(&mut projection, is_stale);
+    retain_fresh_dnd(&mut projection, status, is_stale);
     let source =
         if !projection["dndTaskList"].is_null() || !projection["dndTaskEmptyRevision"].is_null() {
             "task"

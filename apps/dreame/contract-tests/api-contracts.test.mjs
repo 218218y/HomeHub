@@ -624,12 +624,12 @@ test('map preference reports a rejected save without repeating it and keeps exac
   assert.equal(fetch.mock.callCount(), 3);
 });
 
-test('quiet-hours unavailable telemetry is explicit and compatible with older bridges', () => {
+test('the reason for missing quiet hours is one of the known ones', () => {
   const decode = deviceSettings => d.decodeSnapshot({ ...snapshot, deviceSettings }).deviceSettings;
-  assert.equal(decode({}).dndReadUnavailable, undefined);
-  assert.equal(decode({ dndReadUnavailable: true }).dndReadUnavailable, true);
-  assert.equal(decode({ dndReadUnavailable: false }).dndReadUnavailable, false);
-  rejects(d.decodeSnapshot, [{ ...snapshot, deviceSettings: { dndReadUnavailable: 'true' } }]);
+  assert.equal(decode({}).dndUnavailable, undefined);
+  for (const reason of ['notReported', 'stale', 'unreadable', null])
+    assert.equal(decode({ dndUnavailable: reason }).dndUnavailable, reason);
+  rejects(d.decodeSnapshot, [{ ...snapshot, deviceSettings: { dndUnavailable: 'other' } }]);
 });
 
 test('independent native mode guard must be explicitly advertised by the bridge', () => {

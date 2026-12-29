@@ -18,6 +18,12 @@ import { QuietWindows } from './QuietWindows';
 import { switchEntries } from './SwitchEntry';
 import type { RobotSettingsProps, RowProps, SettingEntry } from './types';
 
+const dndMissing = {
+  notReported: 'dndNotReported',
+  stale: 'dndStale',
+  unreadable: 'dndUnreadable',
+} as const;
+
 const idleRow = ({ disabled, idle, t, save }: RobotSettingsProps): RowProps => ({
   disabled: disabled || !idle,
   t,
@@ -174,16 +180,17 @@ function quietEntries(props: RobotSettingsProps): SettingEntry[] {
     });
   const list = observedDndTaskList(settings);
   const dnd = list == null ? settings?.dndSchedule : undefined;
-  if (dnd == null && list == null && settings?.dndReadUnavailable === true)
+  const missing = dnd == null && list == null ? settings?.dndUnavailable : undefined;
+  if (missing)
     entries.push({
       group: 'quiet',
       id: 'dndUnavailable',
-      keys: ['dndSchedule', 'dndReadUnavailable'],
+      keys: ['dndSchedule', dndMissing[missing]],
       whenIdle: false,
       content: (
         <div className="info-copy">
           <strong>{t('dndSchedule')}</strong>
-          <p>{t('dndReadUnavailable')}</p>
+          <p>{t(dndMissing[missing])}</p>
         </div>
       ),
     });

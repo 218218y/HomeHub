@@ -40,7 +40,7 @@ export function ManualDrive({
     confirmation,
     close,
     pad,
-    targetSelection,
+    navigation,
   } = drive;
   return (
     <>
@@ -91,7 +91,9 @@ export function ManualDrive({
           className="drive-modal"
           initialFocusRef={pad}
         >
-          <div className="drive-map">{map({ headerAction: <TargetTools drive={drive} />, targetSelection })}</div>
+          <div className="drive-map">
+            {map({ headerAction: <TargetTools drive={drive} />, targetSelection: navigation.selection })}
+          </div>
           <div className="drive-console">
             <DriveMessages drive={drive} />
             <DrivePad drive={drive} />

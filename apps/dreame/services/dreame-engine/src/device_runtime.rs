@@ -82,7 +82,7 @@ pub(super) fn update_freshness(live: &mut Live) {
     };
     if let Some(settings) = live.snapshot.get_mut("deviceSettings") {
         let telemetry = &live.telemetry;
-        device_settings::retain_fresh_dnd(settings, |id| telemetry.is_stale(id));
+        device_settings::retain_fresh_dnd(settings, &telemetry.status, |id| telemetry.is_stale(id));
         device_settings::retain_fresh_station(settings, &telemetry.status, |id| {
             telemetry.is_stale(id)
         });

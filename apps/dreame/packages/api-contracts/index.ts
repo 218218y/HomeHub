@@ -294,8 +294,10 @@ export type MopPressure = (typeof mopPressures)[number];
 export const mopTemperatures = ['normal', 'warm'] as const;
 export type MopTemperature = (typeof mopTemperatures)[number];
 export const batteryChargeLimits = [80, 90, 100] as const;
+/** Why there are no quiet hours to show: never reported, reported too long ago, or not readable. */
+export const dndUnavailable = ['notReported', 'stale', 'unreadable'] as const;
 export type DeviceSettings = {
-  dndReadUnavailable?: boolean;
+  dndUnavailable?: (typeof dndUnavailable)[number] | null;
   mopPressure?: MopPressure | null;
   mopTemperature?: MopTemperature | null;
   batteryChargeLimit?: number | null;

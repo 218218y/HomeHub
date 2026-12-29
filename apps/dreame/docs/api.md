@@ -302,7 +302,7 @@
 ### Release identification and DND presentation diagnostics (0.2.11)
 
 - `engineVersion` identifies the bridge release (0.2.11 for this update); the settings screen displays the web release independently and reports mismatches without changing robot capabilities or permissions.
-- `GET /api/v1/diagnostics` additionally exposes `dndPresentation`: `scheduleSource` (legacy/task/null), `taskListAvailable`, `emptyTaskListAvailable`, `readUnavailable` (boolean/null), and `disableResumeAvailable`, `disableEmptyAvailable`, `reduceVolumeAvailable`. These describe the published device snapshot, not the raw property probe. A false-valued policy is still available. No times, revisions, credentials or task contents are exported by this summary. Compare with `dndProbe.selectedSource` to isolate a publication failure from a client rendering failure. This is additive; API version and DND writes are unchanged.
+- `GET /api/v1/diagnostics` additionally exposes `dndPresentation`: `scheduleSource` (legacy/task/null), `taskListAvailable`, `emptyTaskListAvailable`, `unavailable` (`notReported`, `stale`, `unreadable` or null), and `disableResumeAvailable`, `disableEmptyAvailable`, `reduceVolumeAvailable`. These describe the published device snapshot, not the raw property probe. A false-valued policy is still available. No times, revisions, credentials or task contents are exported by this summary. Compare with `dndProbe.selectedSource` to isolate a publication failure from a client rendering failure. This is additive; API version and DND writes are unchanged.
 
 ## Native water-system and dock maintenance
 

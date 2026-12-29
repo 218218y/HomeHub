@@ -103,7 +103,7 @@ for (const matching of [true, false]) {
       connection: 'online',
       phase: 'docked',
       device,
-      deviceSettings: { volume: 55, dndReadUnavailable: true },
+      deviceSettings: { volume: 55, dndUnavailable: 'stale' },
     };
     await mockBridge(page, initial, matching ? releaseManifest.version : '0.0.1');
     await page.route('**/health', route => route.fulfill({ json: { service: 'dreame-bridge', supervised: true } }));
@@ -149,12 +149,12 @@ for (const matching of [true, false]) {
     await expect(voice).toBeVisible();
     await unique();
     await quiet.click();
-    await expect(panel.getByText(/No valid quiet-hours data was received/)).toBeVisible();
+    await expect(panel.getByText(/The last data from the robot is old/)).toBeVisible();
     const recovered: Snapshot = {
       ...initial,
       deviceSettings: {
         volume: 56,
-        dndReadUnavailable: false,
+        dndUnavailable: null,
         dndSchedule: { source: 'legacy', enabled: true, start: '22:00', end: '08:00' },
       },
     };

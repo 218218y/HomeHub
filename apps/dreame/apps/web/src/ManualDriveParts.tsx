@@ -14,11 +14,7 @@ export function TargetTools({ drive }: { drive: Drive }) {
   const {
     messages,
     goToAvailable,
-    picking,
-    canPick,
-    setPicking,
-    setDestination,
-    setInvalidTarget,
+    navigation: { picking, canPick, togglePicking, target },
     atDock,
     leaveDockAvailable,
     leaveEnabled,
@@ -26,7 +22,6 @@ export function TargetTools({ drive }: { drive: Drive }) {
     navBlocked,
     dockEnabled,
     sendDock,
-    selectedTarget,
     sendTarget,
     cleanEnabled,
     cleanHere,
@@ -40,11 +35,7 @@ export function TargetTools({ drive }: { drive: Drive }) {
         title={goToAvailable ? messages.target : messages.targetDisabled}
         aria-pressed={picking}
         disabled={!canPick}
-        onClick={() => {
-          setPicking(value => !value);
-          setDestination(undefined);
-          setInvalidTarget(false);
-        }}
+        onClick={togglePicking}
       >
         <MapPin size={19} />
       </button>
@@ -85,7 +76,7 @@ export function TargetTools({ drive }: { drive: Drive }) {
           <House size={19} />
         </button>
       )}
-      {picking && selectedTarget && (
+      {picking && target && (
         <button type="button" className="primary-button" disabled={!canPick} onClick={() => void sendTarget()}>
           {messages.sendTarget}
         </button>
@@ -175,7 +166,6 @@ export function DriveMessages({ drive }: { drive: Drive }) {
     t,
     navigationStatus,
     navigation,
-    arrived,
     navBlocked,
     state,
     armReason,
@@ -217,13 +207,13 @@ export function DriveMessages({ drive }: { drive: Drive }) {
       {navigationStatus && (
         <p
           className="drive-target-status"
-          role={navigation === 'navigationUnknown' ? 'alert' : 'status'}
-          data-uncertain={navigation === 'navigationUnknown'}
+          role={navigation.state === 'navigationUnknown' ? 'alert' : 'status'}
+          data-uncertain={navigation.state === 'navigationUnknown'}
         >
           {navigationStatus}
         </p>
       )}
-      {arrived && !navBlocked && (
+      {navigation.arrived && !navBlocked && (
         <p role="status" className="drive-target-status">
           {messages.arrived}
         </p>
@@ -252,12 +242,11 @@ export function DrivePad({ drive }: { drive: Drive }) {
     steeringBlocked,
     online,
     available,
-    picking,
     navBlocked,
     motionBusy,
     leaving,
     state,
-    current,
+    held,
     letGo,
     canStopNavigation,
     navigation,
@@ -272,7 +261,7 @@ export function DrivePad({ drive }: { drive: Drive }) {
       aria-label={messages.title}
       onBlur={event => {
         // A robot at rest goes on cleaning; one that moves needs the arrows under the finger.
-        if (current.current?.input !== undefined && !event.currentTarget.contains(event.relatedTarget)) stop();
+        if (held() && !event.currentTarget.contains(event.relatedTarget)) stop();
       }}
       onKeyDown={event => {
         const direction = driveKeys.get(event.key);
@@ -299,7 +288,7 @@ export function DrivePad({ drive }: { drive: Drive }) {
             steeringBlocked ||
             !online ||
             !available ||
-            picking ||
+            navigation.picking ||
             navBlocked ||
             (motionBusy && !(leaving && direction === 'forward')) ||
             state === 'uncertain' ||
@@ -325,7 +314,7 @@ export function DrivePad({ drive }: { drive: Drive }) {
         className="manual-drive-stop"
         onPointerDown={stop}
         onClick={stopAll}
-        disabled={navBlocked && (!canStopNavigation || navigation === 'navigationStopping')}
+        disabled={navBlocked && (!canStopNavigation || navigation.state === 'navigationStopping')}
       >
         <Square size={19} fill="currentColor" aria-hidden="true" />
         <span>{messages.stop}</span>
@@ -337,7 +326,7 @@ export function DrivePad({ drive }: { drive: Drive }) {
 export function RecoveryButton({ drive }: { drive: Drive }) {
   const { state, navigation, online, recovery, setConfirmation, messages } = drive;
   return (
-    (state === 'uncertain' || navigation === 'navigationUnknown') && (
+    (state === 'uncertain' || navigation.state === 'navigationUnknown') && (
       <button
         type="button"
         className="secondary-button"

@@ -28,6 +28,7 @@ import type {
 import {
   isClockTime,
   specialPrograms,
+  dndUnavailable,
   mopPressures,
   mopTemperatures,
   batteryChargeLimits,
@@ -378,7 +379,7 @@ const dndTaskList = shape({
   ),
 });
 const settings = shape({
-  dndReadUnavailable: optional(boolean),
+  dndUnavailable: maybeNull(choice(...dndUnavailable)),
   dndTaskList: maybeNull(dndTaskList),
   dndTaskEmptyRevision: maybeNull(dndRevision),
   dndSchedule: maybeNull(

@@ -596,8 +596,9 @@ export const en: Record<keyof typeof he, string> = {
   retryMapPreference: 'Map view could not be saved. Retry',
   mapPreferenceRejected: 'The server rejected the map view save',
   mapPreferenceUnconfirmed: 'The map view save was not confirmed',
-  dndReadUnavailable:
-    'No valid quiet-hours data was received from the robot. If this option exists in Dreame, download diagnostics from Settings.',
+  dndNotReported: 'The robot does not report quiet hours. This model may not have them.',
+  dndStale: 'The last data from the robot is old. Quiet hours will appear with its next report.',
+  dndUnreadable: 'The robot reported quiet hours in an unknown form. Download diagnostics from Settings.',
   resizeControls: 'Controls panel width',
   passesUsingSeparate: 'Using separate passes',
   nativeDelete: 'Delete shortcut',

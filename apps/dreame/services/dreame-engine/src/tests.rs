@@ -18,20 +18,20 @@ use uuid::Uuid;
 fn dnd_diagnostics_distinguish_snapshot_projection_from_raw_probe_without_exporting_times() {
     let snapshot = json!({"deviceSettings": {
         "dndSchedule": {"source":"legacy", "enabled":true, "start":"21:45", "end":"06:15"},
-        "dndReadUnavailable": false, "dndDisableAutoEmpty": false, "dndReduceVolume": true
+        "dndUnavailable": null, "dndDisableAutoEmpty": false, "dndReduceVolume": true
     }});
     let result = dnd_presentation(&snapshot);
     assert_eq!(
         result,
         json!({"scheduleSource":"legacy", "taskListAvailable":false,
-            "emptyTaskListAvailable":false, "readUnavailable":false, "disableResumeAvailable":false,
+            "emptyTaskListAvailable":false, "unavailable":null, "disableResumeAvailable":false,
             "disableEmptyAvailable":true, "reduceVolumeAvailable":true})
     );
     assert!(!result.to_string().contains("21:45"));
-    let unavailable = dnd_presentation(&json!({"deviceSettings":{"dndReadUnavailable":true}}));
-    assert_eq!(unavailable["readUnavailable"], true);
+    let unavailable = dnd_presentation(&json!({"deviceSettings":{"dndUnavailable":"stale"}}));
+    assert_eq!(unavailable["unavailable"], "stale");
     assert!(unavailable["scheduleSource"].is_null());
-    assert!(dnd_presentation(&json!({}))["readUnavailable"].is_null());
+    assert!(dnd_presentation(&json!({}))["unavailable"].is_null());
     let tasks = dnd_presentation(&json!({"deviceSettings":{"dndTaskList":{"tasks":[]}}}));
     assert_eq!(tasks["taskListAvailable"], true);
     let empty = dnd_presentation(&json!({"deviceSettings":{"dndTaskEmptyRevision":"revision"}}));

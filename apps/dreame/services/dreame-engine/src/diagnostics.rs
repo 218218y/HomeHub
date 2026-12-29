@@ -312,7 +312,7 @@ pub(super) fn dnd_presentation(snapshot: &Value) -> Value {
         "scheduleSource": settings["dndSchedule"]["source"].as_str(),
         "taskListAvailable": settings["dndTaskList"].is_object(),
         "emptyTaskListAvailable": settings["dndTaskEmptyRevision"].is_string(),
-        "readUnavailable": settings["dndReadUnavailable"].as_bool(),
+        "unavailable": settings["dndUnavailable"].as_str(),
         "disableResumeAvailable": settings["dndDisableResumeCleaning"].is_boolean(),
         "disableEmptyAvailable": settings["dndDisableAutoEmpty"].is_boolean(),
         "reduceVolumeAvailable": settings["dndReduceVolume"].is_boolean(),
