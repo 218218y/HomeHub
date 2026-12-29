@@ -29,7 +29,8 @@ test(
 import sys
 from pathlib import Path
 sys.path[:0] = sys.argv[2:]
-from control import Profile, Schedule, Store, schedule_record
+from models import Profile, Schedule, schedule_record
+from store import Store
 store = Store(Path(sys.argv[1]))
 with store.transaction():
     store.put("settings", "name", "Test Lighting")
