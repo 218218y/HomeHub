@@ -7,7 +7,7 @@ export const screens = [
   ['camera', '/cameras/recordings/', 'camera-hub.theme', 'light', '#f5f3ee'],
   ['lighting', '/', 'homehub.theme', 'light', '#f8f4ee'],
   ['switcher', '/', 'switcher-theme', 'light', '#f3f5ed'],
-  ['aircare', '/', 'aircare-theme', 'light', '#edf4f3'],
+  ['aircare', '/', 'aircare-theme', 'light', '#eef4f7'],
   ['climate', '/', 'climate.display-theme', 'dark', '#101c1b'],
   // Dreame opens the real vacuum unless this browser chose the demonstration; the demonstration map is measured here.
   ['dreame', '/', 'dreame.lang', 'en', '#f5f7f4', { 'dreame.mode': 'demo' }],
@@ -28,6 +28,7 @@ export const readiness = {
 export const views = {
   'lighting/': '.app-header-tabs button:not([aria-pressed="true"])',
   'switcher/': '.app-header-tabs button:not([aria-pressed="true"]), .devices > li:first-child .fact',
+  'aircare/': '.app-header-tabs button:not([aria-pressed="true"])',
   'climate/': 'nav a:not([aria-current])',
   'dreame/': 'nav button:not([aria-current])',
 };

@@ -163,7 +163,9 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
     await page.getByText('אין מטהרים ברשימה', { exact: true }).waitFor();
     const header = page.locator('.app-header');
     const homeLink = header.getByRole('link', { name: 'דף הבית' });
-    const addButton = header.getByRole('button', { name: 'הוספת מטהר' });
+    const tabs = header.getByRole('navigation', { name: 'מסכי מטהר האוויר' });
+    const open = name => tabs.getByRole('button', { name, exact: true }).click();
+    const connected = page.locator('.connection[data-online="true"]');
     // AirCare opens light like every application; the header offers the dark mode.
     const themeButton = header.getByRole('button', { name: 'מצב כהה' });
     await header.getByRole('heading', { name: 'מטהר אוויר', exact: true }).waitFor();
@@ -171,12 +173,13 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
     assert.equal(await homeLink.locator('svg').count(), 1);
     assert.equal(await themeButton.locator('svg').count(), 1);
     const homeBox = await homeLink.boundingBox(),
-      addBox = await addButton.boundingBox(),
+      tabsBox = await tabs.boundingBox(),
       themeBox = await themeButton.boundingBox();
-    assert.ok(homeBox.x > addBox.x && addBox.x > themeBox.x);
+    assert.ok(homeBox.x > themeBox.x && tabsBox.y >= homeBox.y);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    assert.equal(await header.getByRole('group', { name: 'בחירת מטהר' }).count(), 0);
+    assert.equal(await page.getByRole('group', { name: 'בחירת מטהר' }).count(), 0);
     async function add(ip, name) {
+      await open('הגדרות');
       await page.getByRole('button', { name: 'הוספת מטהר' }).click();
       await page.getByRole('button', { name: 'אפשרויות מתקדמות · הוספה ידנית' }).click();
       const dialog = page.getByRole('dialog');
@@ -188,7 +191,7 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
       await page.getByRole('heading', { name, exact: true }).waitFor();
     }
     await add('192.168.1.20', 'מטהר ראשון');
-    assert.equal(await header.getByRole('group', { name: 'בחירת מטהר' }).count(), 0);
+    assert.equal(await page.getByRole('group', { name: 'בחירת מטהר' }).count(), 0);
     assert.equal(await page.getByText('1 מטהרים', { exact: true }).count(), 0);
     assert.equal(await page.locator('.gauge strong').innerText(), '8');
     const scheduleScope = JSON.stringify(['https://project.supabase.co', 'test-home']);
@@ -197,11 +200,12 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
       JSON.stringify({ scope: scheduleScope, items: {}, processed: {}, readAt: Date.now(), scheduleProtocol: 2 }),
     );
     const schedulePanel = page.locator('.aircare-schedules');
+    await open('תזמונים');
     await schedulePanel.getByRole('button', { name: 'הוסף תזמון' }).click();
     await schedulePanel.getByLabel('שם', { exact: true }).fill('תזמון בוקר');
     await schedulePanel.getByLabel('שעה', { exact: true }).fill('08:20');
-    await schedulePanel.getByLabel('מצב פעולה', { exact: true }).selectOption('2');
-    await schedulePanel.getByLabel('סוג עוצמה', { exact: true }).selectOption('favoriteLevel');
+    await schedulePanel.getByRole('button', { name: 'מועדף', exact: true }).click();
+    await schedulePanel.getByRole('button', { name: 'לפי שטח', exact: true }).click();
     await schedulePanel.getByRole('button', { name: 'שמור תזמון' }).click();
     await schedulePanel.getByText('תזמון בוקר', { exact: true }).waitFor();
     const edits = JSON.parse(await readFile(join(folder, 'aircare-schedule-edits.json'), 'utf8'));
@@ -231,7 +235,7 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
     });
     const question = schedulePanel.getByRole('dialog', { name: 'אישור פעולה' });
     for (const answer of ['ביטול', 'אישור']) {
-      await schedulePanel.getByRole('button', { name: 'הסרה', exact: true }).click();
+      await schedulePanel.getByRole('button', { name: 'מחק', exact: true }).click();
       await question.getByText('להסיר את התזמון?', { exact: true }).waitFor();
       await question.getByRole('button', { name: answer, exact: true }).click();
       await question.waitFor({ state: 'hidden' });
@@ -242,6 +246,7 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
       [{ id: scheduleId, value: null }],
       'only the agreed removal is sent',
     );
+    await open('שליטה');
     async function externalPM(value) {
       await writeFile(join(folder, 'external-pm25.tmp'), String(value));
       await rename(join(folder, 'external-pm25.tmp'), join(folder, 'external-pm25'));
@@ -265,16 +270,17 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
       const reading = page.locator(`.air[data-air-quality="${quality}"]`);
       await reading.locator('.gauge strong').getByText(String(value), { exact: true }).waitFor({ timeout: 15000 });
       assert.equal(await reading.locator('.air-quality-label').textContent(), 'איכות אוויר ' + label);
-      assert.equal(
-        await reading.locator('[data-band="' + quality + '"]').evaluate(segment => {
-          const tone = getComputedStyle(segment).stroke;
-          return (
-            tone === getComputedStyle(segment.closest('.air').querySelector('.gauge strong')).color &&
-            [...segment.parentElement.children].filter(item => getComputedStyle(item).stroke === tone).length === 1
-          );
-        }),
-        true,
-      );
+      // The part of the arc that holds the reading is the only bright one, in the colour of the number.
+      await page.waitForFunction(quality => {
+        const bright = [...document.querySelectorAll('.gauge-segment')].filter(
+          segment => getComputedStyle(segment).opacity === '1',
+        );
+        return (
+          bright.length === 1 &&
+          bright[0].dataset.band === quality &&
+          getComputedStyle(bright[0]).stroke === getComputedStyle(document.querySelector('.gauge strong')).color
+        );
+      }, quality);
     }
     await externalPM(8);
     await page.waitForFunction(
@@ -355,7 +361,7 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
     assert.equal(await speed.count(), 0);
     assert.equal(await fan.count(), 0);
     await add('192.168.1.21', 'מטהר שני');
-    const picker = header.getByRole('group', { name: 'בחירת מטהר' });
+    const picker = page.getByRole('group', { name: 'בחירת מטהר' });
     const firstPurifier = picker.getByRole('button', { name: /מטהר ראשון/ });
     const secondPurifier = picker.getByRole('button', { name: /מטהר שני/ });
     assert.equal(await picker.getByRole('button').count(), 2);
@@ -363,9 +369,13 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
     assert.equal(await secondPurifier.getAttribute('aria-pressed'), 'true');
     assert.equal(await firstPurifier.getAttribute('aria-pressed'), 'false');
     await page.setViewportSize({ width: 1280, height: 850 });
-    const pickerBox = await picker.boundingBox();
-    const headerBox = await header.boundingBox();
-    assert.ok(Math.abs(pickerBox.y + pickerBox.height / 2 - headerBox.y - headerBox.height / 2) < 3);
+    // Everything about a purifier is on one screen: nothing to scroll, and the two columns end together.
+    await page.waitForFunction(() => {
+      const [air, history] = ['.quick-settings', '.history'].map(name =>
+        (document.querySelector(name) ?? document.querySelector('.panel.air'))?.getBoundingClientRect(),
+      );
+      return document.documentElement.scrollHeight <= innerHeight && Math.abs(air?.bottom - history?.bottom) < 1;
+    });
     const firstBox = await firstPurifier.boundingBox(),
       secondBox = await secondPurifier.boundingBox();
     assert.ok(Math.abs(firstBox.y - secondBox.y) < 2 && firstBox.x !== secondBox.x);
@@ -400,7 +410,7 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
       await firstPurifier.click();
       await entered('entered-overview-386af412');
       await page.getByRole('heading', { name: 'מטהר ראשון' }).waitFor();
-      await page.locator('.badge').filter({ hasText: 'מרענן נתונים…' }).waitFor();
+      await page.locator('.connection').filter({ hasText: 'מרענן נתונים…' }).waitFor();
       assert.equal(await page.getByRole('button', { name: 'מועדף', exact: true }).isDisabled(), true);
       assert.equal(await disconnectNotice.count(), 0);
       assert.equal(await page.locator('.gauge strong').innerText(), '8');
@@ -409,7 +419,7 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
     } finally {
       await release(overviewGate);
     }
-    await page.locator('.badge.online').waitFor();
+    await connected.waitFor();
     await disconnectNotice.waitFor({ state: 'hidden' });
 
     // A pending operation must not add a row above the dashboard, and switching
@@ -441,7 +451,7 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
       assert.equal(await page.getByRole('button', { name: 'מועדף', exact: true }).isDisabled(), true);
       await secondPurifier.click();
       await page.getByRole('heading', { name: 'מטהר שני', exact: true }).waitFor();
-      await page.locator('.badge.online').waitFor();
+      await connected.waitFor();
       // Current connectivity is restored; the historical warning remains until
       // explicitly acknowledged, independently of the pending command receipt.
       await release(held);
@@ -454,7 +464,7 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
       assert.equal(await disconnectNotice.isVisible(), true);
       await disconnectNotice.getByRole('button', { name: 'אישור', exact: true }).click();
       await disconnectNotice.waitFor({ state: 'hidden' });
-      await page.locator('.badge.online').waitFor();
+      await connected.waitFor();
     } finally {
       await Promise.all([release(held), release(failedFirst)]);
     }
@@ -486,6 +496,7 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
       await page.getByRole('button', { name: 'מצב כהה' }).click();
       await page.screenshot({ path: process.env.AIRCARE_PREVIEW_SCREENSHOT, fullPage: true });
     }
+    await open('הגדרות');
     await page.getByRole('button', { name: 'הוספת מטהר' }).click();
     const wizard = page.getByRole('dialog');
     const method = wizard.getByLabel('דרך ההתחברות');
@@ -541,6 +552,7 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
     await page.getByRole('heading', { name: 'מטהר ראשון' }).waitFor();
     assert.equal(await page.locator('.gauge strong').innerText(), '8');
 
+    await open('הגדרות');
     await page.getByRole('button', { name: 'הוספת מטהר' }).click();
     await method.selectOption('qr');
     const getQr = wizard.getByRole('button', { name: 'קבלת קוד QR' });
@@ -580,11 +592,10 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
     await login.waitFor();
     assert.equal(await login.isDisabled(), true);
     assert.equal(await password.inputValue(), '');
-    await page.locator('.badge.online').waitFor();
-    assert.equal(await page.locator('.gauge strong').innerText(), '8');
+    await connected.waitFor();
     await wizard.getByRole('button', { name: 'סגירה', exact: true }).click();
     await secondPurifier.click();
-    await page.getByRole('button', { name: 'ניהול חיבור המטהר' }).click();
+    await open('הגדרות');
     await page.getByRole('button', { name: 'הסרת מטהר', exact: true }).click();
     const fallback = page.waitForRequest(request => new URL(request.url()).searchParams.get('viewing') === '386af412');
     await page.getByRole('button', { name: 'אישור הסרה מ־HomeHub' }).click();
@@ -640,8 +651,7 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
           await mounted.getByRole('heading', { name: 'מטהר ראשון', exact: true }).waitFor();
           assert.equal(await mounted.getByRole('link', { name: 'דף הבית' }).getAttribute('href'), '/');
           const managed = role === 'control' ? 1 : 0;
-          assert.equal(await mounted.getByRole('button', { name: 'הוספת מטהר' }).count(), managed);
-          await mounted.locator('.badge.online').waitFor();
+          await mounted.locator('.connection[data-online="true"]').waitFor();
           const power = mounted.locator('.power-button');
           assert.equal(await power.isEnabled(), role === 'control');
           assert.equal(await mounted.getByRole('button', { name: 'רענון מצב' }).isEnabled(), role === 'control');
@@ -654,8 +664,8 @@ uvicorn.run(BrowserFaults(app, root), host='127.0.0.1', port=port, access_log=Fa
             await mounted.reload();
             await mounted.getByRole('heading', { name: 'מטהר ראשון', exact: true }).waitFor();
           }
-          const details = managed ? 'ניהול חיבור המטהר' : 'קיצורים ופרטי המטהר';
-          await mounted.getByRole('button', { name: details }).click();
+          await mounted.getByRole('button', { name: 'הגדרות', exact: true }).click();
+          assert.equal(await mounted.getByRole('button', { name: 'הוספת מטהר' }).count(), managed);
           assert.equal(await mounted.getByRole('button', { name: 'הסרת מטהר' }).count(), managed);
           await mounted.getByText('קיצורים במסך הבית', { exact: true }).click();
           await mounted.getByRole('checkbox', { name: 'מטהר ראשון' }).check();

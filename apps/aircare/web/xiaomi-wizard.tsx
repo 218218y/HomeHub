@@ -769,7 +769,7 @@ function DeviceChoice({
                 ? 'אין הרשאה מקומית זמינה בחשבון'
                 : statuses[item.availability];
             return (
-              <label key={item.key} className="xiaomi-device">
+              <label key={item.key} className="check xiaomi-device">
                 <input
                   type="checkbox"
                   checked={selected.includes(item.key)}

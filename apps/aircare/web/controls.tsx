@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
+import { Sign } from '../../../shared/ui/react/device-screens.tsx';
 
 type RangeProps = {
   title: string;
@@ -85,7 +86,7 @@ export function RangeControl({
         disabled={disabled}
         dir="ltr"
         aria-valuetext={shown === undefined ? unknown : display(shown)}
-        style={{ '--progress': `${(100 * (position - min)) / (max - min)}%` } as CSSProperties}
+        style={{ '--progress': (position - min) / (max - min) } as CSSProperties}
         onChange={event => {
           edit.current = Number(event.currentTarget.value);
           setDraft(edit.current);
@@ -133,13 +134,16 @@ export function ModeIcon({ mode }: { mode: number }) {
   );
 }
 
+/** One switch of the purifier, as a tile that is lit while it is on. */
 export function Toggle({
   title,
+  sign,
   checked,
   disabled,
   change,
 }: {
   title: string;
+  sign: string;
   checked: boolean;
   disabled: boolean;
   change: () => void;
@@ -147,17 +151,16 @@ export function Toggle({
   return (
     <button
       type="button"
-      className="toggle-row"
+      className="toggle"
       role="switch"
       aria-label={title}
       aria-checked={checked}
       disabled={disabled}
       onClick={change}
     >
+      <Sign path={sign} />
       <span>{title}</span>
-      <span className="switch-track" aria-hidden="true">
-        <i />
-      </span>
+      <small>{checked ? 'פועל' : 'כבוי'}</small>
     </button>
   );
 }
@@ -173,14 +176,14 @@ export function Segments({
   title: string;
   value?: number;
   options: number[];
-  names?: string[];
+  names: string[];
   disabled: boolean;
   change: (value: number) => void;
 }) {
   return (
     <div className="segment-control">
       <span>{title}</span>
-      <div className="segments" role="group" aria-label={title}>
+      <div className="choice segments" role="group" aria-label={title}>
         {options.map((option, index) => (
           <button
             type="button"
@@ -189,7 +192,7 @@ export function Segments({
             disabled={disabled}
             onClick={() => change(option)}
           >
-            {names?.[index] ?? option}
+            {names[index]}
           </button>
         ))}
       </div>

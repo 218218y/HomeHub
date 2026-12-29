@@ -1,24 +1,31 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Dispatch, SetStateAction } from 'react';
 import type { Reading } from '../../../shared/ui/react/usePolling.ts';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
+import { Sign } from '../../../shared/ui/react/device-screens.tsx';
 import { usePageRole } from '../../../shared/ui/react/usePageRole.ts';
 import type { CommandOutcome } from '../../../shared/ui/react/device-client.ts';
-import { freshnessWarning, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
+import { freshnessLabel, freshnessWarning, useOperation, useTheme } from '../../../shared/ui/react/device-ui.tsx';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice.tsx';
 import { usePolling } from '../../../shared/ui/react/usePolling.ts';
 import { api, availability, mount, outcome, overview, single, type Device } from './contracts.ts';
-import { DeviceSettings } from './DeviceSettings.tsx';
+import { Control, type Panel } from './Control.tsx';
 import { Enrollment } from './Enrollment.tsx';
-import { History } from './History.tsx';
-import { AirPanel, ControlPanel, FilterPanel, QuickSettings } from './Panels.tsx';
+import { Purifier, qualityLabels, qualityOf } from './Air.tsx';
 import { Schedules } from './Schedules.tsx';
+import { Settings } from './Settings.tsx';
+import { signs } from './signs.ts';
 import { XiaomiWizard } from './xiaomi-wizard.tsx';
 import '../../../shared/ui/floating-notice.css';
 import './style.css';
 
 const selectionKey = 'aircare.lastDevice';
 const none = () => undefined;
+const tabs = {
+  control: ['שליטה', signs.air],
+  schedules: ['תזמונים', signs.schedules],
+  settings: ['הגדרות', signs.settings],
+} as const;
+type Tab = keyof typeof tabs;
 
 function savedSelection() {
   try {
@@ -71,7 +78,7 @@ export function App() {
   }, []);
   const [showXiaomi, setShowXiaomi] = useState(false);
   const [enroll, setEnroll] = useState<Device | 'new'>();
-  const [settings, setSettings] = useState(false);
+  const [tab, setTab] = useState<Tab>('control');
   const operation = useOperation();
   const [feedback, setFeedback] = useState<{ tone: NoticeTone; source?: string }>({ tone: 'warning' });
   const { setNotice: setOperationNotice } = operation;
@@ -114,9 +121,6 @@ export function App() {
       select(id ?? null);
     }
   }, [id, select, selection, stream]);
-  useEffect(() => {
-    setSettings(false);
-  }, [id]);
   const controllable = (field: string) =>
     control && stream.freshness === 'current' && device?.availability === 'online' && device.controls.includes(field);
   const online = stream.freshness === 'current' && device?.availability === 'online';
@@ -133,7 +137,30 @@ export function App() {
     );
   }
   const disabled = (field: string) => operation.busy || !controllable(field);
-  const panel = device && { device, stream, online, disabled, command };
+  const panel: Panel | undefined = device && { device, stream, online, disabled, command };
+  const refresh = () =>
+    void perform(
+      device?.name,
+      async () => {
+        const item = await api('/devices/' + id + '/refresh', single, 'POST');
+        reload();
+        return item;
+      },
+      item => ({
+        message: availability[item.availability],
+        tone: item.availability === 'online' ? 'success' : 'warning',
+      }),
+    );
+  const remove = () =>
+    void perform(
+      device?.name,
+      async () => {
+        await api('/devices/' + id, none, 'DELETE');
+        setTab('control');
+        reload();
+      },
+      () => ({ message: 'המטהר הוסר מ־HomeHub.', tone: 'success' }),
+    );
   return (
     <>
       <AppHeader
@@ -141,99 +168,43 @@ export function App() {
         home={mount ? '/' : '/home'}
         theme={theme}
         toggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-        actions={
-          control && (
-            <button
-              type="button"
-              className="primary add-purifier"
-              disabled={operation.busy}
-              onClick={() => setShowXiaomi(true)}
-            >
-              ＋ הוספת מטהר
-            </button>
-          )
+        subtitle={
+          <span className="connection" data-online={online} role="status">
+            {stream.freshness === 'current' && device ? availability[device.availability] : freshnessLabel(stream)}
+          </span>
         }
       >
-        <div
-          className="purifier-picker"
-          role={devices.length > 1 ? 'group' : undefined}
-          aria-label={devices.length > 1 ? 'בחירת מטהר' : undefined}
-        >
-          {devices.length > 1 &&
-            devices.map(item => (
-              <button key={item.id} type="button" aria-pressed={item.id === id} onClick={() => select(item.id)}>
-                <bdi>{item.name}</bdi>
-                {item.room && (
-                  <small>
-                    <bdi>{item.room}</bdi>
-                  </small>
-                )}
-              </button>
-            ))}
-        </div>
+        <nav className="app-header-tabs" aria-label="מסכי מטהר האוויר">
+          {Object.entries(tabs).map(([name, [label, sign]]) => (
+            <button type="button" key={name} aria-pressed={tab === name} onClick={() => setTab(name as Tab)}>
+              <Sign path={sign} />
+              {label}
+            </button>
+          ))}
+        </nav>
       </AppHeader>
       <main>
-        {!device && <NoDevice stream={stream} control={control} setShowXiaomi={setShowXiaomi} />}
-        {panel && device && (
-          <>
-            <div className="dashboard">
-              <div className="readings-column">
-                <AirPanel panel={panel} control={control} role={role} />
-                <FilterPanel values={device.values} />
-                <History id={device.id} key={device.id} />
-              </div>
-              <div className="controls">
-                <ControlPanel key={id} panel={panel} />
-                <QuickSettings key={'quick-' + id} panel={panel} />
-                <Schedules key={'schedules-' + device.id} device={device} control={control} />
-                <section className="panel actions">
-                  <button
-                    disabled={!control || operation.busy}
-                    onClick={() =>
-                      void perform(
-                        device.name,
-                        async () => {
-                          const item = await api('/devices/' + id + '/refresh', single, 'POST');
-                          reload();
-                          return item;
-                        },
-                        item => ({
-                          message: availability[item.availability],
-                          tone: item.availability === 'online' ? 'success' : 'warning',
-                        }),
-                      )
-                    }
-                  >
-                    רענון מצב
-                  </button>
-                  <button disabled={operation.busy} onClick={() => setSettings(true)}>
-                    {control ? 'ניהול חיבור המטהר' : 'קיצורים ופרטי המטהר'}
-                  </button>
-                </section>
-              </div>
-            </div>
-          </>
+        {devices.length > 1 && (
+          <Picker devices={devices} chosen={id} live={stream.freshness === 'current'} select={select} />
         )}
-        {settings && device && (
-          <DeviceSettings
-            device={device}
+        {!device && tab !== 'settings' && (
+          <NoDevice stream={stream} control={control} connect={() => setShowXiaomi(true)} />
+        )}
+        {panel && tab === 'control' && (
+          <Control panel={panel} role={role} refresh={{ disabled: !control || operation.busy, run: refresh }} />
+        )}
+        {device && tab === 'schedules' && <Schedules key={device.id} device={device} control={control} />}
+        {tab === 'settings' && (
+          <Settings
+            key={id}
+            panel={panel}
             devices={devices}
             control={control}
             busy={operation.busy}
-            close={() => setSettings(false)}
+            add={() => setShowXiaomi(true)}
             reconnect={() => setShowXiaomi(true)}
             edit={() => setEnroll(device)}
-            remove={() =>
-              void perform(
-                device.name,
-                async () => {
-                  await api('/devices/' + id, none, 'DELETE');
-                  setSettings(false);
-                  reload();
-                },
-                () => ({ message: 'המטהר הוסר מ־HomeHub.', tone: 'success' }),
-              )
-            }
+            remove={remove}
           />
         )}
         {control && showXiaomi && (
@@ -245,6 +216,7 @@ export function App() {
             }}
             imported={deviceId => {
               if (deviceId) select(deviceId);
+              setTab('control');
               reload();
             }}
           />
@@ -255,6 +227,7 @@ export function App() {
             close={() => setEnroll(undefined)}
             saved={id => {
               select(id);
+              setTab('control');
               setEnroll(undefined);
               setFeedback({ tone: 'success' });
               operation.setNotice('המטהר נוסף לאחר קריאה מאומתת.');
@@ -262,9 +235,8 @@ export function App() {
             }}
           />
         )}
-        <footer>שליטה מקומית · הנתונים נקראים מהמטהר</footer>
       </main>
-      <NoticeStack dialog={Boolean(settings && device)}>
+      <NoticeStack>
         <FloatingNotice kind="warning" message={device && freshnessWarning(stream)} />
         <FloatingNotice
           message={operation.busy ? pendingMessage : operation.notice}
@@ -277,28 +249,75 @@ export function App() {
   );
 }
 
+/** The purifiers of the house, each with the reading of its room. */
+function Picker({
+  devices,
+  chosen,
+  live,
+  select,
+}: {
+  devices: Device[];
+  chosen: string | undefined;
+  live: boolean;
+  select: (id: string) => void;
+}) {
+  return (
+    <div className="picker" role="group" aria-label="בחירת מטהר">
+      {devices.map(({ id, name, room, availability: reached, values }) => {
+        const quality = qualityOf(values, live && reached === 'online');
+        return (
+          <button
+            key={id}
+            type="button"
+            className="air"
+            data-air-quality={quality}
+            aria-pressed={id === chosen}
+            onClick={() => select(id)}
+          >
+            <Purifier />
+            <span>
+              <bdi>{name}</bdi>
+              <small>
+                {room && room !== name && <bdi>{room} · </bdi>}
+                {reached === 'online' ? qualityLabels[quality] : availability[reached]}
+              </small>
+            </span>
+            <strong dir="ltr">{typeof values.pm25 === 'number' ? values.pm25 : '—'}</strong>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function NoDevice({
   stream,
   control,
-  setShowXiaomi,
+  connect,
 }: {
   stream: Reading<{ devices: Device[]; selection: string | null }>;
   control: boolean;
-  setShowXiaomi: Dispatch<SetStateAction<boolean>>;
+  connect: () => void;
 }) {
+  const { freshness } = stream;
   return (
-    <section className="panel empty">
+    <section className="panel no-device">
+      <Purifier />
       <h2>
-        {stream.freshness === 'loading'
+        {freshness === 'loading'
           ? 'טוען את רשימת המטהרים…'
-          : stream.freshness === 'current'
+          : freshness === 'current'
             ? 'אין מטהרים ברשימה'
             : 'לא ניתן לקרוא את רשימת המטהרים'}
       </h2>
-      {stream.freshness === 'current' && (
+      {freshness === 'current' && (
         <>
           <p>יש לחבר מטהר שכבר מופיע באפליקציית Xiaomi Home.</p>
-          {control && <button onClick={() => setShowXiaomi(true)}>חיבור מטהר</button>}
+          {control && (
+            <button className="primary" onClick={connect}>
+              הוספת מטהר
+            </button>
+          )}
         </>
       )}
     </section>

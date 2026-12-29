@@ -200,8 +200,8 @@ test('React, CSS and shared component edits refresh AirCare with local state int
     page.waitForEvent('websocket', { predicate: socket => socket.url().includes('token=') }),
     navigate(page, app.origin),
   ]);
-  await page.getByRole('button', { name: 'ניהול חיבור המטהר' }).click();
-  await page.getByRole('button', { name: 'עדכון חיבור מחשבון Xiaomi' }).click();
+  await page.getByRole('button', { name: 'הגדרות', exact: true }).click();
+  await page.getByRole('button', { name: 'עדכון מחשבון Xiaomi' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.waitFor();
   await page.evaluate(() => {
@@ -214,7 +214,7 @@ test('React, CSS and shared component edits refresh AirCare with local state int
   }
   const appFile = join(source, 'app.tsx');
   const appCode = await readFile(appFile, 'utf8');
-  const update = appCode.replace('שליטה מקומית · הנתונים נקראים מהמטהר', 'בדיקת רענון');
+  const update = appCode.replace('title="מטהר אוויר"', 'title="בדיקת רענון"');
   assert.notEqual(update, appCode);
   await replace(appFile, update);
   await page.getByText('בדיקת רענון').waitFor();
@@ -236,6 +236,6 @@ test('React, CSS and shared component edits refresh AirCare with local state int
   await page.locator('vite-error-overlay').waitFor({ state: 'attached' });
   await replace(appFile, update.replace('בדיקת רענון', 'רענון שוחזר'));
   await page.locator('vite-error-overlay').waitFor({ state: 'detached' });
-  await page.getByRole('button', { name: 'ניהול חיבור המטהר' }).waitFor();
+  await page.getByText('רענון שוחזר').waitFor();
   assert.ok((await page.request.get(app.origin + '/api/devices', { timeout: browserTimeout })).ok());
 });
