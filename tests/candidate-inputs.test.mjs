@@ -2,7 +2,8 @@
 // installer. A source file that falls outside its path filter can ship unbuilt.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { basename, dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -167,4 +168,37 @@ test('every tracked top-level entry has been classified', t => {
     ),
   ].filter(entry => !shipped.has(entry) && !separate.has(entry));
   assert.deepEqual(unknown, [], 'Decide whether these entries change the installer and update windows-candidate.yml');
+});
+
+/** The files that one entry loads when it starts, through every relative import. */
+function loadedBy(entry) {
+  const seen = new Set();
+  const visit = file => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    for (const [, name] of readFileSync(file, 'utf8').matchAll(
+      /^(?:(?:import|export)\s(?!\s*type\b)[^;]*?\bfrom\s+|import\s+)'(\.[^']+)'/gm,
+    )) {
+      const target = join(dirname(file), name);
+      assert.ok(existsSync(target), `${relative(root, file)} loads ${name}`);
+      visit(target);
+    }
+  };
+  visit(join(root, entry));
+  return [...seen].map(file => relative(root, file).replaceAll('\\', '/'));
+}
+
+// The package of an application is one flat folder. A module that a source file loads from
+// another folder has to be copied by name, or the installed service ends as it starts.
+test('the home page and camera packages hold every module that their services load', () => {
+  const build = readFileSync(join(root, 'scripts/Build.ps1'), 'utf8');
+  for (const [component, entry, whole] of [
+    ['hub', 'hub/server.mts', /^$/],
+    ['camera', 'apps/camera/server.mts', /^apps\/camera\/(?:public\/)?[^/]+$/],
+  ]) {
+    const steps = build.slice(build.indexOf(`            '${component}' {`)).split(/\n {12}\}/)[0];
+    const copied = new Set([...steps.matchAll(/[\w.-]+\.(?:mts|js)(?=")/g)].map(match => match[0]));
+    const missing = loadedBy(entry).filter(file => !whole.test(file) && !copied.has(basename(file)));
+    assert.deepEqual(missing, [], component + ' package');
+  }
 });

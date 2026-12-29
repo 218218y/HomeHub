@@ -16,7 +16,7 @@ function CompareSource([string]$Revision) {
   foreach ($path in $paths + $untracked) {
     switch -Regex ($path) {
         '^apps/([a-z][a-z0-9-]*)/' { if ($Matches[1] -cin $order) { $null = $selected.Add($Matches[1]) } }
-        '^apps/camera/(public/(archive-[a-z-]+|bounded-json|camera-(inventory|http)|fullscreen|layout-preference|mse-player|live-session|live-talk|live-recording|playback-controls|recording-[a-z]+|talk-capture|live-quality-preference|video-zoom)\.js|web/(archive-[a-z-]+|mounted-view|live-quality|movement-pad|popover-menu|recording-(controls|transport)|talk-controls)\.tsx)$' { $null = $selected.Add('hub'); $null = $selected.Add('platform') }
+        '^apps/camera/(public/(archive-[a-z-]+|bounded-json|camera-(inventory|http)|fullscreen|layout-preference|mse-player|live-session|live-talk|live-recording|playback-controls|recording-[a-z]+|talk-[a-z]+|live-quality-preference|video-zoom)\.js|web/(archive-[a-z-]+|mounted-view|live-quality|movement-pad|popover-menu|recording-(controls|transport)|talk-controls)\.tsx)$' { $null = $selected.Add('hub'); $null = $selected.Add('platform') }
         '^shared/ui/camera-archive\.css$' { foreach ($id in 'hub','camera','platform') { $null = $selected.Add($id) } }
         '^apps/camera/build/(config-check/|internal/configprofile/|go\.(mod|sum)$|(?:Build-ConfigTool|Get-GoModuleDirectory)\.ps1$)' { $null = $selected.Add('platform') }
         '^shared/node/camera-persistence\.mts$' { $null = $selected.Add('platform') }
@@ -34,7 +34,7 @@ function CompareSource([string]$Revision) {
             $null = $selected.Add('platform')
         }
         '^(hub/(frontend/|build-gateway\.mts$|tsconfig\.json$)|shared/ui/)' { $null = $selected.Add('platform') }
-        '^(hub/|platform/(rpc|upstream-websocket)\.mts$|shared/(ui|node)/|shared/licenses/Heebo-)' { $null = $selected.Add('hub') }
+        '^(hub/|platform/(record|rpc|upstream-websocket)\.mts$|shared/(ui|node)/|shared/licenses/Heebo-)' { $null = $selected.Add('hub') }
         '^(cloud-web/|config/(cloud-web|cloud-deploy|lan-cloud|lan-tailnet|gateways)\.example\.json$|scripts/(build-cloud-web|deploy-cloud-web|cloud-web-artifact|configure-cloud-lan|configure-tailnet|tailnet-setup|gateway-config|error-code)\.mts$|scripts/tailnet-setup\.mjs$|scripts/(?:Deploy-CloudWeb|Setup-CloudLocal)\.ps1$|scripts/(?:Build-CloudWeb|Deploy-CloudWeb|Configure-CloudLan|Configure-Tailnet|Setup-Tailnet|Setup-CloudLocal)\.bat$|tests/gateway(?:-listeners)?\.test\.mjs$)' { $null = $selected.Add('platform') }
         '^(package(-lock)?\.json|tsconfig\.(base|web)\.json|scripts/(Build-Dependencies\.ps1|dev/dependencies\.mts))$' {
             foreach ($id in $order) { $null = $selected.Add($id) }

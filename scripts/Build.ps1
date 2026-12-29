@@ -110,7 +110,7 @@ foreach ($id in $components) {
                 Set-Content -LiteralPath (Join-Path $bundle 'node-version.txt') -Value $nodeVersion -Encoding ASCII
             }
             'hub' {
-                Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/server.mts","$root/hub/shortcut-http.mts","$root/platform/rpc.mts" -Destination $bundle
+                Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/server.mts","$root/hub/shortcut-http.mts","$root/platform/rpc.mts","$root/platform/record.mts" -Destination $bundle
                 Copy-Item -LiteralPath "$root/platform/upstream-websocket.mts" -Destination "$bundle/stream-relay.mts"
                 Copy-Item -LiteralPath "$root/apps/camera/public/camera-inventory.js","$root/apps/camera/public/camera-http.js","$root/shared/ui/bounded-json.js" -Destination $bundle
                 $frontend = New-Item -ItemType Directory -Path "$bundle/frontend"

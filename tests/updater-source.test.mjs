@@ -592,6 +592,7 @@ foreach ($scenario in $cases) {
       changed('shared/node/request-log.mts', ['platform', 'hub', 'camera'], 'export {};'),
       changed('shared/node/atomic-json.mts', ['platform', 'hub', 'camera'], 'export {};'),
       changed('platform/rpc.mts', ['platform', 'hub'], 'export {};'),
+      changed('platform/record.mts', ['platform', 'hub'], 'export {};'),
       changed('hub/build-gateway.mts', ['platform', 'hub'], 'export {};'),
       ...[
         'react/HomeShortcuts.tsx',
@@ -711,6 +712,7 @@ writeFileSync(join(target, 'release.json'), JSON.stringify({ mode }));
       'hub/server.mts',
       'hub/shortcut-http.mts',
       'platform/rpc.mts',
+      'platform/record.mts',
       'platform/upstream-websocket.mts',
       ...['camera-inventory.js', 'camera-http.js', 'talk-capture.js'].map(name => 'apps/camera/public/' + name),
       ...[
