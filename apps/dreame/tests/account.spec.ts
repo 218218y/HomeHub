@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { emptySnapshot } from '../packages/api-contracts';
-import { mockBridge } from './support/dreame-page';
+import { mockBridge, serveMount } from './support/dreame-page';
 
 for (const [name, reply] of [
   ['the gateway cannot be asked', { status: 503, json: {} }],
@@ -32,6 +32,7 @@ for (const [name, reply] of [
         },
       }),
     );
+    await serveMount(page);
     await page.goto('/apps/dreame/');
     await expect(page.locator('.map-warning[data-note="true"]')).toBeVisible();
     expect(writes).toEqual([]);

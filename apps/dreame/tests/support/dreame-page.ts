@@ -36,6 +36,12 @@ export async function mockBridge(page: Page, snapshot: Partial<Snapshot> = {}, e
   );
 }
 
+/** The gateway serves the application under this path, and takes the path off before it asks for a file. */
+export const serveMount = (page: Page) =>
+  page.route('**/apps/dreame/assets/**', route =>
+    route.continue({ url: route.request().url().replace('/apps/dreame/', '/') }),
+  );
+
 /** Where a person opens the application: its own address, or the cloud site, which frames it. */
 export const sites = {
   'on the home computer': async (page: Page) => {

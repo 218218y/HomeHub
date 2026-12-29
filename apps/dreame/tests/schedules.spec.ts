@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { demoMaps } from '../apps/web/src/demo';
 import { emptySnapshot } from '../packages/api-contracts';
-import { device, expandRobotSettings, mockBridge } from './support/dreame-page';
+import { device, expandRobotSettings, mockBridge, serveMount } from './support/dreame-page';
 
 for (const mount of ['', '/apps/dreame'])
   test(
@@ -85,11 +85,13 @@ for (const mount of ['', '/apps/dreame'])
         return route.fulfill({ json: { id: body.id, status: 'verified' } });
       });
       // An unmarked mounted page asks the gateway which role the account has.
-      if (mount)
+      if (mount) {
+        await serveMount(page);
         await page.route(
           url => url.pathname === '/api/v1/status',
           route => route.fulfill({ json: { role: 'control' } }),
         );
+      }
       await page.route('**/api/v1/obstacles', route =>
         route.fulfill({ json: [{ id: 'server-selected-id', pet: false }] }),
       );

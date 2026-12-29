@@ -14,7 +14,9 @@ export default defineConfig({
     launchOptions: process.env.DREAME_TEST_BROWSER ? { executablePath: process.env.DREAME_TEST_BROWSER } : undefined,
   },
   webServer: {
-    command: 'npm run dev -- --port 4173',
+    // The built page, as it is installed. The development server sends hundreds of separate modules to every page
+    // that a test opens, which took a busy computer longer than a test waits.
+    command: 'vite build && vite preview --port 4173',
     url: 'http://127.0.0.1:4173',
     reuseExistingServer: !process.env.CI && process.env.HOMEHUB_DREAME_ISOLATED_TEST !== '1',
   },
