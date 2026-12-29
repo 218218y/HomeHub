@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
+import { viewRepeat } from '../../platform/cluster/dreame-run-view.mts';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { aircareScheduleMinute } from '../../platform/cluster/aircare-schedules.mts';
-import { viewRepeat } from '../../platform/cluster/dreame-history-run.mts';
 import { DreameReplica, reconcileDreame } from '../../platform/cluster/dreame-replica.mts';
 import { dreameScope } from '../../platform/cluster/dreame-sync.mts';
 import { confirmEvery, confirmProjection, localFingerprint } from '../../platform/cluster/local-change.mts';
@@ -89,6 +89,33 @@ test('a proven copy keeps a fresh stamp without a request, and only its own home
   assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), saved);
   assert.equal(await confirmProjection(file, 'home', 9000), true);
   assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), { ...saved, readAt: 9000 });
+});
+
+test('a repeated bell costs one read, and a computer that slept proves nothing until it asks again', async t => {
+  const pass = clock(t);
+  const gate = new SyncGate();
+  let woken = 0;
+  let reads = 0;
+  gate.onWake(() => woken++);
+  gate.setTrust(150_000);
+  gate.observe(heads());
+  const read = () => gate.read('climate', async () => void reads++);
+  await read();
+  for (let count = 0; count < 20; count++) gate.ring('climate');
+  assert.equal(woken, 20, 'the loop decides how soon to turn; the gate only says that something changed');
+  while (gate.due('climate')) await read();
+  assert.equal(reads, 2);
+  // The computer sleeps for an hour. The connection of the bell still looks open to it.
+  pass(3_600_000);
+  assert.equal(gate.known, false);
+  assert.equal(gate.current('climate'), false, 'a copy from before the sleep is not called current');
+  assert.equal(gate.due('climate'), true);
+  await read();
+  assert.equal(gate.current('climate'), false, 'a read alone does not prove that the heads are known');
+  gate.observe(heads({ climate: 'climate-2' }));
+  assert.equal(gate.due('climate'), true, 'what another computer changed meanwhile is read');
+  await read();
+  assert.equal(gate.current('climate'), true);
 });
 
 // Each application refuses data older than its own limit. A slower refresh here once made Dreame

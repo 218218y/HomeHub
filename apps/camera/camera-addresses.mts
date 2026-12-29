@@ -1,5 +1,4 @@
 import { addressKey, addressOverrides, privateAddress, type CameraSource } from './camera-persistence.mts';
-export { addressKey, privateAddress } from './camera-persistence.mts';
 import { readSettings, serialSettings, writeSettings } from './settings-file.mts';
 
 // A lens as the validated YAML inventory describes it.

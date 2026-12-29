@@ -6,10 +6,16 @@ import { createServer } from 'node:http';
 import { request } from 'node:https';
 import { join } from 'node:path';
 import test from 'node:test';
-import { gatewayAccess, gatewaySettings } from '../platform/gateway-access.mts';
+import { gatewayAccess } from '../platform/gateway-access.mts';
 import { loadFailureReason } from '../platform/gateway-host.mts';
 import { gatewayConfiguration, gatewayListeners, readGatewayConfiguration } from '../platform/gateway-listeners.mts';
-import { gatewayBinding, gatewayFailure, gatewayPath, verifyGatewayInterface } from '../platform/gateway-network.mts';
+import {
+  gatewayBinding,
+  gatewayFailure,
+  gatewayPath,
+  verifyGatewayInterface,
+  gatewaySettings,
+} from '../platform/gateway-network.mts';
 import { listenGateway } from '../platform/gateway.mts';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';

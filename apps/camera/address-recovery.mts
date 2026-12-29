@@ -1,11 +1,5 @@
-import {
-  addressKey,
-  replacementSource,
-  type ConfiguredSource,
-  type ReadStreams,
-  type UpdateStream,
-} from './camera-addresses.mts';
-import { addressJournal, type CameraSource } from './camera-persistence.mts';
+import { replacementSource, type ConfiguredSource, type ReadStreams, type UpdateStream } from './camera-addresses.mts';
+import { addressJournal, type CameraSource, addressKey } from './camera-persistence.mts';
 import { readSettings, serialSettings, writeSettings } from './settings-file.mts';
 
 type Records = ReturnType<typeof addressJournal>;

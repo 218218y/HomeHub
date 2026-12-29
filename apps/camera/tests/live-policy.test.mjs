@@ -1,14 +1,7 @@
 import test from 'node:test';
+import { savedDualView, savedLiveEngine, savedStreamPolicy } from '../public/layout-preference.js';
 import assert from 'node:assert/strict';
-import {
-  exclusiveLens,
-  liveEngine,
-  recoverNative,
-  savedDualView,
-  savedLiveEngine,
-  savedStreamPolicy,
-  suspendLive,
-} from '../public/live-policy.js';
+import { exclusiveLens, liveEngine, recoverNative, suspendLive } from '../public/live-policy.js';
 
 const camera = { preference: 'go2rtc', control: false, supported: true, go2rtcAvailable: true };
 test('enlargement does not request a new engine; only the explicit control or grid preference does', () => {

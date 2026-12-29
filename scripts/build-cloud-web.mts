@@ -15,7 +15,6 @@ import {
   verifyCloudArtifact,
 } from './cloud-web-artifact.mts';
 import type { CloudReceipt, CloudSite, GatewayPath, Gateways } from './cloud-web-artifact.mts';
-export { gatewayPaths, publicFiles } from './cloud-web-artifact.mts';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const plain = (value: unknown): value is Record<string, Unchecked> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);

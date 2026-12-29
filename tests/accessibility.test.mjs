@@ -60,9 +60,35 @@ async function hiddenStops(page) {
   return { stops, hidden };
 }
 
-test('Every screen can be read by a screen reader and used from the keyboard', { timeout: 420000 }, async t => {
+/** The words and controls that cannot be reached without scrolling the page sideways, or that are cut. */
+function outside() {
+  const width = document.documentElement.clientWidth;
+  const found = [];
+  const scrolls = element => {
+    for (let parent = element.parentElement; parent; parent = parent.parentElement)
+      if (/auto|scroll/.test(getComputedStyle(parent).overflowX) && parent.scrollWidth > parent.clientWidth + 1)
+        return true;
+    return false;
+  };
+  if (document.documentElement.scrollWidth > width + 1) found.push('the page scrolls sideways');
+  for (const element of document.querySelectorAll('body *')) {
+    if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const { left, right, width: wide, height } = element.getBoundingClientRect();
+    // Text for a screen reader alone is kept in a dot.
+    if (wide < 10 || height < 10) continue;
+    const words = [...element.childNodes].some(node => node.nodeType === 3 && node.data.trim());
+    if (!words && !element.matches('button, input, select, a')) continue;
+    const name = element.tagName.toLowerCase() + ' ' + element.textContent.trim().slice(0, 40);
+    const { overflowX, textOverflow } = getComputedStyle(element);
+    if ((left < -1 || right > width + 1) && !scrolls(element)) found.push(name + ' is outside the screen');
+    if (/hidden|clip/.test(overflowX) && textOverflow !== 'ellipsis' && element.scrollWidth > element.clientWidth + 2)
+      found.push(name + ' is cut');
+  }
+  return found;
+}
+
+async function start(t) {
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
-  const axe = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
   const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
   t.after(() => browser.close());
   const ids = [...new Set(screens.map(([id]) => id))];
@@ -70,6 +96,57 @@ test('Every screen can be read by a screen reader and used from the keyboard', {
     const server = await startComponent(components[id], ids);
     t.after(() => server.close());
   }
+  return browser;
+}
+
+test('Every screen fits a narrow window and enlarged text without scrolling sideways', { timeout: 240000 }, async t => {
+  const browser = await start(t);
+  for (const [id, path, , , , seed = {}] of screens)
+    for (const [width, size] of [
+      [320, '100%'],
+      [phone.width, '150%'],
+    ])
+      await t.test(`${id}${path} ${width}px, text ${size}`, async t => {
+        const page = await browser.newPage({ viewport: { width, height: 700 }, reducedMotion: 'reduce' });
+        t.after(() => page.close());
+        await page.addInitScript(
+          ([values, fontSize]) => {
+            for (const [name, value] of Object.entries(values)) localStorage.setItem(name, value);
+            document.addEventListener('DOMContentLoaded', () => {
+              document.documentElement.style.fontSize = fontSize;
+            });
+          },
+          [seed, size],
+        );
+        const show = async () => {
+          await page.goto('about:blank');
+          await page.goto(components[id].origin + path);
+          await page
+            .locator(readiness[id + path])
+            .first()
+            .waitFor({ timeout: 15000 });
+          await page.waitForTimeout(250);
+        };
+        await show();
+        const found = await page.evaluate(outside);
+        const openers = views[id + path];
+        const count = openers ? await page.locator(openers).count() : 0;
+        for (let index = 0; index < count; index++) {
+          await show();
+          const opener = page.locator(openers).nth(index);
+          if (!(await opener.isVisible()) || !(await opener.isEnabled())) continue;
+          const name = await opener.evaluate(item => item.getAttribute('aria-label') || item.textContent.trim());
+          await opener.click({ timeout: 3000 });
+          await page.waitForTimeout(350);
+          found.push(...(await page.evaluate(outside)).map(line => `after opening ${name}: ${line}`));
+        }
+        assert.deepEqual(found, []);
+      });
+});
+
+test('Every screen can be read by a screen reader and used from the keyboard', { timeout: 420000 }, async t => {
+  const axe = await readFile(createRequire(import.meta.url).resolve('axe-core/axe.min.js'), 'utf8');
+  const browser = await start(t);
 
   for (const [id, path, key, , , seed = {}] of screens)
     for (const [theme, viewport, thorough] of [

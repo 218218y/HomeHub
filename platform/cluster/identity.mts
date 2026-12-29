@@ -4,7 +4,6 @@ import { dirname, join } from 'node:path';
 import { isUuid, jsonObject } from './control-plane.mts';
 
 import { protect } from '../dpapi.mts';
-export { protect } from '../dpapi.mts';
 
 export function labProfilePath(profile: string) {
   if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(profile) || !process.env.LOCALAPPDATA)

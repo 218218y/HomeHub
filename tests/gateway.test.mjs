@@ -6,12 +6,12 @@ import { request } from 'node:https';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { gatewayAccess, gatewaySettings, sessionCookie } from '../platform/gateway-access.mts';
+import { gatewayAccess, sessionCookie } from '../platform/gateway-access.mts';
 import { cloudOrigins, cloudFramePolicy, isCameraCard } from '../platform/cloud-origin.mts';
 import { withoutManifest } from '../platform/gateway-proxy.mts';
 import { listenGateway } from '../platform/gateway.mts';
 import { appPolicy } from '../platform/gateway-policy.mts';
-import { gatewayBinding } from '../platform/gateway-network.mts';
+import { gatewayBinding, gatewaySettings } from '../platform/gateway-network.mts';
 import { testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
 

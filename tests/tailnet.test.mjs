@@ -9,10 +9,10 @@ import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import test from 'node:test';
-import { gatewayAccess, gatewaySettings, gatewayTls, publishTailnetCertificate } from '../platform/gateway-access.mts';
+import { gatewayAccess, gatewayTls, publishTailnetCertificate } from '../platform/gateway-access.mts';
 import { gatewayHost } from '../platform/gateway-host.mts';
 import { listenGateway } from '../platform/gateway.mts';
-import { gatewayBinding } from '../platform/gateway-network.mts';
+import { gatewayBinding, gatewaySettings } from '../platform/gateway-network.mts';
 import { issueTestCertificateChain, testCertificate } from './tls-fixture.mjs';
 import { testWorkspace } from './workspace.mjs';
 

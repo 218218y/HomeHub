@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { codeDir, exists } from './paths.mts';
-import { isBackupManifest } from './backup-contract.mts';
+import { isBackupManifest, transferComponents } from './backup-contract.mts';
 import type { BackupManifest } from './backup-contract.mts';
 import type { BackupTools, Installed } from './backup-store.mts';
 import type { ComponentId, Registry } from './runtime-contract.mts';
@@ -34,7 +34,7 @@ import { event } from './events.mts';
 import { rejected } from './operation-coordinator.mts';
 import { dataMigrations } from './data-migrations.mts';
 import { migrationPlan } from './data-schema.mts';
-import { transferComponents, prepareTransferData, validateLocalCameraAuthorization } from './transfer-data.mts';
+import { prepareTransferData, validateLocalCameraAuthorization } from './transfer-data.mts';
 
 export async function restoreBackup(
   registry: Registry,

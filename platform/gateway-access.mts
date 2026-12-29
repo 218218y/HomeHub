@@ -6,7 +6,6 @@ import { createSecureContext, rootCertificates } from 'node:tls';
 import { optional, write } from './paths.mts';
 import { isRecord } from './record.mts';
 import { isTailnetHostname } from './gateway-network.mts';
-export { gatewaySettings } from './gateway-network.mts';
 import { lanApps } from './gateway-policy.mts';
 import { deviceName } from './gateway-device.mts';
 

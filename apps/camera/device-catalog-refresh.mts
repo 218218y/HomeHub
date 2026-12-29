@@ -2,6 +2,7 @@
 // a live read borrows the session that is already streaming. At most one live
 // read runs at a time, and `reading(session)` lets other commands stay out of it.
 import type { addressRecovery } from './address-recovery.mts';
+import { addressKey } from './camera-persistence.mts';
 import type { archiveQueue } from './archive-queue.mts';
 
 import type { backgroundConnectionRecovery } from './connection-recovery.mts';
@@ -9,7 +10,7 @@ import { cameraInventory, type CameraTarget, type Inventory } from './device-inv
 import { DeviceError } from './device-protocol.mts';
 import type { ViewingSession } from './device-session.mts';
 import { runTool } from './device-tool.mts';
-import { addressKey, type EngineStreams } from './camera-addresses.mts';
+import type { EngineStreams } from './camera-addresses.mts';
 import type { idleCatalog } from './idle-catalog.mts';
 import type { liveRecordings } from './live-recording.mts';
 import type { RecordingIndex } from './recording-catalog.mts';

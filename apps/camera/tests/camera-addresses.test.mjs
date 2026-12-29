@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
+import { addressKey } from '../camera-persistence.mts';
 import { mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import {
-  addressKey,
   applyCameraAddress,
   CameraAddressRollbackError,
   cameraAddresses,

@@ -11,7 +11,6 @@ import { readJsonRecord } from './camera-data-contract.mts';
 
 import { transferComponents } from './backup-contract.mts';
 import { isRecord } from './record.mts';
-export { transferComponents } from './backup-contract.mts';
 const localName = 'camera-xiaomi.dpapi';
 const portableName = 'camera-xiaomi.transfer';
 const maximum = 1024 * 1024;

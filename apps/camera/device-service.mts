@@ -1,5 +1,6 @@
 // The camera service of this computer: joins who holds each camera, its address, its sessions, recordings and routes.
 import { createHash } from 'node:crypto';
+import { addressKey } from './camera-persistence.mts';
 import type { OutgoingHttpHeaders } from 'node:http';
 import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -8,7 +9,7 @@ import { addressConflicts } from './address-conflicts.mts';
 import { classifyAddressRecovery } from './address-recovery.mts';
 import { archiveFiles } from './archive-files.mts';
 import { archiveQueue } from './archive-queue.mts';
-import { addressKey, type UpdateStream } from './camera-addresses.mts';
+import type { UpdateStream } from './camera-addresses.mts';
 import { createCameraEvents } from './camera-events.mts';
 import { cameraPowerState } from './camera-power-state.mts';
 import { createCameraPower, hasLiveQuality } from './camera-power.mts';

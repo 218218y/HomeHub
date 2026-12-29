@@ -86,7 +86,7 @@ test('Cloud dist rejects unrelated files and concurrent builders without deletin
 test('Cloud deployment validates account project and production domain, uploads only isolated public assets and fails closed', async t => {
   const { deployCloudWeb, deploySettings, productionBranch, snapshotPublicFiles, wranglerArgs } =
     await import('../scripts/deploy-cloud-web.mts');
-  const { publicFiles } = await import('../scripts/build-cloud-web.mts');
+  const { publicFiles } = await import('../scripts/cloud-web-artifact.mts');
   const folder = await testWorkspace(t, 'cloud-deploy');
   const configPath = join(folder, 'cloud.json'),
     deployConfigPath = join(folder, 'deploy.json');

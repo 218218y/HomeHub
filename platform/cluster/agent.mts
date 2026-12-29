@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { protect } from '../dpapi.mts';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import { optional, write } from '../paths.mts';
 import { clientKey, ControlPlane, isUuid, jsonObject, projectOrigin } from './control-plane.mts';
-import { protect, readNodeIdentity } from './identity.mts';
+import { readNodeIdentity } from './identity.mts';
 import { AuthRejected, NodeAuth, refreshCredential } from './node-auth.mts';
 import { shadowSnapshot } from './shadow-snapshot.mts';
 import type { ShadowRevisions } from './shadow-snapshot.mts';

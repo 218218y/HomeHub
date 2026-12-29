@@ -31,10 +31,7 @@ import type { LocalAuthority } from './dreame-run-store.mts';
 import { RunSubmission } from './dreame-run-submission.mts';
 import { RunView } from './dreame-run-view.mts';
 
-export { dreameRunEndpoint } from './dreame-run-endpoint.mts';
-export { dreameRunAccess } from './dreame-run-protocol.mts';
 export type { HistoryTransition, RunAccess } from './dreame-run-protocol.mts';
-export { viewRepeat } from './dreame-run-view.mts';
 
 export class DreameHistoryWorker {
   readonly #state = new RunState();

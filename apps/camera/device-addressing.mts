@@ -1,12 +1,7 @@
 // The address of each camera: the saved one, the one the engine uses, and a lookup when nothing answers.
 // A change of the engine's streams is journalled, and settled here after an interruption.
-import {
-  addressKey,
-  applyCameraAddress,
-  cameraAddresses,
-  privateAddress,
-  type UpdateStream,
-} from './camera-addresses.mts';
+import { applyCameraAddress, cameraAddresses, type UpdateStream } from './camera-addresses.mts';
+import { addressKey, privateAddress } from './camera-persistence.mts';
 import { addressRecovery, reconcileAddress } from './address-recovery.mts';
 import { addressLookupGate } from './connection-recovery.mts';
 import type { RememberError } from './device-failures.mts';

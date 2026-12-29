@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs';
+import { dreameRunEndpoint } from './cluster/dreame-run-endpoint.mts';
 import { userInfo } from 'node:os';
 import { basename, join } from 'node:path';
 import {
@@ -71,7 +72,7 @@ import { beginTransaction, endTransaction, init, metadata, readTransaction, stat
 import { ShadowAgent } from './cluster/agent.mts';
 import { DreameReplica, dreameReplicaEndpoint } from './cluster/dreame-replica.mts';
 import { DreameCloudPilot } from './cluster/dreame-cloud-pilot.mts';
-import { DreameHistoryWorker, dreameRunEndpoint } from './cluster/dreame-history-run.mts';
+import { DreameHistoryWorker } from './cluster/dreame-history-run.mts';
 import { applicationTasks } from './cluster/application-tasks.mts';
 
 import { componentPort, componentSpec } from './runtime-contract.mts';

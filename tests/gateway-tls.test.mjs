@@ -1,5 +1,6 @@
 // The certificates of a listener: loading, renewal and what stays closed without them.
 import assert from 'node:assert/strict';
+import { gatewaySettings } from '../platform/gateway-network.mts';
 import { X509Certificate } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
@@ -7,13 +8,7 @@ import { connect } from 'node:tls';
 import { promises as fs } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import {
-  gatewayAccess,
-  gatewaySettings,
-  gatewayTls,
-  acmePemDirectory,
-  validateAcmeChain,
-} from '../platform/gateway-access.mts';
+import { gatewayAccess, gatewayTls, acmePemDirectory, validateAcmeChain } from '../platform/gateway-access.mts';
 import { gatewayHost } from '../platform/gateway-host.mts';
 import { listenGateway } from '../platform/gateway.mts';
 import { issueTestCertificateChain, testCertificate } from './tls-fixture.mjs';
