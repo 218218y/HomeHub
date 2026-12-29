@@ -182,6 +182,9 @@ pub(crate) async fn run_worker(
         }
         live.snapshot["freshness"]["capabilities"] = json!(robot.capabilities().is_some());
     });
+    if crate::drive::NavigationRecord::blocked(&app.data_dir, id) {
+        crate::drive::follow_navigation(app, robot.clone(), id, epoch, None);
+    }
     let version = maps::map_version(&robot);
     let mut worker = Worker {
         app,

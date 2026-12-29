@@ -33,6 +33,8 @@ const MAX_HOLD: Duration = Duration::from_secs(30);
 const MAX_REST: Duration = Duration::from_secs(25);
 // A robot at rest renews its lease this long before the end, so a new press finds time to move.
 const RENEW_BEFORE: Duration = Duration::from_secs(4);
+// A robot that moves renews it as late as it can, because it stands still for that moment.
+const RENEW_MOVING: Duration = Duration::from_secs(1);
 // Reserve time for the last direction request (1.5 s) and its stop (3 s).
 const STOP_RESERVE: Duration = Duration::from_secs(5);
 const MODEL: &str = "dreame.vacuum.r2253w";
@@ -152,10 +154,6 @@ pub(super) enum Request {
     Stop {
         lease: Uuid,
     },
-    CompleteNavigation {
-        device: Uuid,
-        command: Uuid,
-    },
     Recover {
         device: Uuid,
         docked_and_stopped: bool,
@@ -271,99 +269,69 @@ pub(super) struct Drive {
     active: Mutex<Option<Arc<Lease>>>,
     last: Mutex<Option<(Uuid, &'static str)>>,
     last_confirmed_stop: Mutex<Option<ConfirmedStop>>,
-    arrival: Mutex<Option<NavigationArrival>>,
+    navigation: Mutex<Option<Navigation>>,
 }
 
-pub(super) struct NavigationArrival {
+/// Where a robot was sent. After a restart of the engine it is no longer known.
+pub(super) struct Destination {
+    pub(super) map: String,
+    pub(super) point: [f64; 2],
+}
+
+/// A drive to a point, from the answer of the robot until it stands again.
+struct Navigation {
+    id: Uuid,
     device: Uuid,
     epoch: u64,
-    command: Uuid,
-    map: String,
-    revision: String,
-    target: [f64; 2],
-    accepted_at: u64,
-    expires: Instant,
-    outside: bool,
-    completed: bool,
-    near: Option<(u64, [f64; 2])>,
+    destination: Option<Destination>,
+    since: Instant,
+    started: bool,
+    rests: u8,
+    over: Option<(Instant, &'static str)>,
 }
 
-const ARRIVAL_RADIUS_MM: f64 = 180.;
-const STATIONARY_RADIUS_MM: f64 = 45.;
-const POSITION_MAX_AGE_MS: u64 = 4000;
+// The last frame of the map arrives a few seconds after the robot stopped.
+const ARRIVAL_RADIUS_MM: f64 = 350.;
+// A robot that did not set out by then stays where it is.
+const SET_OUT: Duration = Duration::from_secs(30);
 
-fn distance(a: [f64; 2], b: [f64; 2]) -> f64 {
-    (a[0] - b[0]).hypot(a[1] - b[1])
-}
-
-fn current_position(snapshot: &Value, map: &str, revision: &str) -> Option<(u64, [f64; 2])> {
-    if snapshot["navigationMap"].as_str() != Some(map)
-        || snapshot["live"]["id"].as_str() != Some(map)
-        || snapshot["connection"] != "online"
-        || snapshot["freshness"]["robot"] != "fresh"
-        || !snapshot["maps"].as_array()?.iter().any(|floor| {
-            floor["id"].as_str() == Some(map) && floor["revision"].as_str() == Some(revision)
-        })
-    {
-        return None;
-    }
-    let timestamp = snapshot["freshness"]["progressAt"].as_u64()?;
-    (crate::timestamp().abs_diff(timestamp) <= POSITION_MAX_AGE_MS).then_some(())?;
-    let pose = &snapshot["live"]["robot"];
-    Some((timestamp, [pose["x"].as_f64()?, pose["y"].as_f64()?]))
-}
-
-impl NavigationArrival {
-    pub(super) fn accepted(
-        device: Uuid,
-        epoch: u64,
-        command: Uuid,
-        map: String,
-        revision: String,
-        target: [f64; 2],
-        snapshot: &Value,
-    ) -> Self {
-        let outside = current_position(snapshot, &map, &revision)
-            .is_some_and(|(_, position)| distance(position, target) > ARRIVAL_RADIUS_MM);
+impl Navigation {
+    fn new(device: Uuid, epoch: u64, destination: Option<Destination>) -> Self {
         Self {
+            id: Uuid::new_v4(),
             device,
             epoch,
-            command,
-            map,
-            revision,
-            target,
-            outside,
-            completed: false,
-            accepted_at: crate::timestamp(),
-            expires: Instant::now() + Duration::from_secs(120),
-            near: None,
+            destination,
+            since: Instant::now(),
+            started: false,
+            rests: 0,
+            over: None,
         }
     }
 
-    fn observe(&mut self, sample: Option<(u64, [f64; 2])>, idle: bool) -> bool {
-        let Some((at, pose)) = sample.filter(|(at, _)| *at > self.accepted_at) else {
-            self.near = None;
-            return false;
-        };
-        if distance(pose, self.target) > ARRIVAL_RADIUS_MM {
-            self.outside = true;
-            self.near = None;
-            return false;
-        }
-        if !idle || !self.outside {
-            self.near = None;
-            return false;
-        }
-        if let Some((previous_at, previous_pose)) = self.near
-            && distance(pose, previous_pose) <= STATIONARY_RADIUS_MM
-        {
-            let elapsed = at.saturating_sub(previous_at);
-            if elapsed <= POSITION_MAX_AGE_MS {
-                return elapsed >= 600;
-            }
-        }
-        self.near = Some((at, pose));
-        false
+    /// Takes one report of the robot. `true`: it stands, and the drive is over. A robot that stands
+    /// sends no new position, so only what it says about its work can tell. At rest before it was
+    /// seen under way, it may still be about to set out.
+    fn observe(&mut self, at_rest: bool, now: Instant) -> bool {
+        self.started |= !at_rest;
+        let counts = at_rest && (self.started || now.duration_since(self.since) >= SET_OUT);
+        self.rests = if counts { self.rests + 1 } else { 0 };
+        self.rests >= 2
+    }
+
+    fn outcome(&self, live: &Value) -> &'static str {
+        let near = self.destination.as_ref().is_some_and(|destination| {
+            let pose = &live["robot"];
+            live["id"].as_str() == Some(&destination.map)
+                && pose["x"]
+                    .as_f64()
+                    .zip(pose["y"].as_f64())
+                    .is_some_and(|(x, y)| {
+                        let [to_x, to_y] = destination.point;
+                        (x - to_x).hypot(y - to_y) <= ARRIVAL_RADIUS_MM
+                    })
+        });
+        if near { "arrived" } else { "ended" }
     }
 }
 
@@ -451,37 +419,35 @@ impl NavigationRecord {
 }
 
 impl Drive {
-    // Map tracking is observational and scoped to the same robot/session.
-    pub(super) fn navigation_accepted(&self, arrival: NavigationArrival) {
-        *self.arrival.lock().intact() = Some(arrival);
-    }
-
     pub(super) fn forget_navigation(&self) {
-        *self.arrival.lock().intact() = None;
+        *self.navigation.lock().intact() = None;
     }
 
-    pub(super) fn tracking_pose(&self, device: Uuid, epoch: u64) -> bool {
-        if self
-            .arrival
-            .lock()
-            .intact()
-            .as_ref()
-            .is_some_and(|arrival| {
-                arrival.device == device
-                    && arrival.epoch == epoch
-                    && !arrival.completed
-                    && Instant::now() < arrival.expires
-            })
-        {
-            return true;
-        }
-        if self
-            .active
+    /// The robot is driven by hand now, also while it rests between two arrows.
+    pub(super) fn steered(&self, device: Uuid, epoch: u64) -> bool {
+        self.active
             .lock()
             .intact()
             .as_ref()
             .is_some_and(|lease| lease.device == device && lease.epoch == epoch)
-        {
+    }
+
+    /// The robot moves outside a cleaning, or has just stopped: its position is read often.
+    pub(super) fn tracking_pose(&self, device: Uuid, epoch: u64) -> bool {
+        const LAST_FRAMES: Duration = Duration::from_secs(6);
+        let navigation = self
+            .navigation
+            .lock()
+            .intact()
+            .as_ref()
+            .is_some_and(|navigation| {
+                navigation.device == device
+                    && navigation.epoch == epoch
+                    && navigation
+                        .over
+                        .is_none_or(|(at, _)| at.elapsed() < LAST_FRAMES)
+            });
+        if navigation || self.steered(device, epoch) {
             return true;
         }
         self.last_confirmed_stop
@@ -489,9 +455,7 @@ impl Drive {
             .intact()
             .as_ref()
             .is_some_and(|stop| {
-                stop.device == device
-                    && stop.epoch == epoch
-                    && stop.at.elapsed() < Duration::from_secs(6)
+                stop.device == device && stop.epoch == epoch && stop.at.elapsed() < LAST_FRAMES
             })
     }
 
@@ -500,12 +464,12 @@ impl Drive {
             active,
             last,
             last_confirmed_stop,
-            arrival,
+            navigation,
         } = self;
         active.is_poisoned()
             || last.is_poisoned()
             || last_confirmed_stop.is_poisoned()
-            || arrival.is_poisoned()
+            || navigation.is_poisoned()
             || stop_path(active)
                 .as_ref()
                 .is_some_and(|lease| lease.intent.is_poisoned())
@@ -616,10 +580,18 @@ pub(super) async fn status(State(app): State<App>) -> Api<Value> {
         });
     let navigation_pending =
         selected.is_some_and(|device| NavigationRecord::blocked(&app.data_dir, device));
+    let navigation = app
+        .drive
+        .navigation
+        .lock()
+        .intact()
+        .as_ref()
+        .filter(|navigation| Some(navigation.device) == selected)
+        .map(|navigation| navigation.over.map_or("moving", |(_, outcome)| outcome));
     Ok(Json(
         json!({ "available": available, "reverseAvailable": reverse_available, "stopUncertain": stop_uncertain && !active,
         "goToAvailable": go_to_available, "leaveDockAvailable": available, "navigationPending": navigation_pending,
-        "arrivalHandoff": true, "coordinatedSteering": available }),
+        "navigation": navigation, "coordinatedSteering": available }),
     ))
 }
 
@@ -629,11 +601,6 @@ pub(super) async fn command(
 ) -> Result<Json<Value>, IssueError> {
     match request {
         Request::Arm { device } => arm(app, device).await,
-        Request::CompleteNavigation { device, command } => {
-            complete_navigation(&app, device, command)
-                .await
-                .map_err(Into::into)
-        }
         Request::Recover {
             device,
             docked_and_stopped,
@@ -677,84 +644,137 @@ fn steer(
     renew: impl FnOnce(&Lease) -> bool,
 ) -> Result<Json<Value>, IssueError> {
     let active = app.drive.active.lock().intact();
-    active
-        .as_ref()
-        .filter(|current| current.id == lease && renew(current))
-        .ok_or(StatusCode::CONFLICT)?;
-    Ok(Json(json!({ "accepted": true })))
+    if let Some(current) = active.as_ref().filter(|current| current.id == lease) {
+        return Ok(Json(json!({ "accepted": renew(current) })));
+    }
+    // The page can send this just before it learns that the drive is over. That is no conflict.
+    let ended = stop_path(&app.drive.last).is_some_and(|(id, _)| id == lease);
+    if ended {
+        Ok(Json(json!({ "accepted": false })))
+    } else {
+        Err(StatusCode::CONFLICT.into())
+    }
 }
 
-async fn complete_navigation(app: &Bridge, device: Uuid, command: Uuid) -> Api<Value> {
-    let pending = || Ok(Json(json!({ "state": "pending" })));
+/// Follows a robot that was sent to a point until it says that it stands, and then lets other movements
+/// begin. The robot is asked directly: a report that was lost must not keep a standing robot blocked.
+/// Without a destination it was sent before this engine started, or before the robot was selected again.
+pub(super) fn follow_navigation(
+    app: &App,
+    robot: Arc<Robot>,
+    device: Uuid,
+    epoch: u64,
+    destination: Option<Destination>,
+) {
+    let navigation = Navigation::new(device, epoch, destination);
+    let (id, since) = (navigation.id, navigation.since);
+    *app.drive.navigation.lock().intact() = Some(navigation);
+    let app = app.clone();
+    tokio::spawn(async move {
+        let mut shutdown = app.shutdown.subscribe();
+        let mut resting = false;
+        loop {
+            let pause = match since.elapsed() {
+                _ if resting => Duration::from_millis(700),
+                age if age < Duration::from_secs(300) => Duration::from_secs(2),
+                _ => Duration::from_secs(15),
+            };
+            tokio::select! {
+                _ = shutdown.changed() => return,
+                _ = tokio::time::sleep(pause) => {}
+            }
+            if !followed(&app, id, epoch) {
+                return;
+            }
+            let stop = app.stop.subscribe();
+            let Some((_, at_rest)) = read_work(&app, &robot, epoch).await else {
+                resting = false;
+                continue;
+            };
+            resting = at_rest;
+            let over = {
+                let mut navigation = app.drive.navigation.lock().intact();
+                let Some(current) = navigation.as_mut().filter(|current| current.id == id) else {
+                    return;
+                };
+                current.observe(at_rest, Instant::now())
+            };
+            if over && navigation_over(&app, id, device, epoch, &stop) {
+                return;
+            }
+        }
+    });
+}
+
+fn followed(app: &Bridge, id: Uuid, epoch: u64) -> bool {
+    app.live.read().intact().epoch == epoch
+        && app
+            .drive
+            .navigation
+            .lock()
+            .intact()
+            .as_ref()
+            .is_some_and(|navigation| navigation.id == id)
+}
+
+/// Clears the interlock of a robot that stands. `false`: a command is under way, and may change that.
+fn navigation_over(
+    app: &Bridge,
+    id: Uuid,
+    device: Uuid,
+    epoch: u64,
+    stop: &watch::Receiver<u64>,
+) -> bool {
     let Ok(_gate) = app.commands.try_lock() else {
-        return pending();
+        return false;
     };
-    let stop = app.stop.subscribe();
-    let (robot, epoch) = crate::robot_context(app)?;
-    let matches_run = |arrival: &NavigationArrival| {
-        arrival.device == device
-            && arrival.command == command
-            && arrival.epoch == epoch
-            && Instant::now() < arrival.expires
-    };
-    let position = {
-        let live = app.live.read().intact();
-        if live.epoch != epoch || live.selected_device() != Some(device) {
-            return Err(StatusCode::CONFLICT);
-        }
-        let mut arrival = app.drive.arrival.lock().intact();
-        let Some(current) = arrival.as_mut().filter(|arrival| matches_run(arrival)) else {
-            return Err(StatusCode::CONFLICT);
-        };
-        let blocked = NavigationRecord::blocked(&app.data_dir, device);
-        if current.completed && !blocked {
-            // The tab might have lost the reply after the interlock was cleared.
-            return Ok(Json(json!({ "state": "arrived" })));
-        }
-        if !blocked || current.completed {
-            return Err(StatusCode::CONFLICT);
-        }
-        let position = current_position(&live.snapshot, &current.map, &current.revision);
-        if !current.observe(
-            position,
-            live.snapshot["phase"] == "idle" && live.snapshot["workActive"] == false,
-        ) {
-            return pending();
-        }
-        position
-    };
-    let fresh = tokio::time::timeout(
-        Duration::from_secs(3),
-        commands::drive_qualification_status(&robot, false),
-    )
-    .await;
-    if !matches!(fresh, Ok(Ok(Some(status))) if commands::phase(&status) == "idle") {
-        return pending();
-    }
     let live = app.live.read().intact();
-    let mut arrival = app.drive.arrival.lock().intact();
-    let Some(current) = arrival.as_mut().filter(|arrival| matches_run(arrival)) else {
-        return Err(StatusCode::CONFLICT);
-    };
-    if stop.has_changed().unwrap_or(true)
-        || live.epoch != epoch
-        || live.selected_device() != Some(device)
-        || live.snapshot["phase"] != "idle"
-        || live.snapshot["workActive"] != false
-        || !current_position(&live.snapshot, &current.map, &current.revision)
-            .zip(position)
-            .is_some_and(|((_, now), (_, before))| {
-                distance(now, before) <= STATIONARY_RADIUS_MM
-                    && distance(now, current.target) <= ARRIVAL_RADIUS_MM
-            })
-    {
-        return pending();
+    if live.epoch != epoch || stop.has_changed().unwrap_or(true) {
+        return false;
     }
-    NavigationRecord::for_recovery(&app.data_dir, device)
-        .and_then(MotionRecord::clear)
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    current.completed = true;
-    Ok(Json(json!({ "state": "arrived" })))
+    let mut navigation = app.drive.navigation.lock().intact();
+    let Some(current) = navigation.as_mut().filter(|current| current.id == id) else {
+        return false;
+    };
+    let cleared = !NavigationRecord::blocked(&app.data_dir, device)
+        || NavigationRecord::for_recovery(&app.data_dir, device)
+            .and_then(MotionRecord::clear)
+            .is_ok();
+    if cleared {
+        current.over = Some((Instant::now(), current.outcome(&live.snapshot["live"])));
+    }
+    cleared
+}
+
+/// Asks the robot what it does and shows it. Whether it stands and has no work; `None`: no answer.
+async fn read_work(app: &Bridge, robot: &Robot, epoch: u64) -> Option<(&'static str, bool)> {
+    let observed = std::time::Instant::now();
+    let read = commands::navigation_status(robot);
+    let (status, at_rest) = tokio::time::timeout(Duration::from_secs(4), read)
+        .await
+        .ok()?
+        .ok()?;
+    let source = Observation::Http(Vec::new());
+    publish_status(app, epoch, robot, &status, observed, source);
+    Some((commands::phase(&status), at_rest))
+}
+
+/// The robot leaves remote control by itself, some seconds after its last step. Other work has to wait for
+/// that, so it is asked about it instead of waiting for its next report.
+fn follow_release(app: App, robot: Arc<Robot>, device: Uuid, epoch: u64) {
+    tokio::spawn(async move {
+        let limit = Instant::now() + MAX_REST;
+        while Instant::now() < limit
+            && app.live.read().intact().epoch == epoch
+            && !app.drive.steered(device, epoch)
+        {
+            let work = read_work(&app, &robot, epoch).await;
+            if work.is_some_and(|(phase, _)| phase != "unknown") {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+        }
+    });
 }
 
 async fn recover(app: &Bridge, device: Uuid, docked_and_stopped: bool) -> Api<Value> {
@@ -810,6 +830,7 @@ async fn recover(app: &Bridge, device: Uuid, docked_and_stopped: bool) -> Api<Va
             .clear()
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     }
+    app.drive.forget_navigation();
     Ok(Json(json!({ "state": "recovered" })))
 }
 
@@ -1129,6 +1150,28 @@ impl SteeringTime {
         self.deadline.saturating_duration_since(now)
     }
 
+    /// At rest there is time to renew early. A robot whose first step waits for a rest has nothing to renew.
+    fn renewal_due(&self, moving: bool, stands: bool, now: Instant) -> bool {
+        let before = if moving { RENEW_MOVING } else { RENEW_BEFORE };
+        (moving || stands) && self.left(now) <= before
+    }
+
+    /// Sends one step. `false`: the robot did not acknowledge it.
+    async fn send(&self, robot: &Robot, step: RemoteMove, nonce: &mut u16) -> bool {
+        let step = remote_move(step, false, *nonce);
+        *nonce = nonce.wrapping_add(1);
+        if let Some(turn) = &self.turn {
+            turn.permit.track_transport();
+        }
+        let sent = commands::send_once(robot, &step);
+        tokio::time::timeout(Duration::from_millis(1500), sent)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .flatten()
+            == Some(0)
+    }
+
     /// Only for a robot that acknowledged its stop: nothing of the old permit is still under way, so
     /// it is given back before the next one is asked for. `false`: another computer has the robot.
     async fn renew(&mut self, app: &App, lease: &Lease) -> bool {
@@ -1164,7 +1207,9 @@ async fn run(
     let mut next = started;
     let mut nonce = nonce(lease.id);
     let mut last_step = None;
+    let mut stepped = false;
     let mut resting_since = None;
+    let mut moving_since = None;
     let mut record = None;
     let mut storage_uncertain = false;
     let mut motion_uncertain = false;
@@ -1187,11 +1232,26 @@ async fn run(
                     continue;
                 };
                 if instant.duration_since(intent.updated) >= HEARTBEAT { break; }
-                if intent.heading.is_some() {
+                let moving = intent.heading.is_some();
+                let (since, limit) = if moving {
                     resting_since = None;
-                } else if instant.duration_since(*resting_since.get_or_insert(instant)) >= MAX_REST {
-                    break;
-                } else if last_step == Some(RemoteMove::STOP) && time.left(instant) <= RENEW_BEFORE {
+                    (&mut moving_since, MAX_HOLD)
+                } else {
+                    moving_since = None;
+                    (&mut resting_since, MAX_REST)
+                };
+                if instant.duration_since(*since.get_or_insert(instant)) >= limit { break; }
+                let stands = last_step.is_none_or(|step| step == RemoteMove::STOP);
+                if time.renewal_due(moving, stands, instant) {
+                    // The permit of a robot that moves ends too. It stands still until it has the next
+                    // one, and goes on when the arrow is still held.
+                    if !stands {
+                        last_step = Some(RemoteMove::STOP);
+                        if !time.send(&robot, RemoteMove::STOP, &mut nonce).await {
+                            motion_uncertain = true;
+                            break;
+                        }
+                    }
                     let renewed = tokio::select! {
                         biased;
                         _ = explicit_stop.changed() => break,
@@ -1200,6 +1260,7 @@ async fn run(
                         renewed = time.renew(&app, &lease) => renewed,
                     };
                     if !renewed { break; }
+                    stepped = false; // A long drive is read again, so that its safety data stays recent.
                     continue;
                 }
                 // Repeat at the qualified cadence. A changed step, or a new touch, replaces the
@@ -1227,12 +1288,13 @@ async fn run(
                 };
                 next = Instant::now() + Duration::from_millis(REMOTE_REPEAT_MS);
                 last_step = Some(step);
-                let move_step = remote_move(step, false, nonce);
-                nonce = nonce.wrapping_add(1);
-                if let Some(turn) = &time.turn { turn.permit.track_transport(); }
-                let acknowledged = tokio::time::timeout(Duration::from_millis(1500), commands::send_once(&robot, &move_step))
-                    .await.ok().and_then(Result::ok).flatten() == Some(0);
-                if !acknowledged { motion_uncertain = true; break; }
+                let first = !std::mem::replace(&mut stepped, true);
+                if !time.send(&robot, step, &mut nonce).await { motion_uncertain = true; break; }
+                if first {
+                    // Now the robot is in remote control, also for a page that waits for it to be free.
+                    let (app, robot) = (app.clone(), robot.clone());
+                    tokio::spawn(async move { read_work(&app, &robot, epoch).await });
+                }
             }
         }
     }
@@ -1283,6 +1345,10 @@ async fn run(
     drop(gate);
     *active = None;
     lease.outcome.send_replace(Some(outcome));
+    drop(active);
+    if outcome == "stopAcknowledged" {
+        follow_release(app.clone(), robot, device, epoch);
+    }
 }
 
 async fn wait_for_stop(lease: &Lease) -> &'static str {
@@ -1294,6 +1360,9 @@ async fn wait_for_stop(lease: &Lease) -> &'static str {
         .and_then(|state| *state)
         .unwrap_or("uncertain")
 }
+
+#[cfg(test)]
+mod simulated_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1312,40 +1381,98 @@ mod tests {
     }
 
     #[test]
-    fn navigation_arrival_needs_new_position_samples_and_an_idle_robot() {
-        let mut arrival = NavigationArrival {
-            device: Uuid::nil(),
-            epoch: 1,
-            command: Uuid::nil(),
-            map: "1".into(),
-            revision: "rev".into(),
-            target: [0., 0.],
-            accepted_at: 1000,
-            expires: Instant::now() + Duration::from_secs(120),
-            outside: false,
-            completed: false,
-            near: None,
+    fn a_robot_that_moves_renews_its_permit_late_and_one_at_rest_early() {
+        let now = Instant::now();
+        let time = |seconds| SteeringTime {
+            deadline: now + Duration::from_secs(seconds),
+            turn: None,
         };
-        assert!(
-            !arrival.observe(Some((1500, [0., 0.])), true),
-            "no observed approach"
-        );
-        assert!(!arrival.observe(Some((1900, [300., 0.])), false));
-        assert!(!arrival.observe(Some((2000, [5., 0.])), true));
-        assert!(
-            !arrival.observe(Some((2000, [5., 0.])), true),
-            "duplicate frame"
-        );
-        assert!(
-            !arrival.observe(Some((2700, [4., 0.])), false),
-            "still moving"
-        );
-        assert!(!arrival.observe(Some((3000, [3., 0.])), true));
-        assert!(arrival.observe(Some((3700, [2., 0.])), true));
-        assert!(
-            !arrival.observe(None, true),
-            "lost position invalidates earlier proof"
-        );
+        assert!(!time(3).renewal_due(true, false, now));
+        assert!(time(1).renewal_due(true, false, now));
+        assert!(time(3).renewal_due(false, true, now));
+        assert!(!time(5).renewal_due(false, true, now));
+        // Released, but its stop was not sent yet.
+        assert!(!time(3).renewal_due(false, false, now));
+    }
+
+    #[test]
+    fn a_navigation_is_over_when_the_robot_says_twice_that_it_stands() {
+        let destination = || Destination {
+            map: "1".into(),
+            point: [1000., 0.],
+        };
+        let mut navigation = Navigation::new(Uuid::nil(), 1, Some(destination()));
+        let now = navigation.since;
+        // It answered, and did not set out yet.
+        assert!(!navigation.observe(true, now));
+        assert!(!navigation.observe(true, now));
+        assert!(!navigation.observe(false, now));
+        assert!(!navigation.observe(true, now));
+        assert!(!navigation.observe(false, now), "it went on");
+        assert!(!navigation.observe(true, now));
+        assert!(navigation.observe(true, now));
+
+        // One that never set out stays where it is.
+        let mut stayed = Navigation::new(Uuid::nil(), 1, None);
+        let later = stayed.since + SET_OUT;
+        assert!(!stayed.observe(true, later));
+        assert!(stayed.observe(true, later));
+
+        let live = |id: &str, x: f64| json!({ "id": id, "robot": { "x": x, "y": 0. } });
+        assert_eq!(navigation.outcome(&live("1", 900.)), "arrived");
+        for elsewhere in [live("1", 100.), live("2", 1000.), Value::Null] {
+            assert_eq!(navigation.outcome(&elsewhere), "ended");
+        }
+        assert_eq!(stayed.outcome(&live("1", 1000.)), "ended");
+    }
+
+    #[tokio::test]
+    async fn the_end_of_a_navigation_frees_the_robot_unless_a_stop_is_under_way() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let app = Bridge::new("127.0.0.1:0".into(), PathBuf::new(), root.clone());
+        let device = Uuid::new_v4();
+        let epoch = app.reset(json!({ "device": { "id": device } }));
+        let _pending = NavigationRecord::begin(&root, device).unwrap();
+        let navigation = Navigation::new(device, epoch, None);
+        let id = navigation.id;
+        *app.drive.navigation.lock().unwrap() = Some(navigation);
+        let shown = async || status(State(app.clone())).await.unwrap().0;
+        assert_eq!(shown().await["navigation"], "moving");
+        assert!(followed(&app, id, epoch));
+        assert!(!followed(&app, id, epoch + 1));
+
+        let stop = app.stop.subscribe();
+        app.stop.send_modify(|count| *count += 1);
+        assert!(!navigation_over(&app, id, device, epoch, &stop));
+        let stop = app.stop.subscribe();
+        let busy = app.commands.lock().await;
+        assert!(!navigation_over(&app, id, device, epoch, &stop));
+        drop(busy);
+        assert_eq!(shown().await["navigationPending"], true);
+
+        assert!(navigation_over(&app, id, device, epoch, &stop));
+        assert_eq!(shown().await["navigationPending"], false);
+        assert_eq!(shown().await["navigation"], "ended");
+        app.drive.forget_navigation();
+        assert_eq!(shown().await["navigation"], Value::Null);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_step_for_a_drive_that_just_ended_is_answered_and_is_no_conflict() {
+        let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let app = Bridge::new("127.0.0.1:0".into(), PathBuf::new(), root.clone());
+        let lease = Uuid::new_v4();
+        let rest = || {
+            command(
+                State(app.clone()),
+                Json(Request::Rest { lease, sequence: 2 }),
+            )
+        };
+        assert_eq!(rest().await.err(), Some(StatusCode::CONFLICT.into()));
+        *app.drive.last.lock().unwrap() = Some((lease, "stopAcknowledged"));
+        assert_eq!(rest().await.unwrap().0, json!({ "accepted": false }));
+        let _ = fs::remove_dir_all(root);
     }
 
     use crate::timestamp;

@@ -1,5 +1,4 @@
 import {
-  decodeDriveArrival,
   decodeDriveHold,
   decodeDriveLease,
   decodeDriveLeaveDock,
@@ -39,8 +38,6 @@ export function driveLink(device: string, csrf: string, path: string) {
       return decodeDriveStop(await boundedJson(response, 64 * 1024)).state;
     },
     leaveDock: () => post(decodeDriveLeaveDock, { action: 'leaveDock', device }, AbortSignal.timeout(12_000)),
-    arrival: (command: string, signal: AbortSignal) =>
-      post(decodeDriveArrival, { action: 'completeNavigation', device, command }, signal),
     recover: () =>
       post(decodeDriveRecovery, { action: 'recover', device, dockedAndStopped: true }, AbortSignal.timeout(6000)),
   };

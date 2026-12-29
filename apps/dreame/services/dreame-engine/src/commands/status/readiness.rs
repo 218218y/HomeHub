@@ -64,6 +64,24 @@ pub(in crate::commands) fn dock_exit_ready(status: &Status, model: &str) -> bool
         && visible_faults(status, model, true).is_empty()
 }
 
+/// The robot stands and has no work: a drive to a point is over.
+pub(in crate::commands) fn navigation_ended(status: &Status) -> bool {
+    free_for_work(status)
+        && status.task_status.and_then(|v| v.known()) == Some(TaskStatus::Completed)
+        && status.charging.and_then(|v| v.known()).is_some()
+        && matches!(
+            status.raw.get(&CLEANING_PAUSED),
+            Some(RawValue::Bool(false) | RawValue::Int(0))
+        )
+        && station_state(status) == Some(SelfWashBaseStatus::Idle)
+}
+
+pub(crate) async fn navigation_status(robot: &Robot) -> anyhow::Result<(Status, bool)> {
+    let status = fresh(robot, ACTIVITY).await?;
+    let ended = navigation_ended(&status);
+    Ok((status, ended))
+}
+
 pub(crate) async fn dock_exit_status(robot: &Robot) -> anyhow::Result<Option<Status>> {
     let status = fresh(robot, &motion_readiness_properties()).await?;
     Ok(dock_exit_ready(&status, &robot.cloud_link().device.model).then_some(status))

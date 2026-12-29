@@ -95,7 +95,7 @@ pub(super) async fn execute_with_permit(
         )
         .await;
     }
-    aftermath::drive_accepted(app, &input, epoch, receipt);
+    aftermath::drive_accepted(app, &input, &robot, epoch, receipt);
     let receipt = record(app, &input, permit, entry, receipt);
     if matches!(input.command, Request::Schedule { .. }) {
         return receipt.map(Json);

@@ -62,7 +62,9 @@ export function ManualDrive({
             )}
             {!open && (state === 'uncertain' || navBlocked) && (
               <>
-                <p role="alert">{navBlocked ? messages.navigationUnknown : messages.uncertain}</p>
+                <p role={navigation.state === 'navigationAccepted' ? 'status' : 'alert'}>
+                  {navBlocked ? messages[navigation.state] : messages.uncertain}
+                </p>
                 <RecoveryButton drive={drive} />
               </>
             )}

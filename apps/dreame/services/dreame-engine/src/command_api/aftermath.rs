@@ -2,8 +2,7 @@
 use super::{CommandRequest, Receipt};
 use crate::commands::{self, Outcome, Request};
 use crate::device_runtime::{Observation, publish_status};
-use crate::drive::{MotionRecord, NavigationArrival, NavigationRecord};
-use crate::fault::Intact;
+use crate::drive::{Destination, MotionRecord, NavigationRecord, follow_navigation};
 use crate::{App, telemetry};
 use axum::http::StatusCode;
 use dreame::Robot;
@@ -72,32 +71,28 @@ pub(super) async fn stopped(
     (receipt, expedite)
 }
 
-/// Follows a drive that the robot accepted until it arrives.
+/// Follows a drive that the robot accepted until it stands again.
 pub(super) fn drive_accepted(
     app: &App,
     input: &CommandRequest,
+    robot: &Arc<Robot>,
     epoch: u64,
     receipt: Result<Receipt, StatusCode>,
 ) {
-    if let Request::GoTo {
-        map_id,
-        revision,
-        point,
-    } = &input.command
+    if let Request::GoTo { map_id, point, .. } = &input.command
         && has(receipt, |outcome| matches!(outcome, Outcome::Accepted))
     {
-        let live = app.live.read().intact();
-        if live.epoch == epoch && live.selected_device() == Some(input.device_id) {
-            app.drive.navigation_accepted(NavigationArrival::accepted(
-                input.device_id,
-                epoch,
-                input.id,
-                map_id.0.to_string(),
-                revision.clone(),
-                *point,
-                &live.snapshot,
-            ));
-        }
+        let destination = Destination {
+            map: map_id.0.to_string(),
+            point: *point,
+        };
+        follow_navigation(
+            app,
+            Arc::clone(robot),
+            input.device_id,
+            epoch,
+            Some(destination),
+        );
     }
 }
 

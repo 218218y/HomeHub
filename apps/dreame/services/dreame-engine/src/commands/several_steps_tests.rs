@@ -9,7 +9,7 @@ use dreame_map::{
     Frame, Trailer,
     header::{FrameType, Header, Pose},
 };
-use dreame_model::enums::CodeEnum;
+use dreame_model::enums::{CodeEnum, TaskStatus};
 use std::sync::{Arc, Mutex};
 
 /// Vacuuming with the pads lifted, as 4:23 packs it.

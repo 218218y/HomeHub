@@ -19,7 +19,6 @@ export function TargetTools({ drive }: { drive: Drive }) {
     leaveDockAvailable,
     leaveEnabled,
     sendLeave,
-    navBlocked,
     dockEnabled,
     sendDock,
     sendTarget,
@@ -69,7 +68,7 @@ export function TargetTools({ drive }: { drive: Drive }) {
           type="button"
           className="icon-button"
           aria-label={messages.dock}
-          title={navBlocked ? messages.dockStopFirst : messages.dock}
+          title={messages.dock}
           disabled={!dockEnabled}
           onClick={() => void sendDock()}
         >
@@ -213,9 +212,9 @@ export function DriveMessages({ drive }: { drive: Drive }) {
           {navigationStatus}
         </p>
       )}
-      {navigation.arrived && !navBlocked && (
+      {navigation.outcome && !navBlocked && (
         <p role="status" className="drive-target-status">
-          {messages.arrived}
+          {messages[navigation.outcome]}
         </p>
       )}
       {!navBlocked && taskNotice !== 'dryingAsk' && (
@@ -243,6 +242,7 @@ export function DrivePad({ drive }: { drive: Drive }) {
     online,
     available,
     navBlocked,
+    canTakeOver,
     motionBusy,
     leaving,
     state,
@@ -289,7 +289,7 @@ export function DrivePad({ drive }: { drive: Drive }) {
             !online ||
             !available ||
             navigation.picking ||
-            navBlocked ||
+            (navBlocked && !canTakeOver) ||
             (motionBusy && !(leaving && direction === 'forward')) ||
             state === 'uncertain' ||
             (direction === 'reverse' && !reverseAvailable)

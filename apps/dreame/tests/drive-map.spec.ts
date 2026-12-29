@@ -287,7 +287,7 @@ test('driving preview keeps the last geometry of the same floor during revision 
 
 for (const phase of ['idle', 'docked'] as const)
   for (const singleFloor of [false, true]) {
-    test(`native point navigation from ${phase} (${singleFloor ? 'single saved floor without live pose' : 'active floor'}) waits for explicit send and a verified handoff`, async ({
+    test(`native point navigation from ${phase} (${singleFloor ? 'single saved floor without live pose' : 'active floor'}) waits for explicit send and is over when the robot stands`, async ({
       page,
     }) => {
       const revision = 'fixture-map-revision';
@@ -302,32 +302,26 @@ for (const phase of ['idle', 'docked'] as const)
         route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision, noGo: [[125, 100, 175, 150]] } }),
       );
       await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
-      let pending = false;
-      let arrived = false;
-      const automatic = phase === 'idle' && !singleFloor;
+      let navigation: 'moving' | 'arrived' | 'ended' | null = null;
       const commands: { kind: string; mapId?: string; revision?: string; point?: number[] }[] = [];
       await page.route('**/api/v1/drive', route => {
-        if (route.request().method() === 'POST') {
-          expect(automatic).toBe(true);
-          expect(route.request().postDataJSON()).toMatchObject({ action: 'completeNavigation', device: device.id });
-          if (arrived) pending = false;
-          return route.fulfill({ json: { state: arrived ? 'arrived' : 'pending' } });
-        }
+        expect(route.request().method()).toBe('GET');
         return route.fulfill({
           json: {
             available: true,
             goToAvailable: true,
-            navigationPending: pending,
+            navigationPending: navigation === 'moving',
+            navigation,
             stopUncertain: false,
-            arrivalHandoff: automatic,
           },
         });
       });
       await page.route('**/api/v1/commands', route => {
         const body = route.request().postDataJSON();
         commands.push(body.command);
-        pending = body.command.kind === 'goTo';
-        return route.fulfill({ json: { id: body.id, status: pending ? 'accepted' : 'verified' } });
+        const sent = body.command.kind === 'goTo';
+        navigation = sent ? 'moving' : null;
+        return route.fulfill({ json: { id: body.id, status: sent ? 'accepted' : 'verified' } });
       });
       await page.goto('/');
       await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
@@ -369,14 +363,14 @@ for (const phase of ['idle', 'docked'] as const)
       expect(commands[0]).toMatchObject({ kind: 'goTo', mapId: 'main', revision });
       expect(Math.abs(commands[0]!.point![0]! - 277)).toBeLessThanOrEqual(3);
       expect(Math.abs(commands[0]!.point![1]! - 224)).toBeLessThanOrEqual(3);
-      await expect(dialog.locator('.drive-target-status')).toContainText(
-        automatic ? 'Waiting to verify arrival' : 'arrival is not verified',
-      );
-      if (phase === 'idle') await expect(dock).toBeDisabled();
-      await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeDisabled();
-      if (automatic) {
-        arrived = true;
-        await expect(dialog.getByText('The robot arrived.')).toBeVisible();
+      await expect(dialog.locator('.drive-target-status')).toContainText('The robot is on its way to the point.');
+      // The keys belong to the arrows from the moment that the robot is sent.
+      await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
+      if (phase === 'idle') {
+        navigation = singleFloor ? 'ended' : 'arrived';
+        await expect(
+          dialog.getByText(singleFloor ? 'is over and the robot stands' : 'The robot arrived at the point.'),
+        ).toBeVisible();
         await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
         expect(commands.map(c => c.kind)).toEqual(['goTo']);
       } else {
@@ -386,6 +380,74 @@ for (const phase of ['idle', 'docked'] as const)
       await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeEnabled();
     });
   }
+
+test('an arrow takes over from a drive to a point: the robot stops, and drives on while the arrow is held', async ({
+  page,
+}) => {
+  const revision = 'fixture-map-revision';
+  await mockBridge(page, {
+    phase: 'idle',
+    battery: 80,
+    activeMap: 'main',
+    navigationMap: 'main',
+    maps: [{ id: 'main', name: 'Main floor', revision }],
+  });
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, deviceId: device.id, revision } }),
+  );
+  const log: string[] = [];
+  // The robot was sent before this page was opened.
+  let moving = true;
+  await page.route('**/api/v1/drive', route => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({
+        json: {
+          available: true,
+          goToAvailable: true,
+          stopUncertain: false,
+          navigationPending: moving,
+          navigation: moving ? 'moving' : null,
+        },
+      });
+    const { action, direction } = route.request().postDataJSON();
+    const name = direction ?? action;
+    if (log.at(-1) !== name) log.push(name);
+    return route.fulfill({
+      json:
+        action === 'arm'
+          ? { lease: 'fixture' }
+          : action === 'stop'
+            ? { state: 'stopAcknowledged' }
+            : { accepted: true },
+    });
+  });
+  let answer: 'stopUnconfirmed' | 'verified' = 'stopUnconfirmed';
+  await page.route('**/api/v1/commands', route => {
+    const { id, command } = route.request().postDataJSON();
+    log.push(`command:${command.kind}`);
+    if (answer === 'verified') moving = false;
+    return route.fulfill({ json: { id, status: answer } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  const status = dialog.locator('.drive-target-status');
+  await expect(status).toContainText('The robot is on its way to the point.');
+  await expect(dialog.getByRole('button', { name: 'Forward', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Clean here' })).toBeEnabled();
+
+  // Without a confirmed stop nothing is driven, also while the arrow stays down.
+  await page.keyboard.down('ArrowUp');
+  await expect(status).toContainText('Navigation state is uncertain.');
+  expect(log).toEqual(['command:stop']);
+  await page.keyboard.up('ArrowUp');
+
+  answer = 'verified';
+  await page.keyboard.down('ArrowLeft');
+  await expect.poll(() => log).toEqual(['command:stop', 'command:stop', 'arm', 'left']);
+  await page.keyboard.up('ArrowLeft');
+  await expect(dialog.locator('.drive-status')).toContainText('Standing still.');
+});
 
 test('clean here ends the drive, asks the robot where it is and sends one small zone', async ({ page }) => {
   const floor = { id: 'main', name: 'Main floor', revision: 'v1' };
@@ -413,10 +475,12 @@ test('clean here ends the drive, asks the robot where it is and sends one small 
     }),
   );
   const log: string[] = [];
+  let rests = 0;
   await page.route('**/api/v1/drive', route => {
     if (route.request().method() === 'GET') return route.fulfill({ json: { available: true, stopUncertain: false } });
     const { action } = route.request().postDataJSON();
     if (log.at(-1) !== action) log.push(action);
+    if (action === 'rest') ++rests;
     return route.fulfill({
       json:
         action === 'arm'
@@ -440,7 +504,7 @@ test('clean here ends the drive, asks the robot where it is and sends one small 
   const answers: number[] = [];
   await page.route('**/api/v1/devices/test-robot/map-refresh', async route => {
     log.push('refresh');
-    for (const x of answers) await publish(seen(at + 1000, x));
+    for (const x of answers) await publish({ ...seen(at + 1000, x), phase: 'unknown' });
     return route.fulfill({ json: { status: 'confirmed', floor: floor.id } });
   });
   const commands: unknown[] = [];
@@ -470,22 +534,32 @@ test('clean here ends the drive, asks the robot where it is and sends one small 
   answers.push(0);
   await cleanHere.click();
   await expect(dialog.getByText('Waiting for the robot to finish driving…')).toBeVisible();
-  await expect.poll(sinceStop).toEqual(['stop']);
-  await publish(seen(at, 900));
-  await expect
-    .poll(() => commands)
-    .toEqual([
-      {
-        kind: 'zone',
-        mapId: floor.id,
-        revision: floor.revision,
-        passes: 1,
-        expectedMode: 'mop',
-        zone: [-750, -750, 750, 750],
-      },
-    ]);
+  // Its place is asked for while it leaves remote control, and nothing is sent before it left.
+  await expect.poll(sinceStop).toEqual(['stop', 'refresh']);
+  await publish(seen(at + 1000, 0));
+  const zone = (left: number, right: number) => ({
+    kind: 'zone',
+    mapId: floor.id,
+    revision: floor.revision,
+    passes: 1,
+    expectedMode: 'mop',
+    zone: [left, -750, right, 750],
+  });
+  await expect.poll(() => commands).toEqual([zone(-750, 750)]);
   expect(sinceStop()).toEqual(['stop', 'refresh', 'zone']);
   await expect(dialog).toHaveCount(0);
+
+  // A position that the robot sent by itself after it stopped is enough.
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
+  rests = 0;
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(() => rests).toBeGreaterThan(6);
+  await publish(seen(at + 2000, 300));
+  log.length = 0;
+  await cleanHere.click();
+  await expect.poll(() => commands).toEqual([zone(-750, 750), zone(-450, 1050)]);
+  expect(sinceStop()).toEqual(['stop', 'zone']);
 });
 
 test('a charging robot is drawn at the verified dock on the active floor only', async ({ page }) => {

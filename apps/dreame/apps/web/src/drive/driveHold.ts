@@ -8,6 +8,8 @@ const heartbeatMs = 200;
 const gentleMs = 550;
 // How long a released robot goes on cleaning where it stands.
 const restMs = 20_000;
+// So many answered rests after a movement, the robot has carried out its stop.
+const stillAfter = 5;
 // A touch from longer ago is not carried out when the permission to drive finally arrives.
 const touchMs = 3_000;
 
@@ -21,6 +23,8 @@ type Hold = {
   press: number;
   sentPress: number;
   movingSince?: number;
+  /** Rests answered since the last movement. */
+  rests: number;
   arm?: ReturnType<DriveLink['arm']>;
   lease?: string;
   sequence: number;
@@ -35,7 +39,7 @@ export type DriveReport = {
   pressed: (direction: Direction | undefined) => void;
   /** The engine accepted a movement. */
   moved: () => void;
-  /** The robot confirmed that it stopped. */
+  /** The robot stands after a movement. */
   stopped: () => void;
   /** The engine did not permit the drive. */
   refused: (error: unknown) => void;
@@ -75,7 +79,7 @@ export function driveHold(report: DriveReport) {
     })().then(result => {
       if (result === 'uncertain') uncertain = true;
       const next = uncertain ? 'uncertain' : result === 'stopAcknowledged' ? 'acknowledged' : 'ready';
-      if (next === 'acknowledged') report.stopped();
+      if (next === 'acknowledged' && hold.rests < stillAfter) report.stopped();
       report.state(next);
       stopping = undefined;
       return next !== 'uncertain';
@@ -121,8 +125,9 @@ export function driveHold(report: DriveReport) {
         if (current !== hold) return;
         if (move) {
           hold.sentPress = press;
+          hold.rests = 0;
           report.moved();
-        }
+        } else if (++hold.rests === stillAfter) report.stopped();
         report.state(moving() ? 'holding' : 'resting');
       } catch {
         if (current === hold) stop();
@@ -157,7 +162,7 @@ export function driveHold(report: DriveReport) {
       active.wake?.();
       return;
     }
-    const hold: Hold = { link, direction, input, releasedAt: 0, press: 1, sentPress: 0, sequence: 0 };
+    const hold: Hold = { link, direction, input, releasedAt: 0, press: 1, sentPress: 0, rests: 0, sequence: 0 };
     current = hold;
     report.pressed(direction);
     if (stopping) {

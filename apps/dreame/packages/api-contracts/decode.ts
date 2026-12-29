@@ -736,13 +736,13 @@ export const decodeDriveStatus = shape({
   goToAvailable: optional(boolean),
   leaveDockAvailable: optional(boolean),
   navigationPending: optional(boolean),
-  arrivalHandoff: optional(boolean),
+  /** A drive to a point: under way, or how the last one ended. */
+  navigation: optional(nullable(choice('moving', 'arrived', 'ended'))),
   coordinatedSteering: optional(boolean),
 });
 export const decodeDriveLease = shape({ lease: nonempty });
 export const decodeDriveHold = shape({ accepted: boolean });
 export const decodeDriveStop = shape({ state: choice('stopAcknowledged', 'noMovement', 'uncertain') });
-export const decodeDriveArrival = shape({ state: choice('pending', 'arrived') });
 export const decodeDriveLeaveDock = shape({ state: choice('leaveDockAcknowledged', 'uncertain') });
 export const decodeDriveRecovery = shape({ state: choice('recovered') });
 export const decodeHealth = shape({ service: string, supervised: boolean });

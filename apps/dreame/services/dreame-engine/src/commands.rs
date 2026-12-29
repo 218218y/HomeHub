@@ -19,9 +19,9 @@ use axum::http::StatusCode;
 use dreame::Robot;
 use dreame::control;
 use dreame::robot::Link;
-use dreame_cloud::{PropId, RawValue};
+use dreame_cloud::PropId;
 use dreame_model::codec::station::StationOp;
-use dreame_model::enums::{SelfWashBaseStatus, State, TaskStatus};
+use dreame_model::enums::{SelfWashBaseStatus, State};
 use dreame_model::{Command, Status, commands as wire};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -90,13 +90,14 @@ pub(crate) async fn recovered_map_observation(robot: &Robot) -> anyhow::Result<S
 }
 pub(crate) use route_choice::RouteChoices;
 pub(crate) use status::JobControl;
-use status::{ACTIVITY, CLEANING_PAUSED, can_cancel, free_for_work, station_state};
+use status::{ACTIVITY, can_cancel, free_for_work, navigation_ended, station_state};
 pub(crate) use status::{
     AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, DRAINAGE_STATUS, DRYING_PROGRESS, DUST_COLLECTION,
     GENIUS_MODE, MODE, ROUTE, SUCTION, WATER_TANK, WETNESS, cleaning_job, cleaning_program,
     cleaning_scope, dock_exit_status, drive_qualification_status, drive_recovery_ready,
     drive_status_safe, drying, drying_progress, floor_activity, motion_readiness_properties,
-    reported_mode, robot_supports_wetness, task_scope, vacuum_routes, wetness_level,
+    navigation_status, reported_mode, robot_supports_wetness, task_scope, vacuum_routes,
+    wetness_level,
 };
 pub(crate) use status::{phase, read_hardware_probe, route_probe, snapshot};
 pub(crate) async fn shortcut_qualification_ready(robot: &Robot) -> anyhow::Result<bool> {
@@ -661,14 +662,7 @@ async fn cancel_work(
             return Ok(None);
         }
         let step = if let Some(status) = current {
-            let navigation_idle = !force_navigation_stop
-                || (status.task_status.and_then(|v| v.known()) == Some(TaskStatus::Completed)
-                    && status.charging.and_then(|v| v.known()).is_some()
-                    && matches!(
-                        status.raw.get(&CLEANING_PAUSED),
-                        Some(RawValue::Bool(false) | RawValue::Int(0))
-                    )
-                    && station_state(&status) == Some(SelfWashBaseStatus::Idle));
+            let navigation_idle = !force_navigation_stop || navigation_ended(&status);
             if navigation_stop_ack
                 && navigation_idle
                 && free_for_work(&status)
@@ -848,7 +842,9 @@ mod several_steps_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dreame_cloud::RawValue;
     use dreame_model::enums::CodeEnum;
+    use dreame_model::enums::TaskStatus;
 
     #[tokio::test]
     async fn dnd_reads_keep_explicit_values_and_select_protocol_from_fresh_decoded_observations() {

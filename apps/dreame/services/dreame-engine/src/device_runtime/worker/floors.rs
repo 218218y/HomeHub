@@ -89,8 +89,9 @@ impl Worker<'_> {
         crate::drive::NavigationRecord::blocked(&self.app.data_dir, self.id)
     }
 
+    /// The robot is not asked for a whole map while it is driven or on its way.
     fn steering(&self) -> bool {
-        self.app.drive.tracking_pose(self.id, self.epoch) || self.navigating()
+        self.app.drive.steered(self.id, self.epoch) || self.navigating()
     }
 
     pub(super) fn read_floors(&mut self) {
@@ -162,7 +163,9 @@ impl Worker<'_> {
         if let Some(floor) = self.active_id
             && let Some(full) = visible_pose_read(
                 self.activity.moving_cleaner,
-                self.activity.returning || steering,
+                self.activity.returning
+                    || steering
+                    || self.app.drive.tracking_pose(self.id, self.epoch),
                 steering,
                 self.last_frame.map(|at| at.elapsed()),
                 self.last_full_request.map(|at| at.elapsed()),

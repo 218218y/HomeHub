@@ -7,11 +7,13 @@ export type Destination = { mapId: string; revision: string; point: Point };
 export type NavigationState =
   'ready' | 'navigationSending' | 'navigationAccepted' | 'navigationUnknown' | 'navigationStopping';
 
-const arrivalMs = 120_000;
+// Without an answer, the engine can still be sending the request for this long.
+const requestMs = 25_000;
 
 /**
  * A drive to one point of the map: choosing the point, sending the robot, and learning that it
- * arrived. From the request until a confirmed arrival or stop, nothing else may move the robot.
+ * stands again. The engine follows the robot and says when; until then, or until a confirmed stop,
+ * nothing else may move it.
  */
 export function useNavigation({
   link,
@@ -21,31 +23,32 @@ export function useNavigation({
   navigate,
   stopNavigation,
   canStop,
-  arrivedAt,
+  over,
 }: {
   link: DriveLink;
   targetMap?: { id: string; revision: string };
   /** Nothing else of the window moves the robot or waits for it. */
   allowed: boolean;
-  /** The window is open and the engine can tell that the robot arrived. */
+  /** The engine answers. */
   watching: boolean;
   navigate: (target: Destination) => Promise<Receipt | undefined>;
   stopNavigation: () => Promise<Receipt | undefined>;
   canStop: boolean;
-  arrivedAt: () => void;
+  /** The robot stands, and can be driven. */
+  over: () => void;
 }) {
   const [picking, setPicking] = useState(false);
   const [destination, setDestination] = useState<Destination>();
   const [invalid, setInvalid] = useState(false);
   const [state, setState] = useState<NavigationState>('ready');
-  const [command, setCommand] = useState<string>();
-  const [arrived, setArrived] = useState(false);
+  const [outcome, setOutcome] = useState<'arrived' | 'ended'>();
   const now = useRef<NavigationState>('ready');
   // The number of the request in progress. An answer to an earlier one changes nothing.
   const request = useRef(0);
   const stopFailed = useRef(false);
-  const latest = useRef(arrivedAt);
-  latest.current = arrivedAt;
+  const sentAt = useRef(-Infinity);
+  const latest = useRef(over);
+  latest.current = over;
   const move = useCallback((next: NavigationState) => {
     now.current = next;
     setState(next);
@@ -66,58 +69,47 @@ export function useNavigation({
     if (!canPick) setPicking(false);
   }, [canPick]);
 
+  const following = state === 'navigationAccepted' || state === 'navigationUnknown';
   useEffect(() => {
-    if (!watching || !command || state !== 'navigationAccepted') return;
+    if (!watching || !following) return;
     const controller = new AbortController();
     const sequence = request.current;
-    const outdated = () => controller.signal.aborted || sequence !== request.current;
     let next: number;
-    const deadline = performance.now() + arrivalMs;
     const check = async () => {
-      if (outdated()) return;
-      if (performance.now() >= deadline) {
-        move('navigationUnknown');
+      const value = await link.status(controller.signal).catch(() => undefined);
+      if (controller.signal.aborted || sequence !== request.current) return;
+      if (value?.navigationPending) {
+        if (value.navigation === 'moving' && !stopFailed.current) move('navigationAccepted');
+      } else if (value && (now.current === 'navigationAccepted' || performance.now() - sentAt.current > requestMs)) {
+        ++request.current;
+        stopFailed.current = false;
+        move('ready');
+        setDestination(undefined);
+        setInvalid(false);
+        setOutcome(value.navigation === 'arrived' ? 'arrived' : 'ended');
+        latest.current();
         return;
       }
-      if (!document.hidden) {
-        try {
-          const result = await link.arrival(command, controller.signal);
-          if (outdated()) return;
-          if (result.state === 'arrived') {
-            ++request.current;
-            move('ready');
-            setCommand(undefined);
-            setDestination(undefined);
-            setInvalid(false);
-            setArrived(true);
-            latest.current();
-            return;
-          }
-        } catch {
-          /* The manual Stop and the interlock remain available. */
-        }
-      }
-      if (!controller.signal.aborted) next = window.setTimeout(() => void check(), 1500);
+      next = window.setTimeout(() => void check(), 1000);
     };
     void check();
     return () => {
       controller.abort();
       window.clearTimeout(next);
     };
-  }, [watching, command, state, link, move]);
+  }, [watching, following, link, move]);
 
   async function send() {
     if (!canPick || !target || !picking || now.current !== 'ready') return;
     const sequence = ++request.current;
     stopFailed.current = false;
-    setArrived(false);
-    setCommand(undefined);
+    setOutcome(undefined);
     move('navigationSending');
     setPicking(false);
     const receipt = await navigate(target).catch(() => undefined);
     if (sequence !== request.current) return;
     const accepted = receipt?.status === 'accepted' || receipt?.status === 'verified';
-    if (accepted) setCommand(receipt.id);
+    sentAt.current = performance.now();
     move(accepted ? 'navigationAccepted' : 'navigationUnknown');
   }
   /** Whether the robot confirmed that it stopped. */
@@ -125,7 +117,6 @@ export function useNavigation({
     if (!canStop || now.current === 'ready' || now.current === 'navigationStopping') return false;
     const sequence = ++request.current;
     stopFailed.current = false;
-    setCommand(undefined);
     move('navigationStopping');
     const receipt = await stopNavigation().catch(() => undefined);
     if (sequence !== request.current) return false;
@@ -156,14 +147,15 @@ export function useNavigation({
     blocked: state !== 'ready',
     /** The last stop was not confirmed, so closing the window does not wait for another. */
     stopFailed,
-    arrived,
+    /** How the last drive to a point ended, until the robot is moved again. */
+    outcome,
     canPick,
     picking,
     target,
     invalid,
     selection,
     clear,
-    forgetArrival: useCallback(() => setArrived(false), []),
+    forgetOutcome: useCallback(() => setOutcome(undefined), []),
     stopPicking: useCallback(() => setPicking(false), []),
     togglePicking() {
       setPicking(value => !value);
@@ -172,8 +164,8 @@ export function useNavigation({
     },
     send,
     stop,
-    /** The engine still follows a drive that this window did not send, or lost. */
-    doubt: useCallback(() => move('navigationUnknown'), [move]),
+    /** The robot is on its way to a point, and this window did not send it there. */
+    follow: useCallback((known: boolean) => move(known ? 'navigationAccepted' : 'navigationUnknown'), [move]),
     recovered() {
       ++request.current;
       stopFailed.current = false;
