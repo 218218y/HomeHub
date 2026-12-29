@@ -303,3 +303,30 @@ test('live area selection sends all retained rectangles in one request', async (
   expect(command.zones).toHaveLength(2);
   command.zones.forEach((zone, i) => zone.forEach((value, j) => expect(value).toBeCloseTo(bounds[i]![j]!, 7)));
 });
+
+test('room groups that this browser kept for each map revision are brought in once', async ({ page }) => {
+  await page.addInitScript(() => {
+    const group = (name: string, rooms: unknown) => JSON.stringify([{ name, rooms, passes: 2 }]);
+    localStorage.setItem('dreame.shortcuts.demo.main.undefined', group('סלון ישן', [1]));
+    localStorage.setItem('dreame.shortcuts.demo.main.earlier', group('מפה קודמת', [1]));
+    localStorage.setItem('dreame.shortcuts.demo.main.broken', group('לא תקין', 'rooms'));
+  });
+  const open = async () => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'חדרים', exact: true }).click();
+    await page.getByRole('button', { name: 'קבוצות שמורות' }).click();
+  };
+  await open();
+  const groups = page.locator('.shortcut-list > li');
+  await expect(groups).toHaveCount(2);
+  await expect(groups.getByRole('button', { name: 'סלון ישן', exact: true })).toBeEnabled();
+  // Its rooms belong to a map that may have been divided since, so it must be chosen again.
+  await expect(groups.getByRole('button', { name: 'מפה קודמת', exact: true })).toBeDisabled();
+  await page
+    .getByRole('button', { name: /מפה קודמת/ })
+    .last()
+    .click();
+  await expect(groups).toHaveCount(1);
+  await open();
+  await expect(groups).toHaveCount(1);
+});

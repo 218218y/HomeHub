@@ -75,6 +75,19 @@ test('floor rotations survive reload independently and room selection follows th
   await expect(page.getByRole('button', { name: 'התחל ניקיון' })).toBeDisabled();
 });
 
+test('a rotation saved before the full map view is kept until a view is saved', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.rotation.demo.main', '90');
+  });
+  await page.goto('/');
+  const orientation = page.locator('.orientation b');
+  await expect(orientation).toHaveText('90°');
+  await page.getByRole('button', { name: 'סיבוב ימינה' }).click();
+  await expect(orientation).toHaveText('180°');
+  await page.reload();
+  await expect(orientation).toHaveText('180°');
+});
+
 test('active rooms keep their colors while other rooms turn gray, with typed cleaning paths', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'חדרים', exact: true }).click();
