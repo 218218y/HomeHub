@@ -6,6 +6,7 @@ import {
   operationResult,
   pendingJob,
   readOperation,
+  readStatus,
   submitOperation,
   validId,
 } from './system-client.ts';
@@ -13,6 +14,7 @@ import {
 const trackingKey = 'homehub.management.operations.v1';
 type TrackedJob = { id: string; target: string; route?: string };
 type Feedback = { message: string; kind: ReturnType<typeof operationNoticeKind>; done: boolean };
+type Followed = Feedback & { id: string; accepted?: boolean };
 
 function loadTracked(): TrackedJob[] {
   try {
@@ -43,7 +45,48 @@ function persist(jobs: TrackedJob[]) {
   }
 }
 
-export function useMaintenance(keyed: boolean) {
+/**
+ * What is known of one job. A request that the journal does not name may be sent again only to a Platform that keeps
+ * one request from running twice. That is asked at the time itself, because the Platform may have changed since the
+ * request was made. On another Platform the result stays unknown.
+ */
+async function findJob({ id, route }: TrackedJob, signal: AbortSignal) {
+  try {
+    return await readOperation(id, signal);
+  } catch (error) {
+    if (!(error instanceof SystemRequestError) || error.status !== 404) throw error;
+  }
+  if (!route || (await readStatus(signal)).operationClock !== 1) return null;
+  return submitOperation(route, id, signal);
+}
+
+async function follow(tracked: TrackedJob, signal: AbortSignal): Promise<Followed> {
+  const { id, route } = tracked;
+  try {
+    const job = await findJob(tracked, signal);
+    if (!job)
+      return {
+        id,
+        message: 'תוצאת המשימה אינה זמינה ביומן. בדקו את מצב הרכיב.',
+        kind: 'warning',
+        done: true,
+      };
+    return {
+      id,
+      message: operationResult(job),
+      kind: operationNoticeKind(job),
+      done: !pendingJob(job),
+      accepted: Boolean(route),
+    };
+  } catch (error) {
+    return error instanceof SystemRequestError && error.status < 500
+      ? { id, message: error.message, kind: 'warning', done: true }
+      : { id, message: 'המעקב מנותק. המערכת תנסה להתחבר שוב.', kind: 'warning', done: false };
+  }
+}
+
+/** `keyed` says whether the Platform keeps one request from running twice; it is unknown until the status is read. */
+export function useMaintenance(keyed: boolean | undefined) {
   const [tracked, setTracked] = useState(loadTracked);
   const [submitting, setSubmitting] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<ReadonlyMap<string, Feedback>>(() => new Map());
@@ -72,40 +115,7 @@ export function useMaintenance(keyed: boolean) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function check() {
       const details = await Promise.all(
-        tracked.map(async ({ id, route }): Promise<Feedback & { id: string; accepted?: boolean }> => {
-          const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(10000)]);
-          try {
-            const job = await readOperation(id, signal).catch(error => {
-              if (
-                !route ||
-                !keyed ||
-                !id.startsWith('ff') ||
-                !(error instanceof SystemRequestError) ||
-                error.status !== 404
-              )
-                throw error;
-              return submitOperation(route, id, signal);
-            });
-            return {
-              id,
-              message: operationResult(job),
-              kind: operationNoticeKind(job),
-              done: !pendingJob(job),
-              accepted: Boolean(route),
-            };
-          } catch (error) {
-            return error instanceof SystemRequestError && error.status === 404
-              ? {
-                  id,
-                  message: 'תוצאת המשימה אינה זמינה ביומן. בדקו את מצב הרכיב.',
-                  kind: 'warning',
-                  done: !route || !id.startsWith('ff'),
-                }
-              : error instanceof SystemRequestError && error.status < 500
-                ? { id, message: error.message, kind: 'warning', done: true }
-                : { id, message: 'המעקב מנותק. המערכת תנסה להתחבר שוב.', kind: 'warning', done: false };
-          }
-        }),
+        tracked.map(job => follow(job, AbortSignal.any([stop.signal, AbortSignal.timeout(10000)]))),
       );
       if (stop.signal.aborted) return;
       setFeedback(current => new Map([...current, ...details.map(item => [item.id, item] as const)]));
@@ -127,9 +137,10 @@ export function useMaintenance(keyed: boolean) {
       stop.abort();
       clearTimeout(timer);
     };
-  }, [tracked, keyed]);
+  }, [tracked]);
 
   async function submit(route: string, target: string) {
+    if (keyed === undefined) return;
     if (awaiting.current.has(target) || jobs.current.some(job => job.target === target) || jobs.current.length >= 8)
       return;
     if (keyed) {

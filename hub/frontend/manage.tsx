@@ -383,7 +383,7 @@ export function Management() {
   const events = usePolling(readEvents, refreshTime);
   const backups = usePolling(readBackups, refreshTime);
   const operations = usePolling(readOperations, refreshTime);
-  const maintenance = useMaintenance(system.value?.operationClock === 1);
+  const maintenance = useMaintenance(system.value ? system.value.operationClock === 1 : undefined);
   const { ask, confirmation } = useConfirmation();
   const status = system.value;
   const shadow = status?.cluster?.mode === 'shadow' ? status.cluster : null;
