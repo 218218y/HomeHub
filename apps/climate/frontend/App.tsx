@@ -20,7 +20,8 @@ import { jsonObject, viewOnlyPage } from '../../../shared/ui/react/device-client
 import { ViewOnlyNote } from '../../../shared/ui/react/ViewOnlyNote';
 import { usePageRole } from '../../../shared/ui/react/usePageRole';
 import { FloatingNotice, NoticeStack } from '../../../shared/ui/react/FloatingNotice';
-import { DeviceControl, Modal } from './Controls';
+import { DeviceControl } from './Controls';
+import { Modal } from './Modal';
 import { Devices, useDeviceSearch } from './Devices';
 import { GroupEditor, Groups } from './Groups';
 import { ScheduleEditor, Schedules } from './Schedules';

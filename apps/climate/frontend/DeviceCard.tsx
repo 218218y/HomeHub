@@ -76,15 +76,28 @@ export function PowerButton({
   );
 }
 
-export function ReadingDetails({
-  device: d,
-  outdoor = false,
-  children,
-}: {
-  device: Device;
-  outdoor?: boolean;
-  children?: ReactNode;
-}) {
+/** What the unit measures: in the room, and outside when it tells. */
+export function TemperatureReadings({ device: { state } }: { device: Device }) {
+  const places = [
+    { label: 'בחדר', value: state.room, Icon: Thermometer },
+    { label: 'בחוץ', value: state.outdoor, Icon: Sun },
+  ].filter(({ value }) => value !== undefined);
+  if (!places.length) return null;
+  return (
+    <div className="control-readings">
+      {places.map(({ label, value, Icon }) => (
+        <span className="reading-item" key={label}>
+          <Icon size={18} aria-hidden="true" />
+          <span>
+            {label} <bdi>{String(value)}°</bdi>
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function ReadingDetails({ device: d, children }: { device: Device; children?: ReactNode }) {
   return (
     <div className="reading-details">
       {d.state.room !== undefined && (
@@ -92,14 +105,6 @@ export function ReadingDetails({
           <Thermometer size={17} aria-hidden="true" />
           <span>
             בחדר <bdi>{String(d.state.room)}°</bdi>
-          </span>
-        </span>
-      )}
-      {outdoor && d.state.outdoor !== undefined && (
-        <span className="reading-item">
-          <Sun size={17} aria-hidden="true" />
-          <span>
-            בחוץ <bdi>{String(d.state.outdoor)}°</bdi>
           </span>
         </span>
       )}

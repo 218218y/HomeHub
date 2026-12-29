@@ -17,7 +17,7 @@ import {
 } from './api';
 import { WeekdayPicker } from '../../../shared/ui/react/WeekdayPicker';
 import { weekOrder, weekdayNames } from '../../../shared/ui/react/week';
-import { Modal } from './Controls';
+import { Modal } from './Modal';
 
 const kinds = { weekly: 'יומי או שבועי', once: 'חד־פעמי', range: 'טווח שעות', countdown: 'ספירה לאחור' } as const;
 const settingKeys = ['mode', 'temperature', 'fan', 'vertical', 'horizontal', ...Object.keys(operatingOptions)];
