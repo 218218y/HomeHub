@@ -1030,6 +1030,7 @@ export const he = {
   cleaningStageEnding: 'מסיים את השלב',
   cleaningNextStage: 'ממתין לתחילת השלב הבא',
   cleaningPercentPending: 'האחוז יוצג עם הדיווח הבא של השואב',
+  cleaningPercentEstimated: 'הערכה לפי השטח שכבר כוסה במפה',
   cleaningProgressUnavailable: 'ממתין לדיווח התקדמות עדכני',
   nativeAliasSave: 'שמירת הכינוי',
   nativeAliasRemove: 'הסרת הכינוי',

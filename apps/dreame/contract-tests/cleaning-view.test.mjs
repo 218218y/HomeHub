@@ -19,6 +19,7 @@ test('mop after vacuuming at 94% of the vacuum stage names the stage and does no
     stage: 1,
     stages: 2,
     percent: 94,
+    estimated: false,
     overall: 47,
     steps: [
       { state: 'current', activity: 'sweep' },
@@ -90,6 +91,20 @@ test('what was not reported is left out', () => {
     ['cleaningProgramShortcut', 'mop', undefined, undefined],
   );
   assert.throws(() => decodeSnapshot({ ...base, cleaningTask: { ...vacuum, stage: 3 } }));
+});
+
+test('the covered floor stands in for a percentage that the robot did not report', () => {
+  const estimate = view({ cleaningTask: vacuum, cleaningProgress: null, cleaningEstimate: 40 });
+  assert.deepEqual(
+    [estimate.percent, estimate.estimated, estimate.overall, estimate.note],
+    [40, true, 20, 'cleaningPercentEstimated'],
+  );
+  assert.equal(view({ cleaningTask: vacuum, cleaningEstimate: 40, phase: 'paused' }).note, 'paused');
+  const reported = view({ cleaningTask: vacuum, cleaningProgress: 0, cleaningEstimate: 40 });
+  assert.deepEqual([reported.percent, reported.estimated, reported.note], [0, false, undefined]);
+  const stale = view({ connection: 'stale', cleaningTask: null, cleaningEstimate: 40 });
+  assert.deepEqual([stale.percent, stale.estimated], [undefined, false]);
+  assert.throws(() => decodeSnapshot({ ...base, cleaningEstimate: 101 }));
 });
 
 test('a shortcut names every stage, and 100% of the first one is not the end', () => {

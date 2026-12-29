@@ -64,6 +64,16 @@ pub(super) fn update_freshness(live: &mut Live) {
     } else {
         Value::Null
     };
+    // The robot's own percentage is the better one. The map tells roughly as much until it arrives.
+    live.snapshot["cleaningEstimate"] = if !stale
+        && live.snapshot["connection"] == "online"
+        && live.snapshot["cleaningJob"] == true
+        && live.snapshot["cleaningProgress"].is_null()
+    {
+        json!(live.covered)
+    } else {
+        Value::Null
+    };
     live.snapshot["cleaningTask"] = if !stale && live.snapshot["connection"] == "online" {
         let path = live.snapshot["live"]["activity"].as_str();
         live.telemetry.cleaning_task(path)
@@ -289,6 +299,41 @@ mod tests {
         project_dock(&mut live, 5, old, None);
         assert_eq!(live.snapshot["liveDock"]["pose"]["x"], 100.);
         assert_eq!(live.geometry[&5], saved);
+    }
+
+    #[test]
+    fn the_covered_floor_is_told_only_while_a_task_runs_without_a_percentage() {
+        use dreame_cloud::RawValue;
+        use dreame_model::{Status, enums::CodeEnum, enums::TaskStatus};
+        let app = crate::Bridge::new(
+            "127.0.0.1:38731".into(),
+            Default::default(),
+            std::env::temp_dir(),
+        );
+        let mut live = app.live.write().unwrap();
+        live.telemetry.robot_at = Some(Instant::now());
+        live.snapshot["connection"] = json!("online");
+        live.snapshot["cleaningJob"] = json!(true);
+        live.covered = Some(40);
+        update_freshness(&mut live);
+        assert_eq!(live.snapshot["cleaningEstimate"], 40);
+        let mut report = Status::default();
+        report.update(
+            telemetry::TASK,
+            &RawValue::Int(TaskStatus::SegmentCleaning.code()),
+        );
+        report.update(telemetry::CLEANING_PROGRESS, &RawValue::Int(12));
+        live.telemetry.merge(
+            &report,
+            Instant::now(),
+            Some(&[telemetry::TASK, telemetry::CLEANING_PROGRESS]),
+        );
+        update_freshness(&mut live);
+        assert_eq!(live.snapshot["cleaningProgress"], 12);
+        assert!(live.snapshot["cleaningEstimate"].is_null());
+        live.snapshot["cleaningJob"] = json!(false);
+        update_freshness(&mut live);
+        assert!(live.snapshot["cleaningEstimate"].is_null());
     }
 
     #[test]

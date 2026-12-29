@@ -122,6 +122,8 @@ struct Worker<'a> {
     /// The floor whose live frames are followed, and how it was recognized.
     active_id: Option<i64>,
     active_authority: Option<maps::FloorAuthority>,
+    /// The rooms of that floor, to tell how much of them is cleaned.
+    room_floor: Option<maps::RoomFloor>,
     floor_generation: u64,
     last_frame: Option<Instant>,
     last_floor_read: Option<Instant>,
@@ -198,6 +200,7 @@ pub(crate) async fn run_worker(
         tracker: maps::LiveMap::new(version),
         active_id: None,
         active_authority: None,
+        room_floor: None,
         floor_generation: 0,
         last_frame: None,
         last_floor_read: None,
@@ -293,6 +296,7 @@ impl Worker<'_> {
                 overlay.remove("activeZones");
             }
             live.snapshot["freshness"]["progressAt"] = Value::Null;
+            live.covered = None;
         });
         self.timers.progress.reset_immediately();
     }

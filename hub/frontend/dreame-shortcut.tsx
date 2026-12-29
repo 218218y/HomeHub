@@ -44,17 +44,18 @@ const phaseLabel = {
 const scopeLabel = { all: 'כל הבית', rooms: 'ניקיון חדרים', zone: 'ניקיון אזור' };
 
 /** The large number: how far the cleaning got, or else the battery. The first fact under it says which. */
-function shownReading({ phase, battery, cleaningProgress, cleaningTask, cleaningScope }: DreameShortcutSnapshot) {
+function shownReading(snapshot: DreameShortcutSnapshot) {
+  const { phase, battery, cleaningTask, cleaningScope } = snapshot;
+  const progress = snapshot.cleaningProgress ?? snapshot.cleaningEstimate;
   const scope = cleaningScope ? [scopeLabel[cleaningScope]] : [];
-  if ((phase !== 'cleaning' && phase !== 'paused') || cleaningProgress === undefined)
+  if ((phase !== 'cleaning' && phase !== 'paused') || progress === undefined)
     return { name: 'סוללה', percent: battery, facts: battery === undefined ? scope : ['סוללה', ...scope] };
+  const kind = snapshot.cleaningProgress === undefined ? 'התקדמות משוערת' : 'התקדמות';
   const name =
-    cleaningTask && cleaningTask.stages > 1
-      ? `התקדמות שלב ${cleaningTask.stage} מתוך ${cleaningTask.stages}`
-      : 'התקדמות';
+    cleaningTask && cleaningTask.stages > 1 ? `${kind}, שלב ${cleaningTask.stage} מתוך ${cleaningTask.stages}` : kind;
   return {
     name,
-    percent: cleaningProgress,
+    percent: progress,
     facts: [name, ...scope, ...(battery === undefined ? [] : [`סוללה ${battery}%`])],
   };
 }

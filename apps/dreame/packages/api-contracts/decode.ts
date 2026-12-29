@@ -472,6 +472,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   updatedAt: optional(timestamp),
   warning: maybeNull(integer),
   cleaningProgress: maybeNull(checked(integer, n => n >= 0 && n <= 100)),
+  cleaningEstimate: maybeNull(checked(integer, n => n >= 0 && n <= 100)),
   cleaningTask: maybeNull(
     checked(
       shape({

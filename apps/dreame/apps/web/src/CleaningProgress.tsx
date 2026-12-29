@@ -19,7 +19,7 @@ export function CleaningProgress({
 }) {
   const view = cleaningView(snapshot, coordinatedFresh);
   if (!view) return null;
-  const { stage, stages, percent, overall, activity, steps } = view;
+  const { stage, stages, percent, estimated, overall, activity, steps } = view;
   const several = stages !== undefined && stages > 1;
   const position = !several
     ? undefined
@@ -55,6 +55,7 @@ export function CleaningProgress({
           <ActivityIcon value={activity} size={23} />
         ) : (
           <bdi>
+            {estimated && '~'}
             {percent}
             <small>%</small>
           </bdi>

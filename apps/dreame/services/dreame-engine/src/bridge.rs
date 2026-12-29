@@ -136,6 +136,8 @@ pub(super) struct Live {
     pub(super) epoch: u64,
     pub(super) snapshot: Value,
     pub(super) geometry: HashMap<i64, Value>,
+    /// Percent of the floor of the running task that the live map shows as cleaned.
+    pub(super) covered: Option<u8>,
     pub(super) dock_observed_at: Option<Instant>,
     pub(super) robot: Option<Arc<Robot>>,
     pub(super) telemetry: telemetry::Telemetry,
@@ -180,6 +182,7 @@ impl Bridge {
                 epoch: 0,
                 snapshot,
                 geometry: HashMap::new(),
+                covered: None,
                 dock_observed_at: None,
                 robot: None,
                 telemetry: Default::default(),
@@ -288,6 +291,7 @@ impl Bridge {
         }
         live.geometry.clear();
         live.dock_observed_at = None;
+        live.covered = None;
         live.history.clear();
         live.obstacle_photos.clear();
         live.robot = None;

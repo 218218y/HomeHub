@@ -406,6 +406,8 @@ export type Snapshot = {
   faults?: FaultAlert[];
   /** Percent of the robot's current task: one stage of a program, not all of it. */
   cleaningProgress?: number | null;
+  /** Percent of the floor of that task that the live map shows as cleaned, while the robot reports none. */
+  cleaningEstimate?: number | null;
   cleaningTask?: CleaningTask | null;
   /** Stages this computer runs by itself; `stage` counts the completed ones. */
   localRun?: { stage: number; total: number; program: Mode | null } | null;

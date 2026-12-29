@@ -179,6 +179,7 @@
     "mode": null
   },
   "autoEmptyFrequency": 1,
+  "cleaningEstimate": null,
   "cleaningProgress": null,
   "cleaningTask": null,
   "pauseReason": null,
