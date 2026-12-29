@@ -11,7 +11,6 @@ export class ManualAdmission {
   #closed: () => boolean;
   #submitPlan: SubmitPlan;
   #waiting: string | null = null;
-  #admissionRetryAt = 0;
   #admissionTimes: number[] = [];
   #completionRetryAt = 0;
 
@@ -81,10 +80,8 @@ export class ManualAdmission {
       );
       return;
     }
-    if (typeof command === 'string' && context.api.dreameAdmitManual && performance.now() >= this.#admissionRetryAt) {
-      if (await this.#admitNative(context, request, command, typeof remainingMs === 'number' ? remainingMs : undefined))
-        return;
-    }
+    if (typeof command === 'string')
+      return this.#admitNative(context, request, command, typeof remainingMs === 'number' ? remainingMs : undefined);
     if ((action === 'pause' || action === 'resume' || action === 'stop') && this.#waiting !== request) {
       const state = await context.api.dreameRunningControl(device, 'enqueue', request, action);
       if (action === 'stop' && (state === 'queued' || state === 'claimed')) {
@@ -132,7 +129,6 @@ export class ManualAdmission {
     const device = context.access.scope.device;
     const started = performance.now();
     let granted = false;
-    let admissionReceived = false;
     let guardedShortcut = false;
     const releaseUndelivered = async () => {
       if (guardedShortcut)
@@ -140,20 +136,19 @@ export class ManualAdmission {
       await context.api.dreameFinishManualControl(device, request);
     };
     try {
-      const row = jsonObject(await context.api.dreameAdmitManual!(device, request, command));
-      admissionReceived = true;
+      const row = jsonObject(await context.api.dreameAdmitManual(device, request, command));
       const elapsed = performance.now() - started;
       if (row.reason === 'admissionBusy') {
         if (remainingMs !== undefined && remainingMs - elapsed < 950)
           await context.bridge.decideManual(request, null, null, { reason: 'admissionBusy' });
-        return true; // Wait within the engine's original deadline.
+        return; // Wait within the engine's original deadline.
       }
       if (
         typeof row.reason === 'string' &&
         ['activeRunConflict', 'mapRestorePending', 'mapHoldConflict', 'requestExpired'].includes(row.reason)
       ) {
         await context.bridge.decideManual(request, null, null, { reason: row.reason });
-        return true;
+        return;
       }
       if (row.request !== request || typeof row.expiresAt !== 'string' || typeof row.serverNow !== 'string')
         throw new Error('Invalid Dreame dispatch authority');
@@ -164,7 +159,7 @@ export class ManualAdmission {
       if (!Number.isFinite(remaining) || remaining < 1500) {
         await releaseUndelivered();
         await context.bridge.decideManual(request, null, null, { reason: 'requestExpired' });
-        return true;
+        return;
       }
       let hold:
         | {
@@ -205,22 +200,11 @@ export class ManualAdmission {
         this.#admissionTimes.push(Math.round(elapsed));
         if (this.#admissionTimes.length > 128) this.#admissionTimes.shift();
       }
-    } catch (error) {
-      if (
-        !admissionReceived &&
-        typeof error === 'object' &&
-        error !== null &&
-        'status' in error &&
-        error.status === 404
-      ) {
-        this.#admissionRetryAt = performance.now() + 30_000;
-        return false;
-      }
+    } catch {
       if (granted) await releaseUndelivered().catch(() => {});
       await context.bridge
         .decideManual(request, null, null, { reason: granted ? 'mapHoldConflict' : 'coordinationUnknown' })
         .catch(() => {});
     }
-    return true;
   }
 }

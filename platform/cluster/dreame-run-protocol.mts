@@ -96,15 +96,16 @@ export type Api = Pick<
   | 'dreameRunningControl'
   | 'dreameControlIntent'
   | 'dreameStopDispatch'
-  | 'dreameRegularRoomsAvailable'
   | 'dreameExtendedExecutor'
   | 'dreameReadyExtendedExecutor'
   | 'dreameFinishManualControl'
   | 'dreameRecordStageIntent'
   | 'dreameStageObservation'
   | 'dreameStationProgress'
-> &
-  Partial<Pick<ControlPlane, 'dreameMapHoldExecutor' | 'dreameAdmitManual' | 'dreameSetLocalAuthority'>>;
+  | 'dreameMapHoldExecutor'
+  | 'dreameAdmitManual'
+  | 'dreameSetLocalAuthority'
+>;
 type Endpoint = ReturnType<typeof dreameRunEndpoint>;
 // quiet() is true while the cloud's head for the run ledger proves the last read is still current: an
 // idle computer then keeps its heartbeat but stops reading the ledger every turn. readLedger() tells

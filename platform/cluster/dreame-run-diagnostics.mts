@@ -8,7 +8,7 @@ export async function runDiagnostics(state: RunState, role: Role | null, context
   const device = context.access.scope.device;
   const ledger = async () => {
     const started = performance.now();
-    const run = await state.rpc(context, { operation: 'read', event: 'native-hold-v1' });
+    const run = await state.rpc(context, { operation: 'read', event: 'native-hold-v3' });
     const readMs = Math.round(performance.now() - started);
     return run
       ? {
@@ -31,7 +31,7 @@ export async function runDiagnostics(state: RunState, role: Role | null, context
     ledger(),
     context.bridge.readiness(),
     context.api.dreameReadyExtendedExecutor(device),
-    context.api.dreameMapHoldExecutor?.(device),
+    context.api.dreameMapHoldExecutor(device),
   ]);
   const local = engine.status === 'fulfilled' ? jsonObject(engine.value) : null;
   return {
@@ -48,12 +48,7 @@ export async function runDiagnostics(state: RunState, role: Role | null, context
       : { ready: false, reason: 'bridgeUnavailable' },
     executors: {
       coordinated: extended.status === 'fulfilled' ? (isUuid(extended.value) ? 'ready' : 'waiting') : 'unavailable',
-      mapHold:
-        hold.status === 'fulfilled' && hold.value !== undefined
-          ? isUuid(hold.value)
-            ? 'ready'
-            : 'waiting'
-          : 'unavailable',
+      mapHold: hold.status === 'fulfilled' ? (isUuid(hold.value) ? 'ready' : 'waiting') : 'unavailable',
     },
   };
 }

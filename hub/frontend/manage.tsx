@@ -45,6 +45,7 @@ const actions: Readonly<Record<string, string>> = {
   'transfer-create': 'הכנת העברת מכשירים',
   'backup-auto': 'גיבוי אוטומטי',
   'install-cleanup': 'ניקוי גרסאות קודמות',
+  'interrupted-writes': 'ניקוי קבצים זמניים',
   reconcile: 'בדיקת מצב הרכיב',
   health: 'בדיקת בריאות',
   'engine-restart': 'הפעלת מנוע המצלמות',
@@ -395,7 +396,7 @@ export function Management() {
   const events = usePolling(readEvents, refreshTime);
   const backups = usePolling(readBackups, refreshTime);
   const operations = usePolling(readOperations, refreshTime);
-  const maintenance = useMaintenance(system.value ? system.value.operationClock === 1 : undefined);
+  const maintenance = useMaintenance();
   const { ask, confirmation } = useConfirmation();
   const status = system.value;
   const shadow = status?.cluster?.mode === 'shadow' ? status.cluster : null;

@@ -6,7 +6,6 @@ import {
   operationResult,
   pendingJob,
   readOperation,
-  readStatus,
   submitOperation,
   validId,
 } from './system-client.ts';
@@ -46,9 +45,8 @@ function persist(jobs: TrackedJob[]) {
 }
 
 /**
- * What is known of one job. A request that the journal does not name may be sent again only to a Platform that keeps
- * one request from running twice. That is asked at the time itself, because the Platform may have changed since the
- * request was made. On another Platform the result stays unknown.
+ * What is known of one job. A request that the journal does not name is sent again under its own ID, which Platform
+ * runs once at most. A job that was already accepted and is gone from the journal has an unknown result.
  */
 async function findJob({ id, route }: TrackedJob, signal: AbortSignal) {
   try {
@@ -56,8 +54,7 @@ async function findJob({ id, route }: TrackedJob, signal: AbortSignal) {
   } catch (error) {
     if (!(error instanceof SystemRequestError) || error.status !== 404) throw error;
   }
-  if (!route || (await readStatus(signal)).operationClock !== 1) return null;
-  return submitOperation(route, id, signal);
+  return route ? submitOperation(route, id, signal) : null;
 }
 
 async function follow(tracked: TrackedJob, signal: AbortSignal): Promise<Followed> {
@@ -85,13 +82,10 @@ async function follow(tracked: TrackedJob, signal: AbortSignal): Promise<Followe
   }
 }
 
-/** `keyed` says whether the Platform keeps one request from running twice; it is unknown until the status is read. */
-export function useMaintenance(keyed: boolean | undefined) {
+export function useMaintenance() {
   const [tracked, setTracked] = useState(loadTracked);
-  const [submitting, setSubmitting] = useState<string[]>([]);
   const [feedback, setFeedback] = useState<ReadonlyMap<string, Feedback>>(() => new Map());
   const [settledAt, setSettledAt] = useState(0);
-  const awaiting = useRef(new Set<string>());
   const jobs = useRef(tracked);
 
   function dismiss(id: string) {
@@ -139,42 +133,14 @@ export function useMaintenance(keyed: boolean | undefined) {
     };
   }, [tracked]);
 
-  async function submit(route: string, target: string) {
-    if (keyed === undefined) return;
-    if (awaiting.current.has(target) || jobs.current.some(job => job.target === target) || jobs.current.length >= 8)
-      return;
-    if (keyed) {
-      const id = newOperationId();
-      setFeedback(
-        current => new Map([...current, [id, { message: 'ממתין לקבלת הפעולה…', kind: 'pending', done: false }]]),
-      );
-      updateJobs([...jobs.current, { id, target, route }]);
-      return;
-    }
-    awaiting.current.add(target);
-    setSubmitting([...awaiting.current]);
-    try {
-      const job = await submitOperation(route);
-      updateJobs([...jobs.current, { id: job.id, target }]);
-      setFeedback(
-        current =>
-          new Map([
-            ...current,
-            [job.id, { message: operationResult(job), kind: operationNoticeKind(job), done: !pendingJob(job) }],
-          ]),
-      );
-    } catch (error) {
-      const message =
-        error instanceof SystemRequestError && error.status < 500
-          ? error.message
-          : 'קבלת הפעולה לא אומתה. בדקו את משימות התחזוקה ואת מצב הרכיב לפני ניסיון נוסף.';
-      setFeedback(current => new Map([...current, [target, { message, kind: 'warning', done: true }]]));
-      setSettledAt(Date.now());
-    } finally {
-      awaiting.current.delete(target);
-      setSubmitting([...awaiting.current]);
-    }
+  function submit(route: string, target: string) {
+    if (jobs.current.some(job => job.target === target) || jobs.current.length >= 8) return;
+    const id = newOperationId();
+    setFeedback(
+      current => new Map([...current, [id, { message: 'ממתין לקבלת הפעולה…', kind: 'pending', done: false }]]),
+    );
+    updateJobs([...jobs.current, { id, target, route }]);
   }
 
-  return { submit, feedback, dismiss, settledAt, busy: [...submitting, ...tracked.map(job => job.target)] };
+  return { submit, feedback, dismiss, settledAt, busy: tracked.map(job => job.target) };
 }

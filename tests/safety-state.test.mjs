@@ -356,7 +356,6 @@ test('every data entry a component names is classified against the storage contr
         'room-shortcuts',
         'living-kitchen',
         'voice-attempts',
-        'shortcut-aliases',
         'shortcut-alias-sync',
         'attention',
       ],

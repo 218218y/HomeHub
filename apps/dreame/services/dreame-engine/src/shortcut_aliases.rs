@@ -15,7 +15,6 @@ const MAX_ALIASES: usize = 128;
 const MAX_ALIAS: usize = 40;
 const MAX_NAME: usize = 200;
 // Room for every entry at its longest name, alias and icons.
-const MAX_FILE: usize = 192 * 1024;
 
 /// A cleaning mode shown as an icon beside the shortcut.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -87,21 +86,6 @@ fn valid(id: i64, name: &str) -> bool {
     u32::try_from(id).is_ok_and(|id| id > 0) && !name.is_empty() && name.chars().count() <= MAX_NAME
 }
 
-fn folder(root: &FilePath) -> PathBuf {
-    root.join("shortcut-aliases")
-}
-
-fn legacy(root: &FilePath, device: Uuid) -> io::Result<Vec<Alias>> {
-    match fs::read(folder(root).join(format!("{device}.json"))) {
-        Ok(bytes) if bytes.len() <= MAX_FILE => {
-            serde_json::from_slice(&bytes).map_err(io::Error::other)
-        }
-        Ok(_) => Err(io::Error::other("invalid alias file")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(error),
-    }
-}
-
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Edit {
@@ -165,18 +149,9 @@ fn pending(edit: &Edit, cloud: &Cloud, id: i64) -> bool {
             .is_none_or(|receipt| receipt.edit_id != edit.edit_id)
 }
 
-fn projected(
-    root: &FilePath,
-    device: Uuid,
-    edits: &BTreeMap<i64, Edit>,
-    cloud: &Cloud,
-) -> io::Result<Vec<Alias>> {
-    let mut entries: BTreeMap<_, _> = legacy(root, device)?
-        .into_iter()
-        .map(|entry| (entry.id, entry))
-        .collect();
+fn projected(edits: &BTreeMap<i64, Edit>, cloud: &Cloud) -> Vec<Alias> {
+    let mut entries = BTreeMap::new();
     for (id, row) in &cloud.items {
-        entries.remove(id);
         if let Some(value) = row.value.as_ref().filter(|value| value.id == *id) {
             entries.insert(*id, value.clone());
         }
@@ -189,12 +164,12 @@ fn projected(
             }
         }
     }
-    Ok(entries.into_values().collect())
+    entries.into_values().collect()
 }
 
 fn read(root: &FilePath, device: Uuid) -> io::Result<Vec<Alias>> {
     let (edits, cloud) = state(root, device)?;
-    projected(root, device, &edits, &cloud)
+    Ok(projected(&edits, &cloud))
 }
 
 fn apply(root: &FilePath, device: Uuid, change: Change) -> io::Result<Vec<Alias>> {
@@ -205,7 +180,7 @@ fn apply(root: &FilePath, device: Uuid, change: Change) -> io::Result<Vec<Alias>
         alias: change.alias.unwrap_or_default(),
         marks: change.marks,
     });
-    let mut entries = projected(root, device, &edits, &cloud)?;
+    let mut entries = projected(&edits, &cloud);
     if change.expected.as_ref().is_some_and(|expected| {
         entries.iter().find(|entry| entry.id == change.id) != expected.value.as_ref()
     }) {
@@ -235,7 +210,7 @@ fn apply(root: &FilePath, device: Uuid, change: Change) -> io::Result<Vec<Alias>
     let dir = sync_folder(root);
     fs::create_dir_all(&dir)?;
     views::write_json(&dir, &format!("{device}.edits.json"), &edits)?;
-    projected(root, device, &edits, &cloud)
+    Ok(projected(&edits, &cloud))
 }
 
 #[derive(Deserialize)]
@@ -257,7 +232,7 @@ fn report(root: &FilePath, device: Uuid) -> io::Result<serde_json::Value> {
         })
         .collect::<Vec<_>>();
     Ok(serde_json::json!({
-        "aliases": projected(root, device, &edits, &cloud)?,
+        "aliases": projected(&edits, &cloud),
         "conflicts": conflicts,
         "pending": edits.iter().any(|(id, edit)| pending(edit, &cloud, *id)),
         "shared": cloud.scope.is_some(),
@@ -400,18 +375,9 @@ mod tests {
     }
 
     #[test]
-    fn a_cloud_tombstone_overrides_legacy_and_conflicts_retain_the_shared_value() {
+    fn a_removed_name_stays_removed_and_conflicts_retain_the_shared_value() {
         let root = std::env::temp_dir().join(format!("dreame-alias-{}", Uuid::new_v4()));
         let device = Uuid::new_v4();
-        fs::create_dir_all(folder(&root)).unwrap();
-        views::write_json(
-            &folder(&root),
-            &format!("{device}.json"),
-            &serde_json::json!([
-                {"id": 32, "name": "TRY", "alias": "Legacy"}
-            ]),
-        )
-        .unwrap();
         fs::create_dir_all(sync_folder(&root)).unwrap();
         let cloud_file = format!("{device}.cloud.json");
         views::write_json(

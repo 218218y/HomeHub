@@ -24,7 +24,7 @@ import { createLiveSessions, sharedPair } from './device-live.mts';
 import { createCameraOccupancy, engineUsesCamera, type ReadEngineStreams } from './device-occupancy.mts';
 import { DeviceError } from './device-protocol.mts';
 import { createRecordingRoutes } from './device-recording-routes.mts';
-import { channelAllowlist, groupKey, supportsDirect, targetFor, type Send } from './device-request.mts';
+import { channelAllowlist, groupKey, targetFor, type Send } from './device-request.mts';
 import { createDeviceRoutes } from './device-routes.mts';
 import { hasReadOnlyCameraSettings, createCameraSettings } from './device-settings.mts';
 import { activeWorkers, runTool, stopWorkers, verifyBuild } from './device-tool.mts';
@@ -284,7 +284,7 @@ export function createDeviceService({
       archiveCache: files.health(),
       eventCache: events.health(),
       configuredChannels: sources.size,
-      directChannels: [...sources.values()].filter(supportsDirect).length,
+      directChannels: [...sources.values()].filter(source => source.direct === true).length,
       liveClients: live.size,
       recentSignInFailure: failures.lastSignInFailure(),
       recentErrors: failures.list(),

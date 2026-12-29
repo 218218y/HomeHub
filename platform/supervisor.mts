@@ -13,6 +13,7 @@ import {
   pipe,
   read,
   registry as loadRegistry,
+  removeInterruptedWrites,
   runtime,
   safeId,
   stateDir,
@@ -334,7 +335,6 @@ async function status() {
     restoreResumeFailures: restoreState.resumeFailures,
     versionRecovery: transactions.report,
     operationJournal: maintenance?.status() ?? 'journalUnavailable',
-    operationClock: 1,
     eventJournal: eventJournal.report,
     apps: await Promise.all(ids.map(id => describe(id, rows))),
   };
@@ -831,7 +831,11 @@ const turn = new SupervisorTurn(
   },
   incidents,
 );
-if (!trial) await turn.recover();
+if (!trial) {
+  await turn.recover();
+  for (const directory of [data, stateDir])
+    await incidents.watch('system', 'interrupted-writes', () => removeInterruptedWrites(directory));
+}
 const server = rpcServer(await token(), webToken, dispatch, reportFailure);
 await new Promise((resolve, reject) => {
   server.once('error', reject);

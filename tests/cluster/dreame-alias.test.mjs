@@ -58,8 +58,7 @@ test('Dreame shortcut aliases converge independently with tombstones, conflicts 
     await writeFile(file, JSON.stringify(all));
     return editId;
   };
-  await mkdir(join(a, 'shortcut-aliases'));
-  await writeFile(join(a, 'shortcut-aliases', device + '.json'), JSON.stringify([value(32, 'Table')]));
+  await edit(a, 32, value(32, 'Table'), 0);
   await syncDreameAliases(a, first);
   await syncDreameAliases(b, second);
   await syncDreameAliases(c, third);

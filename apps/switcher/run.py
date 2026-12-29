@@ -3,38 +3,13 @@ import asyncio
 import logging
 import msvcrt
 import os
-from contextlib import suppress
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI
 
 from application import PORT, create_app
 from local_home.service_log import service_log
-
-
-async def serve(server: uvicorn.Server, app: FastAPI, path: Path) -> None:
-    def stop_requested() -> bool:
-        try:
-            return path.read_text(encoding="ascii").strip() == str(os.getpid())
-        except FileNotFoundError:
-            return False
-
-    async def watch_stop() -> None:
-        # Another process writes the file. Nothing in this one can signal it.
-        while not stop_requested():  # noqa: ASYNC110
-            await asyncio.sleep(0.4)
-        app.state.stopping = True
-        app.state.control.notify()
-        server.should_exit = True
-
-    stop = asyncio.create_task(watch_stop())
-    try:
-        await server.serve()
-    finally:
-        stop.cancel()
-        with suppress(asyncio.CancelledError):
-            await stop
+from local_home.supervision import serve_managed
 
 
 def main() -> None:
@@ -70,14 +45,15 @@ def main() -> None:
                     limit_concurrency=64,
                 )
             )
-            pid_file, stop_file = args.data / "engine.pid", args.data / "stop"
-            stop_file.unlink(missing_ok=True)
-            pid_file.write_text(str(os.getpid()), encoding="ascii")
-            try:
-                asyncio.run(serve(server, app, stop_file))
-            finally:
-                stop_file.unlink(missing_ok=True)
-                pid_file.unlink(missing_ok=True)
+
+            def end_streams() -> None:
+                app.state.stopping = True
+                app.state.control.notify()
+
+            # A Platform of before 30.12.2026 names no file, and writes this one.
+            stop_file = os.environ.setdefault("HOMEHUB_STOP_FILE", str(args.data / "stop"))
+            Path(stop_file).unlink(missing_ok=True)
+            asyncio.run(serve_managed(server, end_streams))
 
 
 if __name__ == "__main__":

@@ -161,8 +161,8 @@ export async function stopGroup(id: ComponentId, group: Group | undefined) {
   const children = [group.app, group.engine].filter(Boolean);
   let forced;
   try {
-    if (alive(group.app) && (group.stopFile || id === 'switcher')) {
-      await fs.writeFile(group.stopFile || join(group.dataDir, 'stop'), String(group.app.pid), 'ascii');
+    if (alive(group.app) && group.stopFile) {
+      await fs.writeFile(group.stopFile, String(group.app.pid), 'ascii');
       const until = Date.now() + (id === 'switcher' ? 28000 : 18000);
       while (alive(group.app) && Date.now() < until) await delay(100);
     }
@@ -208,8 +208,9 @@ export async function startGroup(
   env.HOMEHUB_LOG = '1';
   delete env.CAMERA_GO2RTC_FIREWALL_RULE;
   if (group.offline) env.HOMEHUB_PREFLIGHT = '1';
-  if (release.gracefulStop === 1 && id !== 'switcher') {
-    group.stopFile = join(dataDir, '.stop-' + crypto.randomUUID());
+  if (release.gracefulStop === 1) {
+    // A Switcher release of before 30.12.2026 knows only this name.
+    group.stopFile = join(dataDir, id === 'switcher' ? 'stop' : '.stop-' + crypto.randomUUID());
     env.HOMEHUB_STOP_FILE = group.stopFile;
   }
   const port = String(componentPort(registry, id));
@@ -267,7 +268,6 @@ export async function startGroup(
       location = join(dataDir, database);
     }
     args.push('--port', port, '--data', location);
-    if (id === 'switcher' && preflight) args.push('--homehub-preflight');
   }
   env.HOMEHUB_RELEASE_VERSION = release.version;
   const app = launch(

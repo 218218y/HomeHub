@@ -42,7 +42,7 @@ const selection = () => ({
 });
 const deadline = future => new Date(Date.now() + (future ? 15000 : -1)).toISOString();
 
-test('a timed-out ledger read cannot masquerade as no run or downgrade the coordination protocol', async () => {
+test('a timed-out ledger read cannot masquerade as no run', async () => {
   const events = [];
   let timedOut = true;
   const ledger = new RunLedger(async (_context, transition) => {
@@ -129,22 +129,15 @@ async function scenario(
     let pendingBrowser = null;
     let decideBrowser;
     const cloud = {
-      async dreameRegularRoomsAvailable() {
-        return regularPlan !== null || backupStop;
-      },
       async dreameExtendedExecutor() {
         return extendedExecutor;
       },
       async dreameReadyExtendedExecutor() {
         return extendedReady ? extendedExecutor : null;
       },
-      ...(mapHold
-        ? {
-            async dreameMapHoldExecutor() {
-              return extendedExecutor;
-            },
-          }
-        : {}),
+      async dreameMapHoldExecutor() {
+        return mapHold ? extendedExecutor : null;
+      },
       async dreameRecordStageIntent(id, fence, permit, generation, digest, envelope) {
         assert.equal(id, device);
         assert.deepEqual(
@@ -454,11 +447,11 @@ async function scenario(
           ready: true,
           engine,
           stopDispatch: backupStop || mapHold ? 2 : null,
-          mapHoldProtocol: mapHold ? 1 : null,
-          shortcutProtocol: mapHold ? 2 : null,
+          mapHoldProtocol: 1,
+          shortcutProtocol: 2,
+          regularAreaProtocol: 1,
           stageIntentProtocol: sharedStageIntent ? 1 : null,
-          regularRooms: regularPlan !== null,
-          regularPlans: extendedPlan !== null || mapHold,
+          regularPlans: true,
         };
       },
       async arm() {
@@ -2145,7 +2138,8 @@ test("an idle household keeps the app's view fresh with few cloud requests", asy
   const { requests, unknown, longest } = await idleHousehold(t);
   assert.ok(longest <= 7500, `the view was once ${longest} ms old; the app gives up after 15 seconds`);
   assert.deepEqual(unknown, []);
-  assert.ok(requests / 10 <= 25, `${requests / 10} requests a minute`);
+  // Four of these are heartbeats and reads of each minute; the rest are the five questions of a slow view.
+  assert.ok(requests / 10 <= 28, `${requests / 10} requests a minute`);
 });
 
 test('one failed request never reaches the app as a lost ledger', async t => {

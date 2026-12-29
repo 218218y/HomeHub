@@ -65,7 +65,7 @@ export class DreameHistoryWorker {
   constructor(path: string) {
     this.#store = new RunStore(path);
     this.#view = new RunView(this.#state, this.#store, this.#ledger);
-    this.#presence = new RunPresence(this.#state, this.#ledger, this.#view);
+    this.#presence = new RunPresence(this.#state, this.#view);
     this.#submission = new RunSubmission(
       this.#state,
       this.#store,
@@ -175,12 +175,7 @@ export class DreameHistoryWorker {
   }
 
   async #changeExecutionAuthority(context: Context, local: boolean) {
-    if (
-      !context.api.dreameSetLocalAuthority ||
-      this.#store.role !== 'executor' ||
-      this.#store.roleChange ||
-      this.#store.pending
-    )
+    if (this.#store.role !== 'executor' || this.#store.roleChange || this.#store.pending)
       throw new Error('Local execution requires an approved executor and a settled submission queue');
     const previous = this.#store.localAuthority;
     const { scope } = context.access;

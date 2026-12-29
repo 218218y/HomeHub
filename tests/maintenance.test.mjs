@@ -28,6 +28,7 @@ import {
 import { recoveryDecision } from '../platform/health-monitor.mts';
 import { metadata } from '../platform/state.mts';
 import { fault, faults, publicFault, recordFault } from '../platform/faults.mts';
+import { removeInterruptedWrites } from '../platform/paths.mts';
 import { testWorkspace } from './workspace.mjs';
 import registry from '../config/apps.json' with { type: 'json' };
 
@@ -393,6 +394,18 @@ test('SQLite snapshots preserve committed WAL writes in one portable database', 
   } finally {
     original.close();
   }
+});
+
+test('a copy that an interrupted write left is removed, and a write in progress and other files stay', async t => {
+  const directory = await testWorkspace(t, 'interrupted-writes');
+  const copy = name => name + '.' + crypto.randomUUID() + '.tmp';
+  const [old, current, foreign] = [copy('process-events.json'), copy('process-events.json'), copy('notes.txt')];
+  for (const name of [old, current, foreign, 'process-events.json']) await fs.writeFile(join(directory, name), '');
+  const before = new Date(Date.now() - 2 * 60 * 60_000);
+  for (const name of [old, foreign, 'process-events.json']) await fs.utimes(join(directory, name), before, before);
+  await removeInterruptedWrites(directory);
+  assert.deepEqual((await fs.readdir(directory)).sort(), [current, foreign, 'process-events.json'].sort());
+  await removeInterruptedWrites(join(directory, 'not-created-yet'));
 });
 
 test('snapshot retries a mid-copy edit and refuses to publish a persistently changing tree', async t => {

@@ -37,6 +37,19 @@ export const exists = async (path: string): Promise<boolean> =>
     },
   );
 export const write = (path: string, value: unknown): Promise<void> => writeAtomicJson(path, value, 2, '\n');
+/** A write that a power cut stopped leaves its copy behind. No write takes an hour, so an older copy has no owner. */
+export async function removeInterruptedWrites(directory: string, now = Date.now()): Promise<void> {
+  const names = await fs.readdir(directory).catch(error => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  for (const name of names) {
+    if (!/\.json\.[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\.tmp$/.test(name)) continue;
+    const path = join(directory, name);
+    const written = await fs.lstat(path).catch(() => null);
+    if (written?.isFile() && now - written.mtimeMs > 60 * 60_000) await fs.rm(path, { force: true });
+  }
+}
 export async function registry() {
   const defaults = await read(process.env.HOMEHUB_REGISTRY || join(runtime, 'apps.json'));
   const settings = await optional(join(data, 'homehub.json'), {});

@@ -70,13 +70,9 @@ export function targetFor<T extends CameraSource>(source: T | null | undefined) 
   return {
     ...source,
     group: createHmac('sha256', groupKey).update(did).digest('hex').slice(0, 24),
-    direct: supportsDirect(source),
+    direct: source.direct === true,
   };
 }
-
-// Older verified device binaries used a single live/SD model allowlist.
-export const supportsDirect = (source: Pick<CameraSource, 'direct' | 'recordings'>) =>
-  (source.direct ?? source.recordings) === true;
 
 // The caller knows what it asked for and checks every field it uses.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

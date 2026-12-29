@@ -29,12 +29,9 @@ function application(id, port) {
   };
 }
 
-/**
- * A Platform behind the management page. `clock` says whether it keeps one request from running twice. It counts what
- * the page asked, and `runs` holds the requests that it carried out.
- */
-async function platform(page, { clock }) {
-  const state = { clock, jobs: [], details: 0, posts: [], runs: [], statusFails: false, loseReply: false };
+/** A Platform behind the management page. It counts what the page asked, and `runs` holds what it carried out. */
+async function platform(page) {
+  const state = { jobs: [], details: 0, posts: [], runs: [], offline: false, loseReply: false };
   const json = (route, status, value) => route.fulfill({ status, json: value });
   await page.route(system + '**', route => {
     const request = route.request();
@@ -43,11 +40,11 @@ async function platform(page, { clock }) {
       const id = request.headers()['idempotency-key'];
       state.posts.push([path, id]);
       if (state.missingCommand) return json(route, 404, { error: 'notFound' });
-      if (id && !state.clock) return json(route, 503, { error: 'unavailable' });
+      if (state.offline) return json(route, 503, { error: 'unavailable' });
       let job = state.jobs.find(item => item.id === id);
       if (!job) {
         const [, app, action] = path.split('/');
-        job = { id: id ?? 'b'.repeat(32), action, args: [app], status: 'queued', queuedAt: moment };
+        job = { id, action, args: [app], status: 'queued', queuedAt: moment };
         state.jobs.push(job);
         state.runs.push(path);
       }
@@ -58,11 +55,9 @@ async function platform(page, { clock }) {
       return json(route, 202, job);
     }
     if (path === 'status') {
-      if (state.statusFails) return json(route, 503, { error: 'unavailable' });
       return json(route, 200, {
         apiVersion: 1,
         apps: [application('hub', components.hub.port), application('camera', components.camera.port)],
-        ...(state.clock && { operationClock: 1 }),
       });
     }
     if (path === 'operations') return json(route, 200, state.jobs);
@@ -84,12 +79,12 @@ test('The management page follows a maintenance job to an end that it can prove'
   t.after(() => server.close());
 
   /** Opens the page over its own Platform, with jobs that an earlier visit of this tab left. */
-  async function open(t, options, tracked = []) {
+  async function open(t, tracked = []) {
     const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
     t.after(() => context.close());
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
-    const state = await platform(page, options);
+    const state = await platform(page);
     await page.addInitScript(
       ([key, jobs]) => {
         if (jobs.length && !sessionStorage.getItem(key)) sessionStorage.setItem(key, JSON.stringify(jobs));
@@ -106,12 +101,13 @@ test('The management page follows a maintenance job to an end that it can prove'
   const waiting = () => [{ id: requestId(), target: 'camera', route: 'apps/camera/restart' }];
   const enabled = button => button.and(button.page().locator(':enabled')).waitFor();
 
-  await t.test('after a return to an older Platform the result is unknown and the component is free', async t => {
-    const { page, state, restart, stored } = await open(t, { clock: false }, waiting());
+  const accepted = () => [{ id: requestId(), target: 'camera' }];
+  await t.test('an accepted job that is gone from the journal ends as unknown and frees the component', async t => {
+    const { page, state, restart, stored } = await open(t, accepted());
     await page.locator('#feedback').getByText(unavailable).waitFor();
     await enabled(restart);
     assert.deepEqual(await stored(), []);
-    assert.deepEqual(state.posts, [], 'nothing is sent again to a Platform that may run it twice');
+    assert.deepEqual(state.posts, [], 'an accepted request is not sent again');
     const asked = state.details;
     await page.waitForTimeout(3500);
     assert.equal(state.details, asked, 'an answered question is not asked again');
@@ -119,8 +115,8 @@ test('The management page follows a maintenance job to an end that it can prove'
   });
 
   await t.test('a job that still runs there keeps the component closed', async t => {
-    const tracked = waiting();
-    const context = await open(t, { clock: false }, []);
+    const tracked = accepted();
+    const context = await open(t);
     context.state.jobs = [
       { id: 'c'.repeat(32), action: 'restart', args: ['camera'], status: 'running', queuedAt: moment },
     ];
@@ -134,22 +130,22 @@ test('The management page follows a maintenance job to an end that it can prove'
     assert.equal(await context.restart.isDisabled(), true);
   });
 
-  await t.test('without a known Platform nothing is sent and the job is kept', async t => {
+  await t.test('while Platform does not answer the job is kept, and it runs once afterwards', async t => {
     const tracked = waiting();
-    const { page, state, restart, stored } = await open(t, { clock: true }, []);
-    state.statusFails = true;
+    const { page, state, restart, stored } = await open(t);
+    state.offline = true;
     await page.evaluate(([key, jobs]) => sessionStorage.setItem(key, JSON.stringify(jobs)), [trackingKey, tracked]);
     await page.reload();
     await page.locator('#feedback').getByText('המעקב מנותק. המערכת תנסה להתחבר שוב.').waitFor();
     assert.equal(await restart.isDisabled(), true);
-    assert.deepEqual([state.posts, await stored()], [[], tracked]);
-    state.statusFails = false;
+    assert.deepEqual([state.runs, await stored()], [[], tracked]);
+    state.offline = false;
     await page.waitForFunction(() => document.querySelector('#feedback')?.textContent?.includes('הפעולה מתבצעת'));
     assert.deepEqual(state.runs, ['apps/camera/restart']);
   });
 
   await t.test('a lost reply and a reload ask for the same request and run it once', async t => {
-    const { page, state, restart, stored } = await open(t, { clock: true });
+    const { page, state, restart, stored } = await open(t);
     state.loseReply = true;
     await enabled(restart);
     await restart.click();
@@ -165,7 +161,7 @@ test('The management page follows a maintenance job to an end that it can prove'
   });
 
   await t.test('a command that the Hub does not know ends as a refusal', async t => {
-    const { page, state, restart, stored } = await open(t, { clock: true }, []);
+    const { page, state, restart, stored } = await open(t);
     state.missingCommand = true;
     await page.evaluate(([key, jobs]) => sessionStorage.setItem(key, JSON.stringify(jobs)), [trackingKey, waiting()]);
     await page.reload();

@@ -167,7 +167,7 @@ test(
               ),
             );
         } else if (req.url === '/rest/v1/rpc/homehub_sync_heads') {
-          res.writeHead(404).end('{}'); // an older server: the agent keeps polling the snapshot
+          res.writeHead(503).end('{}'); // heads that do not answer: the agent keeps polling the snapshot
         } else {
           assert.fail('Unexpected shadow endpoint');
         }

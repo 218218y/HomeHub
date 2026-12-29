@@ -100,7 +100,6 @@ export interface SystemStatus {
   apiVersion: 1;
   apps: AppStatus[];
   operationJournal?: string;
-  operationClock?: 1;
   eventJournal?: { status: string; discarded?: number };
   versionRecovery?: { id: string }[];
   restoreRecovery?: { status: string };
@@ -208,7 +207,6 @@ function status(value: unknown): SystemStatus {
       value.apps.every(app) &&
       new Set(value.apps.map(item => item.id)).size === value.apps.length &&
       optional(value.operationJournal, text) &&
-      optional(value.operationClock, item => item === 1) &&
       optional(value.eventJournal, item => record(item) && text(item.status) && optional(item.discarded, integer)) &&
       optional(value.versionRecovery, item => Array.isArray(item) && item.every(row => record(row) && appId(row.id))) &&
       optional(value.restoreRecovery, item => record(item) && text(item.status)) &&
@@ -361,11 +359,11 @@ export function newOperationId(now = Date.now()) {
   );
 }
 
-export function submitOperation(route: string, id?: string, signal?: AbortSignal) {
-  return api(route, value => checked<MaintenanceJob>(value, isJob(value) && (!id || id === value.id)), {
+export function submitOperation(route: string, id: string, signal: AbortSignal) {
+  return api(route, value => checked<MaintenanceJob>(value, isJob(value) && id === value.id), {
     method: 'POST',
-    headers: { 'X-HomeHub-Client': 'management', Prefer: 'respond-async', ...(id && { 'Idempotency-Key': id }) },
-    signal: signal ?? AbortSignal.timeout(10000),
+    headers: { 'X-HomeHub-Client': 'management', Prefer: 'respond-async', 'Idempotency-Key': id },
+    signal,
   });
 }
 

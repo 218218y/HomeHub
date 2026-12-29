@@ -28,12 +28,7 @@ function householdSchedules(adapter: 'climate' | 'lighting'): SyncTask {
 export function applicationTasks(ports: { aircare: number }): SyncTask[] {
   return [
     { component: 'dreame', scope: 'dreame-default', files: ['default-device.json'], read: syncDreameDefaultDevice },
-    {
-      component: 'dreame',
-      scope: 'dreame-alias',
-      files: ['shortcut-aliases', 'shortcut-alias-sync'],
-      read: syncDreameAliases,
-    },
+    { component: 'dreame', scope: 'dreame-alias', files: ['shortcut-alias-sync'], read: syncDreameAliases },
     {
       component: 'dreame',
       scope: 'dreame-cleaning',

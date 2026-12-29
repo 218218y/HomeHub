@@ -1,12 +1,15 @@
 import asyncio
+import os
 import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from application import create_app
+from run import main
 
 
 class ShutdownTests(unittest.IsolatedAsyncioTestCase):
@@ -51,3 +54,26 @@ class ShutdownTests(unittest.IsolatedAsyncioTestCase):
                 release.set()
                 if write is not None:
                     await asyncio.gather(write, return_exceptions=True)
+
+
+class StopFileTests(unittest.TestCase):
+    def test_the_named_file_is_watched_and_a_platform_that_names_none_finds_the_former_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            data, named = Path(folder) / "data", Path(folder) / ".stop-1"
+            for environment, watched in (({"HOMEHUB_STOP_FILE": str(named)}, named), ({}, data / "stop")):
+                data.mkdir(exist_ok=True)
+                watched.touch()
+                seen = []
+                kept = {key: value for key, value in os.environ.items() if key != "HOMEHUB_STOP_FILE"}
+                with (
+                    patch.dict(os.environ, {**kept, **environment}, clear=True),
+                    patch("sys.argv", ["run.py", "--data", str(data)]),
+                    patch("run.service_log"),
+                    patch("run.create_app"),
+                    patch("run.uvicorn"),
+                    patch("run.serve_managed", new=lambda *_args: None),
+                    patch("run.asyncio.run", new=lambda _task: seen.append(os.environ["HOMEHUB_STOP_FILE"])),
+                ):
+                    main()
+                self.assertEqual(seen, [str(watched)])
+                self.assertFalse(watched.exists(), "a file of the previous run must not stop this one")

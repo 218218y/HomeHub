@@ -194,7 +194,7 @@ test(
     const journal = await operations(directory, async () => ({ executed: ++executions }));
     const server = rpcServer('test-operator-token', secret, (command, args) => {
       if (command === 'status' && responseUnavailable) return undefined;
-      if (command === 'status') return { apiVersion: 1, apps, ...(modern && { operationClock: 1 }) };
+      if (command === 'status') return { apiVersion: 1, apps };
       if (command === 'cluster-configuration') return { apiVersion: 1, data: null };
       if (command === 'lan-device') return args[0] === 'list' ? { apiVersion: 1, devices: [] } : { removed: args[1] };
       if (command === 'operations') return journal.get(args[0]);

@@ -60,8 +60,6 @@ export class RunSubmission {
         this.#state.label = existing.state;
         return;
       }
-      if (regular && !(await context.api.dreameRegularRoomsAvailable(context.access.scope.device)))
-        throw new Error('The Dreame coordinator needs the regular room migration');
       const saved = await (regular ? context.bridge.regularPlans() : context.bridge.plans());
       if (!Array.isArray(saved)) throw new Error('Dreame plan list is unavailable');
       let chosen = saved.find(row => jsonObject(row).id === shortcut);
@@ -119,9 +117,9 @@ export class RunSubmission {
         const device = context.access.scope.device;
         const executor =
           payload.format === 4
-            ? await context.api.dreameMapHoldExecutor?.(device)
+            ? await context.api.dreameMapHoldExecutor(device)
             : payload.area != null
-              ? (await this.#ledger.areaCapability(context)).ready
+              ? await this.#ledger.capableExecutor(context, 'area')
               : await context.api.dreameReadyExtendedExecutor(device);
         if (!executor) return null;
         const active = await this.#read(context);

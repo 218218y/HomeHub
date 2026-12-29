@@ -586,13 +586,7 @@ if (location.origin !== cloudOrigin || !paths.length) {
         location.href = connectionLink(homeComputer, device, isUserName(data.user) ? data.user : undefined);
       return;
     }
-    // A gateway older than the path field is accepted; a different path is not.
-    if (
-      current.ready ||
-      data?.type !== 'homehub:gateway-ready' ||
-      data.version !== 1 ||
-      (data.path !== undefined && data.path !== current.path)
-    )
+    if (current.ready || data?.type !== 'homehub:gateway-ready' || data.version !== 1 || data.path !== current.path)
       return;
     clearTimeout(current.timer);
     current.ready = true;

@@ -3,15 +3,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { optional, write } from '../paths.mts';
 import { isUuid, jsonObject, type ControlPlane } from './control-plane.mts';
-import {
-  isRevision,
-  previousReceipts,
-  replicaScope,
-  sendEdits,
-  WriteBudget,
-  type Edit,
-  type InitialValue,
-} from './settings-replica.mts';
+import { isRevision, previousReceipts, replicaScope, sendEdits, WriteBudget, type Edit } from './settings-replica.mts';
 
 type Api = Pick<ControlPlane, 'origin' | 'home' | 'dreameAliases' | 'changeDreameAlias'>;
 type Alias = { id: number; name: string; alias: string; marks?: { mode: string; passes: number }[] };
@@ -71,12 +63,10 @@ async function devices(directory: string, suffix: string) {
 }
 
 export async function syncDreameAliases(directory: string, api: Api) {
-  const legacyDirectory = join(directory, 'shortcut-aliases');
   const syncDirectory = join(directory, 'shortcut-alias-sync');
   const scope = replicaScope(api);
   const cloud = jsonObject(await api.dreameAliases());
   const localDevices = new Set([
-    ...(await devices(legacyDirectory, '.json')),
     ...(await devices(syncDirectory, '.edits.json')),
     ...(await devices(syncDirectory, '.cloud.json')),
     ...Object.keys(cloud),
@@ -95,12 +85,6 @@ export async function syncDreameAliases(directory: string, api: Api) {
       items[key] = row(value, key);
     }
     const edits = jsonObject(await optional(join(syncDirectory, device + '.edits.json'), {}));
-    const legacy = await optional(join(legacyDirectory, device + '.json'), []);
-    if (!Array.isArray(legacy) || legacy.length > 128) throw new Error('Invalid legacy aliases');
-    // Legacy data supplies initial values only. Tombstones prevent re-import.
-    const initial = legacy
-      .map((value): [string, InitialValue] => [String(jsonObject(value).id), { value, initial: true }])
-      .filter(([key]) => aliasId(key) && !Object.hasOwn(edits, key));
     const changes = Object.entries(edits).map(([key, edit]): [string, Edit] => {
       aliasId(key);
       return [key, jsonObject(edit)];
@@ -112,7 +96,7 @@ export async function syncDreameAliases(directory: string, api: Api) {
         row,
         change: (key, ...change) => api.changeDreameAlias(device, aliasId(key), ...change),
       },
-      [...initial, ...changes],
+      changes,
       {
         items,
         receipts: previousReceipts(previous, scope),

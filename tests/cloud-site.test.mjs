@@ -466,11 +466,9 @@ test('Cloud site explains each failed path, waits for a permission prompt and fa
   });
   assert.equal(elements.welcome.hidden, false);
   site.ready('remote', { type: 'homehub:gateway-ready', version: 1 });
-  assert.equal(
-    elements.welcome.hidden,
-    true,
-    'a gateway without the path field is accepted on the path it was opened on',
-  );
+  assert.equal(elements.welcome.hidden, false, 'a page that does not name its path is not taken for the gateway');
+  site.ready('remote');
+  assert.equal(elements.welcome.hidden, true);
   // After a connection was established, a reconnection stays on the path asked for.
   replies.remote.push(async () => site.answer('remote'));
   elements['lost-reconnect'].click();

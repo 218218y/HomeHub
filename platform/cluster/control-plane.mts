@@ -537,11 +537,6 @@ export class ControlPlane {
     );
   }
 
-  async dreameRegularRoomsAvailable(device: string) {
-    this.#requireDreameHistoryTarget(device);
-    return (await this.#rpc('dreame_regular_rooms_available', { p_device: device }, true)) === true;
-  }
-
   async dreameExtendedExecutor(device: string) {
     this.#requireDreameHistoryTarget(device);
     const reply = await this.#rpc('dreame_extended_executor', { p_device: device }, true);

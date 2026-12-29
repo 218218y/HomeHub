@@ -67,7 +67,6 @@ export class ShadowAgent {
   #gate = new SyncGate();
   #bell: RealtimeBell | null = null;
   #headsAfter = 0;
-  #headsUnsupportedUntil = 0;
   #wakeSnapshot = false;
   #wakeHeads = false;
   #heard = false;
@@ -482,8 +481,7 @@ export class ShadowAgent {
         this.#session &&
         this.#identity &&
         !this.#closing &&
-        (now >= this.#headsAfter || headsDue) &&
-        performance.now() >= this.#headsUnsupportedUntil
+        (now >= this.#headsAfter || headsDue)
       ) {
         await this.#headsPass(settings, this.#session, this.#identity.nodeId);
       }
@@ -598,20 +596,13 @@ export class ShadowAgent {
         // node presence and as a safety net, not to find changes.
         if (this.#failures === 0) this.#next = Math.max(this.#next, performance.now() + 25_000);
       }
-    } catch (error) {
-      // An older server has no heads call, so every scope is polled. Any other failure says nothing
-      // about the data: the last heads stay valid for the time they were trusted for, and the
-      // question is repeated with a growing pause. Reading everything instead would answer a
-      // struggling project with its heaviest load.
-      if (errorStatus(error) === 404) {
-        this.#gate.forget();
-        this.#gate.setPace(2_500);
-        this.#headsUnsupportedUntil = performance.now() + 600_000;
-      } else {
-        this.#headsFailures++;
-        this.#headsAfter =
-          performance.now() + Math.min(60_000, 2_000 * 2 ** Math.min(this.#headsFailures, 5)) + Math.random() * 250;
-      }
+    } catch {
+      // A failure says nothing about the data: the last heads stay valid for the time they were
+      // trusted for, and the question is repeated with a growing pause. Reading everything instead
+      // would answer a struggling project with its heaviest load.
+      this.#headsFailures++;
+      this.#headsAfter =
+        performance.now() + Math.min(60_000, 2_000 * 2 ** Math.min(this.#headsFailures, 5)) + Math.random() * 250;
     }
   }
 }

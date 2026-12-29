@@ -116,14 +116,12 @@ export class RunView {
   // Asks the cloud, shows the answer to the app and reports whether an executor is ready.
   async #publish(context: Context) {
     const run = await this.#ledger.readActive(context);
-    const regularPlansAvailable = await this.#ledger.supportsExtendedPlans(context);
+    const regularPlansAvailable = await this.#ledger.executorConfigured(context);
     const ready =
       regularPlansAvailable &&
       (await context.api.dreameReadyExtendedExecutor(context.access.scope.device).then(isUuid));
-    const hold = await this.#ledger.mapHoldAvailability(context);
-    if (!hold.reachable) throw new Error('Dreame map hold availability could not be verified');
-    const shortcutReady =
-      hold.executor !== null && (await this.#ledger.shortcutCapability(context)).ready === hold.executor;
+    const holder = await this.#ledger.mapHoldExecutor(context);
+    const shortcutReady = holder !== null && (await this.#ledger.capableExecutor(context, 'shortcut')) === holder;
     // Only the selected observer may issue an automatic removal. A successor
     // starts its own evidence window and cannot inherit another engine's timer.
     const observer = run?.state === 'cancel_review' ? run.owner : run?.candidate;
@@ -131,13 +129,13 @@ export class RunView {
       run?.shortcut && this.#store.role === 'executor' && observer === context.node
         ? shortcutGuard(run, context.access.open(run.runId, run.checkpoint))
         : null;
-    const areaReady = !run && (await this.#ledger.areaCapability(context)).ready !== null;
+    const areaReady = !run && (await this.#ledger.capableExecutor(context, 'area')) !== null;
     if (this.#state.closed || this.#store.roleChange) return ready;
     const view: View = [
       run,
       regularPlansAvailable,
       ready,
-      hold.executor !== null,
+      holder !== null,
       shortcutReady,
       guard,
       areaReady,

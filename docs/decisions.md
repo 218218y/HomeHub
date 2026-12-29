@@ -34,6 +34,9 @@
 
 ## Dreame
 
+- סנכרון של הגדרות, תצוגה, קיצורים וזהות שואב אינו נועל שליטה, ומעבר בין שואבים אינו פקודה. תיאום של פעולה פיזית הוא לפי שואב, לא לפי חשבון, מחשב או בית.
+- פקודה שתוצאתה אינה ידועה אינה נשלחת שוב. קודם נבדקים היומן והמצב הפיזי. סירוב נושא סיבה בשם (`namedReasons` ב־`apps/web/src/api.ts`), ותקלת תקשורת אינה מוצגת כפעולה אחרת.
+- אין מצב עצמאי בזמן שהענן נפל, כל עוד אי אפשר להוכיח בעלות בלעדית: שעון שפג או מחשב שנראה כבוי אינם הוכחה. קריאה והגדרות מקומיות נשארות זמינות. אין לקצר חלון בטיחות כדי לעמוד ביעד של זמן.
 - `packages/api-contracts/decode.ts` הוא runtime decoder ל-HTTP/SSE, לא generic cast. `navigationMap: null` שולל navigation authority, שונה משדה חסר. malformed command reply = receipt lookup/uncertain, לא resend. map preferences require matching acknowledgement; drive status failure משבית תנועה חדשה ומשחרר hold לפי stop path.
 - `map-repository.ts` application-owned, מפתח device/map/revision, coalescing, cancel אחרי subscriber אחרון, fence ל-late retry/clear, עד 12 entries עם active pinned, 8s read, 2–30s backoff, useSyncExternalStore. logout clear. geometry ישנה display-only. קריאת מפה חיה דורשת התאמה לשואב הנבחר ולגרסת המפה בשרת, והמאגר מאמת את הזהות בתשובה. התזמונים משתמשים באותו מאגר כמו לוח השליטה והנהיגה.
 - `services/dreame-engine/src/journal.rs`: mutex מקומי, canonical UUID filename, bounded JSON (1024-byte read limit קיים), immutable receipt identity/stage בעת החלפת reserved receipt, אין dispatch stage regression. per-device scan לא מדלג על רשומה פגומה; retention שומר corrupt/unresolved/unrelated. schema נשמר כולל optional legacy fields. רשומה לא אמינה עלולה לחסום schedule API עד בדיקה, לא למחוק אוטומטית. mutex אינו distributed ownership.

@@ -13,6 +13,7 @@ from .contracts import Json
 from .request_log import report_warnings
 from .storage import SQLiteStore
 from .task_lifecycle import cancel_tasks
+from .windows_sockets import complete_reset_connections
 
 LOG = logging.getLogger(__name__)
 
@@ -23,7 +24,8 @@ type Factory = Callable[[Callable[[], None]], Awaitable[None]]
 SUSPENDED = 1.0
 
 
-async def serve_managed(server: uvicorn.Server) -> None:
+async def serve_managed(server: uvicorn.Server, stopping: Callable[[], None] | None = None) -> None:
+    """Serve until the supervisor asks to stop. `stopping` ends the long answers that would delay that."""
     stop_file = os.environ.get("HOMEHUB_STOP_FILE")
     if not stop_file:
         return await server.serve()
@@ -33,11 +35,14 @@ async def serve_managed(server: uvicorn.Server) -> None:
         # The supervisor creates a local file. Nothing in this process can signal it.
         while not Path(stop_file).is_file():  # noqa: ASYNC110, ASYNC240
             await asyncio.sleep(0.3)
+        if stopping:
+            stopping()
         server.should_exit = True
 
     watcher = asyncio.create_task(watch_stop())
     try:
-        await server.serve()
+        with complete_reset_connections():
+            await server.serve()
     finally:
         watcher.cancel()
         with suppress(asyncio.CancelledError):
