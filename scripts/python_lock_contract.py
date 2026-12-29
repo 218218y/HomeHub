@@ -32,6 +32,13 @@ def shared_metadata(root=ROOT):
     return tomllib.loads((root / "shared/python/local_home/pyproject.toml").read_text(encoding="utf-8"))
 
 
+def test_client(root=ROOT):
+    """The HTTP client that the tests of every app use. AirCare also runs on it, so its requirement decides."""
+    return next(
+        line for line in requirements_lines(root / "apps/aircare/requirements.txt") if line.startswith("httpx==")
+    )
+
+
 def inputs_for(app, root=ROOT):
     if app not in APPS:
         raise ValueError(f"Unknown Python build application: {app}")
@@ -39,7 +46,7 @@ def inputs_for(app, root=ROOT):
     shared = shared_metadata(root)
     extras = [
         "pyinstaller==6.22.3",
-        "httpx==0.28.1",
+        test_client(root),
         *shared["project"]["dependencies"],
         *shared["build-system"]["requires"],
     ]

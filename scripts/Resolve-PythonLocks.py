@@ -63,11 +63,16 @@ def lock_from_report(report):
 
 def kept_versions(lock, updated):
     """Constraints that hold every locked package at its version, except the named ones."""
-    entries = parse_lock(lock)
     names = {canonical(name) for name in updated}
-    if not names <= entries.keys():
-        raise ValueError(f"Not in the lock: {', '.join(sorted(names - entries.keys()))}")
-    return "".join(f"{name}=={version}\n" for name, (version, _) in entries.items() if name not in names)
+    return "".join(f"{name}=={version}\n" for name, (version, _) in parse_lock(lock).items() if name not in names)
+
+
+def check_names(locks, updated):
+    """A named package may belong to one app only, but a name that no app has is a mistake."""
+    known = {name for lock in locks for name in parse_lock(lock)}
+    unknown = {canonical(name) for name in updated} - known
+    if unknown:
+        raise ValueError(f"Not in any lock: {', '.join(sorted(unknown))}")
 
 
 def pip(python, *args):
@@ -100,6 +105,9 @@ def main():
     output = args.output.resolve()
     if output.exists():
         parser.error(f"Output already exists; choose a new directory: {output}")
+    present = {app: (ROOT / "apps" / app / LOCK_NAME).read_text(encoding="utf-8") for app in APPS}
+    if args.only:
+        check_names(present.values(), args.only)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="homehub-python-lock-", dir=output.parent) as temp:
         scratch = Path(temp)
@@ -113,8 +121,7 @@ def main():
             report = scratch / f"{app}.json"
             constraints = scratch / f"{app}.constraints.txt"
             if args.only:
-                lock = (ROOT / "apps" / app / LOCK_NAME).read_text(encoding="utf-8")
-                constraints.write_text(kept_versions(lock, args.only), encoding="utf-8", newline="\n")
+                constraints.write_text(kept_versions(present[app], args.only), encoding="utf-8", newline="\n")
             pip(
                 python,
                 "install",
