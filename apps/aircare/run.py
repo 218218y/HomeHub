@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import os
+from collections.abc import Sequence
 from pathlib import Path
 
 import uvicorn
@@ -11,7 +12,7 @@ from local_home.supervision import serve_managed
 PORT = 38738
 
 
-def main(argv=None):
+def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--data", type=Path)

@@ -1,6 +1,7 @@
 import unittest
 
-from control import Action, actions_conflict, capture, equal, normalized
+from lamp_state import capture, equal, normalized
+from models import Action, actions_conflict
 
 
 class TestLampState(unittest.TestCase):

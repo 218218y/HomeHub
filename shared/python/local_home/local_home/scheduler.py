@@ -1,12 +1,25 @@
 import asyncio
-from collections import namedtuple
+from collections.abc import Callable, Iterator, Sequence, Set
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import combinations
 from time import monotonic, time
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 from .command_state import retryable_before_dispatch
+from .contracts import (
+    Action,
+    Conflicts,
+    Guard,
+    Json,
+    Matches,
+    ResolveAction,
+    ScheduleController,
+    ScheduleStore,
+    no_beat,
+)
+from .household_schedules import HouseholdSchedules
 from .task_lifecycle import cancel_tasks
 
 ZONE = ZoneInfo("Asia/Jerusalem")
@@ -14,11 +27,21 @@ START_GRACE = 12
 RETRY_WINDOW = 55
 HISTORY_WINDOW = 86400
 
-# `deferred` marks a range shutdown that was moved out of a clock-change gap.
-Event = namedtuple("Event", "stamp action edge deferred")
+
+class Event(NamedTuple):
+    stamp: float
+    action: Action
+    edge: str
+    # A range shutdown that was moved out of a clock-change gap.
+    deferred: bool
 
 
-def wall_time(value):
+# A receipt, the revision of the schedule that claimed it, and its action, when there still is one.
+type Claimed = tuple[Json, str, Action | None]
+type Selected = tuple[Json, str, Action]
+
+
+def wall_time(value: datetime) -> float | None:
     if value.tzinfo is not None:
         raise ValueError("התאריך והשעה צריכים להיות לפי שעון ישראל")
     local = value.replace(tzinfo=ZONE, fold=0)
@@ -27,11 +50,11 @@ def wall_time(value):
     return local.timestamp()
 
 
-def event_time(value):
+def event_time(value: datetime) -> float | None:
     return value.timestamp() if value.tzinfo is not None else wall_time(value)
 
 
-def edge_time(item, edge, local):
+def edge_time(item: Json, edge: str, local: datetime) -> tuple[float | None, bool]:
     """Return the instant of a recurring edge and whether it left a clock-change gap.
 
     A start that does not exist is skipped together with its end, which would
@@ -54,7 +77,7 @@ def edge_time(item, edge, local):
     return None, False
 
 
-def occurrence_pattern(item):
+def occurrence_pattern(item: Json) -> Iterator[tuple[int, str, date | None, Action, str]]:
     if item["kind"] == "once":
         moment = datetime.fromisoformat(item["at"])
         if moment.tzinfo:
@@ -68,12 +91,12 @@ def occurrence_pattern(item):
             yield (day + overnight) % 7, item["end"][:5], None, item.get("end_action", {"power": 0}), "end"
 
 
-def pattern(item):
+def pattern(item: Json) -> Iterator[tuple[int, str, date | None, Action]]:
     for day, clock, exact, action, _edge in occurrence_pattern(item):
         yield day, clock, exact, action
 
 
-def overlapping(a, b, actions_conflict):
+def overlapping(a: Json, b: Json, actions_conflict: Conflicts) -> bool:
     if not a["enabled"] or not b["enabled"] or not set(a["devices"]).intersection(b["devices"]):
         return False
     for day, clock, exact, action in pattern(a):
@@ -81,16 +104,16 @@ def overlapping(a, b, actions_conflict):
             if day != other_day or clock != other_clock or (exact and other_exact and exact != other_exact):
                 continue
             if exact or other_exact:
-                date = exact or other_exact
+                day_of_both = exact or other_exact
                 first = (
                     event_time(datetime.fromisoformat(a["at"]))
                     if exact
-                    else wall_time(datetime.fromisoformat(f"{date}T{clock}"))
+                    else wall_time(datetime.fromisoformat(f"{day_of_both}T{clock}"))
                 )
                 second = (
                     event_time(datetime.fromisoformat(b["at"]))
                     if other_exact
-                    else wall_time(datetime.fromisoformat(f"{date}T{other_clock}"))
+                    else wall_time(datetime.fromisoformat(f"{day_of_both}T{other_clock}"))
                 )
                 if first is None or second is None or int(first) // 60 != int(second) // 60:
                     continue
@@ -99,7 +122,7 @@ def overlapping(a, b, actions_conflict):
     return False
 
 
-def next_event(item, after):
+def next_event(item: Json, after: float) -> Event | None:
     if not item["enabled"]:
         return None
     if item["paused_until"]:
@@ -123,28 +146,37 @@ def next_event(item, after):
     return min(choices, key=lambda choice: (choice.stamp, choice.edge != "start"), default=None)
 
 
-def next_occurrence(item, after):
+def next_occurrence(item: Json, after: float) -> tuple[float, Action, str] | None:
     event = next_event(item, after)
     return event[:3] if event else None
 
 
-def next_run(item, after):
+def next_run(item: Json, after: float) -> tuple[float, Action] | None:
     occurrence = next_occurrence(item, after)
     return occurrence[:2] if occurrence else None
 
 
 class Scheduler:
-    def __init__(self, store, controller, actions_conflict, *, is_shutdown, resolve_action=dict, household=None):
+    def __init__(
+        self,
+        store: ScheduleStore,
+        controller: ScheduleController,
+        actions_conflict: Conflicts,
+        *,
+        is_shutdown: Callable[[Action], bool],
+        resolve_action: ResolveAction = dict,
+        household: HouseholdSchedules | None = None,
+    ) -> None:
         self.store, self.controller = store, controller
         self.actions_conflict = actions_conflict
         self.is_shutdown = is_shutdown
         self.resolve_action = resolve_action
         self.household = household
-        self.active = set()
-        self.latest = {}
-        self.failure = None
+        self.active: set[asyncio.Task[None]] = set()
+        self.latest: dict[str, float] = {}
+        self.failure: BaseException | None = None
 
-    async def run(self, beat=lambda: None):
+    async def run(self, beat: Callable[[], None] = no_beat) -> None:
         self.failure = None
         self.store.recover()
         self.controller.changed()
@@ -160,12 +192,12 @@ class Scheduler:
         finally:
             await cancel_tasks(self.active)
 
-    def finished(self, task):
+    def finished(self, task: asyncio.Task[None]) -> None:
         self.active.discard(task)
         if not task.cancelled() and (error := task.exception()) is not None:
             self.failure = error
 
-    def occurrences(self, item, now):
+    def occurrences(self, item: Json, now: float) -> Iterator[Event]:
         event = next_event(item, item["cursor"])
         while event is not None and event.stamp <= now:
             yield event
@@ -173,11 +205,11 @@ class Scheduler:
             # last day of recurring occurrences after a long outage.
             event = next_event(item, max(event.stamp, now - HISTORY_WINDOW))
 
-    def tick(self, now):
-        due: dict = {}
-        deferred = set()
+    def tick(self, now: float) -> None:
+        due: dict[str, list[Claimed]] = {}
+        deferred: set[str] = set()
         changed = False
-        latest: dict = {}
+        latest: dict[str, float] = {}
         sampled_at = monotonic()
         with self.store.transaction():
             for identity, item in self.store.all("schedules").items():
@@ -235,8 +267,16 @@ class Scheduler:
         if changed:
             self.controller.changed()
 
-    async def execute(self, device, stamp, generation, commands, deadline, deferred=frozenset()):
-        def eligible(receipt, revision):
+    async def execute(
+        self,
+        device: str,
+        stamp: float,
+        generation: int,
+        commands: Sequence[Claimed],
+        deadline: float,
+        deferred: Set[str] = frozenset(),
+    ) -> None:
+        def eligible(receipt: Json, revision: str) -> bool:
             current = self.store.get("schedules", receipt["schedule"])
             now = time()
             return bool(
@@ -247,14 +287,14 @@ class Scheduler:
                 and monotonic() < deadline
             )
 
-        def superseded():
+        def superseded() -> bool:
             return (
                 self.latest.get(device) != stamp
                 or self.controller.generations.get(device, 0) != generation
                 or self.controller.last_override.get(device, 0) > stamp
             )
 
-        def yields(receipt, action):
+        def yields(receipt: Json, action: Action | None) -> bool:
             # A shutdown moved out of a clock gap gives way to a rule that the
             # user actually placed in that minute, for as long as that rule stands.
             return (
@@ -270,8 +310,8 @@ class Scheduler:
                 )
             )
 
-        def select():
-            selected = []
+        def select() -> list[Selected]:
+            selected: list[Selected] = []
             for receipt, revision, action in commands:
                 identity = receipt["id"]
                 if not eligible(receipt, revision):
@@ -284,7 +324,7 @@ class Scheduler:
                     selected.append((receipt, revision, action))
             return selected
 
-        results = {}
+        results: dict[str, str] = {}
         for delay in (0, 4, 12):
             if delay:
                 await asyncio.sleep(delay)
@@ -296,15 +336,15 @@ class Scheduler:
                         results[receipt["id"]] = "conflict"
                     break
 
-                def guard(relevant=relevant):
+                def guard(relevant: Sequence[Selected] = relevant) -> bool:
                     return not superseded() and all(eligible(r, rev) for r, rev, _ in relevant)
 
-                action = {}
+                action: Action = {}
                 for _, _, fields in relevant:
                     action.update(fields)
-                matches = None
+                matches: Matches | None = None
 
-                def report(predicate):
+                def report(predicate: Matches) -> None:
                     nonlocal matches
                     matches = predicate
 
@@ -314,12 +354,16 @@ class Scheduler:
                         outcome = "canceled"
                     else:
                         identity, until = permit
+
+                        def permitted(until: float = until, guard: Guard = guard) -> bool:
+                            return monotonic() < until and guard()
+
                         outcome = "unknown"
                         try:
                             outcome = await self.controller.command(
                                 device,
                                 action,
-                                guard=lambda until=until, guard=guard: monotonic() < until and guard(),
+                                guard=permitted,
                                 report=report,
                             )
                         finally:

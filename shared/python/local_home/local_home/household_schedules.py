@@ -6,15 +6,20 @@ admission replies. Only a consumed cloud permit can authorize a shared run.
 
 import asyncio
 import os
+from collections.abc import Callable, Iterable
 from copy import deepcopy
 from pathlib import Path
 from time import monotonic, time
 from uuid import UUID, uuid4
 
+from .contracts import Action, Json, ResolveAction, ScheduleController, ScheduleStore
 from .json_files import read_json, write_json
 
+# Builds the saved form of a schedule from its fields and the devices it commands.
+type Normalize = Callable[[Json, list[str]], Json]
 
-def schedule_source(store, identity):
+
+def schedule_source(store: ScheduleStore, identity: str) -> str:
     state = store.get("settings", "household_schedule_sync") or {}
     if identity in state.get("conflicts", {}):
         return "conflict"
@@ -24,17 +29,23 @@ def schedule_source(store, identity):
 
 
 class HouseholdSchedules:
-    def __init__(self, directory, store, controller, adapter, normalize, resolve_action=dict):
-        self.directory = Path(directory)
+    def __init__(
+        self,
+        directory: Path,
+        store: ScheduleStore,
+        controller: ScheduleController,
+        normalize: Normalize,
+        resolve_action: ResolveAction = dict,
+    ) -> None:
         self.store, self.controller = store, controller
-        self.adapter, self.normalize, self.resolve_action = adapter, normalize, resolve_action
-        self.cloud = self.directory / "household-schedules-cloud.json"
-        self.edits = self.directory / "household-schedules-edits.json"
-        self.requests = self.directory / "household-schedule-requests"
+        self.normalize, self.resolve_action = normalize, resolve_action
+        self.cloud = directory / "household-schedules-cloud.json"
+        self.edits = directory / "household-schedules-edits.json"
+        self.requests = directory / "household-schedule-requests"
         self.cluster_state = os.getenv("HOMEHUB_CLUSTER_STATE")
 
     @property
-    def enabled(self):
+    def enabled(self) -> bool:
         if self.cloud.exists():
             return True
         if not self.cluster_state:
@@ -44,7 +55,7 @@ class HouseholdSchedules:
             for name in ("cluster-replica.json", "cluster-enrollment.json", "cluster-shadow.json")
         )
 
-    def definition(self, item):
+    def definition(self, item: Json | None) -> Json | None:
         if item is None:
             return None
         spec = item.get("form", item)
@@ -67,7 +78,7 @@ class HouseholdSchedules:
             "skipUtc": item.get("skip") if (item.get("skip") or 0) > time() else None,
         }
 
-    def record(self, value):
+    def record(self, value: Json) -> Json:
         form = {
             "name": value["name"],
             "kind": value["cadence"],
@@ -79,8 +90,6 @@ class HouseholdSchedules:
             "enabled": value["enabled"],
             "paused_until": value["pausedUntil"],
         }
-        if self.adapter == "climate":
-            form["devices"] = value["devices"]
         return {
             **self.normalize(form, value["devices"]),
             "revision": str(uuid4()),
@@ -89,12 +98,12 @@ class HouseholdSchedules:
         }
 
     @staticmethod
-    def current_value(value):
+    def current_value(value: Json | None) -> Json | None:
         if value and value.get("skipUtc") and value["skipUtc"] <= time():
             return {**value, "skipUtc": None}
         return value
 
-    def reconcile(self):
+    def reconcile(self) -> None:
         if not self.enabled:
             return
         projection = read_json(self.cloud, {})
@@ -172,13 +181,11 @@ class HouseholdSchedules:
         if changed:
             self.controller.changed()
 
-    async def claim(self, device, stamp, action, relevant):
+    async def claim(
+        self, device: str, stamp: float, action: Action, relevant: Iterable[tuple[Json, str, Action]]
+    ) -> tuple[str, float] | None:
         """No permit (including a lost reply) means no physical dispatch."""
-        if self.adapter == "climate":
-            observed = self.controller.device(device)
-            if not observed or observed.get("online") is not True:
-                return None
-        elif not self.controller.online or not self.controller.device or self.controller.device["id"] != device:
+        if not self.controller.reachable(device):
             return None
         projection = read_json(self.cloud, {})
         state = self.store.get("settings", "household_schedule_sync") or {}
@@ -229,7 +236,7 @@ class HouseholdSchedules:
             reply.unlink(missing_ok=True)
         return None
 
-    def finish(self, permit, outcome):
+    def finish(self, permit: str, outcome: str) -> None:
         if self.requests.is_dir():
             state = (
                 "verified"

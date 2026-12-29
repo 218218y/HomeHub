@@ -19,7 +19,7 @@ PORT = 38733
 FRONTEND = Path(__file__).resolve().parent / "dist" / "web"
 
 
-def runtime(parent, port):
+def runtime(parent: Path, port: int) -> None:
     parent.mkdir(parents=True, exist_ok=True)
     with (parent / "engine.lock").open("a+b") as lock:
         lock.seek(0)
@@ -48,7 +48,7 @@ def runtime(parent, port):
             asyncio.run(serve_managed(server), loop_factory=config.get_loop_factory())
 
 
-def main():
+def main() -> None:
     if sys.argv[1:] == ["--homehub-plan"]:
         from backend.cluster_plan import plan, plan_from_stdin
 

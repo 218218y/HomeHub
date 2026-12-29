@@ -4,6 +4,8 @@ import json
 import os
 import re
 import sys
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 from time import monotonic
 
@@ -18,9 +20,11 @@ from boundary import Access, register_boundary
 from control import Controller
 from hardware_ownership import hold_hardware
 from local_home.backup import backup_database
+from local_home.contracts import Json
 from local_home.navigation import home_redirect
 from local_home.request_log import RequestLog
 from local_home.supervision import serve_managed, service_health
+from store import Store
 
 PORT = 38734
 VERSION = "0.2.1"
@@ -35,15 +39,15 @@ class Scan(BaseModel):
 
 
 def create_app(
-    port=PORT,
-    data=None,
+    port: int = PORT,
+    data: Path | None = None,
     *,
-    preflight=False,
-    web_directory=STATIC,
-    cookie=COOKIE,
-    controller_factory=Controller,
-    hardware_guard=hold_hardware,
-):
+    preflight: bool = False,
+    web_directory: Path = STATIC,
+    cookie: str = COOKIE,
+    controller_factory: Callable[[Store], Controller] = Controller,
+    hardware_guard: Callable[[], AbstractContextManager[None]] = hold_hardware,
+) -> FastAPI:
     data = data or Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "YeelightDiagnostics" / "lighting.sqlite3"
     app = FastAPI(
         title="Local Lighting",
@@ -62,7 +66,7 @@ def create_app(
     app.add_middleware(RequestLog)
 
     @app.get("/")
-    async def page():
+    async def page() -> FileResponse:
         result = FileResponse(web_directory / "index.html")
         result.set_cookie(cookie, access.session, path="/", httponly=True, samesite="strict")
         return result
@@ -70,7 +74,7 @@ def create_app(
     app.add_api_route("/home", home_redirect, methods=["GET", "HEAD"], include_in_schema=False)
 
     @app.get("/health")
-    async def health():
+    async def health() -> JSONResponse:
         health = service_health(app.state.store, app.state.workers)
         return JSONResponse(
             {
@@ -85,7 +89,7 @@ def create_app(
         )
 
     @app.get("/assets/{name}", include_in_schema=False)
-    async def asset(name: str):
+    async def asset(name: str) -> FileResponse:
         if not re.fullmatch(r"[\w-]+\.(?:js|css|svg|woff2)", name, re.ASCII):
             raise HTTPException(404)
         path = web_directory / "assets" / name
@@ -94,19 +98,19 @@ def create_app(
         return FileResponse(path)
 
     @app.get("/lighting.webmanifest", include_in_schema=False)
-    async def manifest():
+    async def manifest() -> FileResponse:
         return FileResponse(web_directory / "lighting.webmanifest", media_type="application/manifest+json")
 
     @app.get("/lamp.svg", include_in_schema=False)
-    async def icon():
+    async def icon() -> FileResponse:
         return FileResponse(web_directory / "lamp.svg", media_type="image/svg+xml")
 
-    @app.get("/openapi.json", include_in_schema=False)
-    async def schema():
+    @app.get("/openapi.json", include_in_schema=False, response_model=None)
+    async def schema() -> Json:
         return app.openapi()
 
-    @app.post(API + "/discovery")
-    async def scan(body: Scan):
+    @app.post(API + "/discovery", response_model=None)
+    async def scan(body: Scan) -> Json:
         nonlocal last_scan
         try:
             address = lan.local_ipv4(body.address) if body.address is not None else None
@@ -125,7 +129,7 @@ def create_app(
     return app
 
 
-async def diagnostic(args):
+async def diagnostic(args: argparse.Namespace) -> Json:
     with hold_hardware():
         if not args.verify_brightness:
             return await lan.diagnose(args.ip, expected_id=args.expect_id)
@@ -141,7 +145,7 @@ async def diagnostic(args):
         }
 
 
-def main():
+def main() -> None:
     if sys.argv[1:] == ["--homehub-plan"]:
         from cluster_plan import plan, plan_from_stdin
 

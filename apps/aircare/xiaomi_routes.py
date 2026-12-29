@@ -1,9 +1,12 @@
 import re
 
+from fastapi import FastAPI
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt, field_validator
 
+from local_home.contracts import Json
 from xiaomi_cloud import REGIONS, CloudError
+from xiaomi_import import Flow
 
 
 class XiaomiRegion(BaseModel):
@@ -12,7 +15,7 @@ class XiaomiRegion(BaseModel):
 
     @field_validator("region")
     @classmethod
-    def valid_region(cls, value):
+    def valid_region(cls, value: str) -> str:
         if value not in REGIONS:
             raise ValueError("Invalid Xiaomi region")
         return value
@@ -24,14 +27,14 @@ class XiaomiPassword(XiaomiRegion):
 
     @field_validator("username")
     @classmethod
-    def valid_username(cls, value):
+    def valid_username(cls, value: SecretStr) -> SecretStr:
         if not re.fullmatch(r"[A-Za-z0-9@.+_\-]{1,256}", value.get_secret_value()):
             raise ValueError("Invalid username")
         return value
 
     @field_validator("username", "password")
     @classmethod
-    def valid_secret(cls, value):
+    def valid_secret(cls, value: SecretStr) -> SecretStr:
         text = value.get_secret_value()
         if not 1 <= len(text) <= 256 or any(
             ord(char) < 32 or ord(char) == 127 or 0xD800 <= ord(char) <= 0xDFFF for char in text
@@ -47,7 +50,7 @@ class XiaomiCaptcha(BaseModel):
 
     @field_validator("code")
     @classmethod
-    def valid_code(cls, value):
+    def valid_code(cls, value: SecretStr) -> SecretStr:
         if not re.fullmatch(r"[A-Za-z0-9]{1,32}", value.get_secret_value()):
             raise ValueError("Invalid CAPTCHA")
         return value
@@ -59,7 +62,7 @@ class XiaomiEmailCode(BaseModel):
 
     @field_validator("code")
     @classmethod
-    def valid_code(cls, value):
+    def valid_code(cls, value: SecretStr) -> SecretStr:
         if not re.fullmatch(r"[0-9]{6}", value.get_secret_value()):
             raise ValueError("Invalid email verification code")
         return value
@@ -71,15 +74,15 @@ class XiaomiSelection(BaseModel):
 
     @field_validator("keys")
     @classmethod
-    def valid_keys(cls, values):
+    def valid_keys(cls, values: list[str]) -> list[str]:
         if len(values) != len(set(values)) or any(not re.fullmatch(r"[a-f0-9]{24}", key) for key in values):
             raise ValueError("Invalid device selection")
         return values
 
 
-def register_xiaomi_routes(app):
-    def xiaomi_view(flow):
-        return flow.public(app.state.ctl) if flow is not None else None
+def register_xiaomi_routes(app: FastAPI) -> None:
+    def xiaomi_view(flow: Flow | None) -> Json | None:
+        return flow.public(app.state.ctl.registry) if flow is not None else None
 
     @app.get("/api/xiaomi")
     async def xiaomi_current():

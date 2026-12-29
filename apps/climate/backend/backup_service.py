@@ -4,10 +4,15 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from local_home.contracts import Json
 from local_home.errors import Invalid
 
 from . import scheduler
+from .controller import Controller
+from .group_service import Groups
 from .models import DeviceDetails, Display, Group, Mac, Schedule, validate_action
+from .schedule_service import Schedules
+from .store import Store
 
 
 class Backup(BaseModel):
@@ -18,7 +23,7 @@ class Backup(BaseModel):
     groups: list[Group] = Field(max_length=250)
 
 
-def export_backup(controller, schedules, groups, display):
+def export_backup(controller: Controller, schedules: Schedules, groups: Groups, display: Json) -> Json:
     derived = {"id", "source", "next", "next_action", "skipping"}
     return {
         "version": 1,
@@ -29,7 +34,7 @@ def export_backup(controller, schedules, groups, display):
     }
 
 
-def restore_backup(store, controller, schedules, backup):
+def restore_backup(store: Store, controller: Controller, schedules: Schedules, backup: Backup) -> None:
     if backup.version != 1:
         raise Invalid("גרסת גיבוי אינה נתמכת")
     items = {str(uuid4()): scheduler.normalize(s) for s in backup.schedules}

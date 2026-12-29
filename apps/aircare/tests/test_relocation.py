@@ -40,11 +40,11 @@ class RelocationTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         await self.ctl.drain_refreshes()
-        self.ctl.db.close()
+        self.ctl.registry.db.close()
         self.folder.cleanup()
 
     def address(self, identity):
-        return (self.ctl.active(identity) or self.ctl.pending(identity))["ip"]
+        return (self.ctl.registry.active(identity) or self.ctl.registry.pending(identity))["ip"]
 
     def renumber(self, moves):
         states = {old: self.transport.states.pop(old) for old in moves}
@@ -100,7 +100,7 @@ class RelocationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.ctl.queue_import(item), "pending")
         view = await self.ctl.refresh(identity)
         self.assertEqual((view["ip"], view["availability"]), (SECOND, "online"))
-        self.assertIsNone(self.ctl.pending(identity))
+        self.assertIsNone(self.ctl.registry.pending(identity))
 
     async def test_a_pending_import_whose_old_address_was_reused_is_searched_again(self):
         other = dict(self.transport.states[SECOND], id="0000beef")
@@ -118,7 +118,7 @@ class RelocationTests(unittest.IsolatedAsyncioTestCase):
         with patch("devices.monotonic", return_value=self.ctl.searched[identity] + SEARCH_INTERVAL + 1):
             await monitor_once(self.ctl)
         self.assertEqual(self.address(identity), "192.168.1.77")
-        self.assertIsNone(self.ctl.pending(identity))
+        self.assertIsNone(self.ctl.registry.pending(identity))
 
 
 class LocateTests(unittest.TestCase):

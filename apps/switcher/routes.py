@@ -2,21 +2,24 @@
 
 import asyncio
 import json
+from collections.abc import Coroutine
 from contextlib import suppress
 from importlib.metadata import version
-from typing import Annotated
+from typing import Annotated, Any
 
 from aioswitcher.bridge import SWITCHER_UDP_BROADCAST_PORTS
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import Field
 
 from control import DeviceError
 from local_home.command_state import command_outcome
+from local_home.contracts import Json
 from models import AutoShutdown, Backup, Body, Power, Preferences, Schedule, ScheduleRevision, ScheduleState, Uid
+from schedule_change import DeletedSchedule, EditedSchedule, NewSchedule, ScheduleChange, SwitchedSchedule
 
 
-def _health(app, preflight):
+def _health(app: FastAPI, preflight: bool) -> Json:
     control = app.state.control
     listener = app.state.listener
     discovery = "disabled" if listener is None else "stopped" if listener.done() else control.discovery
@@ -31,14 +34,14 @@ def _health(app, preflight):
     }
 
 
-async def _finish_write(app, coro):
+async def _finish_write[T](app: FastAPI, coro: Coroutine[Any, Any, T]) -> T:
     if app.state.stopping:
         coro.close()
         raise DeviceError("busy")
     task = asyncio.create_task(coro)
     app.state.writes.add(task)
 
-    def done(task):
+    def done(task: asyncio.Task[T]) -> None:
         app.state.writes.discard(task)
         if not task.cancelled():
             task.exception()
@@ -47,12 +50,12 @@ async def _finish_write(app, coro):
     return await asyncio.shield(task)
 
 
-async def _dispatch_command(app, coro):
+async def _dispatch_command(app: FastAPI, coro: Coroutine[Any, Any, str]) -> Json:
     result = await _finish_write(app, coro)
     return {"result": result, "outcome": command_outcome(result)}
 
 
-def register_overview_routes(app, *, preflight):
+def register_overview_routes(app: FastAPI, *, preflight: bool) -> None:
     @app.get("/health")
     async def health():
         return _health(app, preflight)
@@ -111,7 +114,7 @@ def register_overview_routes(app, *, preflight):
         return {"result": "ready"}
 
 
-def register_device_routes(app):
+def register_device_routes(app: FastAPI) -> None:
     @app.patch("/api/devices/{uid}/preferences")
     async def preferences(uid: Uid, body: Preferences):
         control = app.state.control
@@ -134,11 +137,14 @@ def register_device_routes(app):
 
     @app.patch("/api/devices/{uid}/auto-shutdown")
     async def set_auto_shutdown(uid: Uid, body: AutoShutdown):
-        reply = await _finish_write(app, app.state.control.auto_shutdown(uid, body.minutes, body.expected_seconds))
+        reply = await _finish_write(app, app.state.control.set_auto_shutdown(uid, body.minutes, body.expected_seconds))
         return {**reply, "outcome": command_outcome(reply["result"])}
 
 
-def register_schedule_routes(app):
+def register_schedule_routes(app: FastAPI) -> None:
+    async def change(uid: str, revision: str, wanted: ScheduleChange) -> Json:
+        return await _dispatch_command(app, app.state.control.change_schedule(uid, revision, wanted))
+
     @app.get("/api/devices/{uid}/schedules")
     async def schedules(uid: Uid, cached: bool = False):
         control = app.state.control
@@ -150,27 +156,23 @@ def register_schedule_routes(app):
     @app.post("/api/devices/{uid}/schedules")
     async def create_schedule(uid: Uid, body: Schedule):
         values = {"start": body.start, "end": body.end, "days": sorted(body.days), "enabled": True}
-        return await _dispatch_command(app, app.state.control.schedules(uid, expected=body.revision, new=values))
+        return await change(uid, body.revision, NewSchedule(values))
 
     @app.patch("/api/devices/{uid}/schedules/{slot}")
     async def set_schedule_enabled(uid: Uid, slot: Annotated[int, Field(ge=0, le=15)], body: ScheduleState):
-        return await _dispatch_command(
-            app, app.state.control.schedules(uid, expected=body.revision, toggle=(str(slot), body.enabled))
-        )
+        return await change(uid, body.revision, SwitchedSchedule(str(slot), body.enabled))
 
     @app.put("/api/devices/{uid}/schedules/{slot}")
     async def edit_schedule(uid: Uid, slot: Annotated[int, Field(ge=0, le=15)], body: Schedule):
         values = {"start": body.start, "end": body.end, "days": sorted(body.days)}
-        return await _dispatch_command(
-            app, app.state.control.schedules(uid, expected=body.revision, edit=(str(slot), values))
-        )
+        return await change(uid, body.revision, EditedSchedule(str(slot), values))
 
     @app.delete("/api/devices/{uid}/schedules/{slot}")
     async def delete_schedule(uid: Uid, slot: Annotated[int, Field(ge=0, le=15)], body: ScheduleRevision):
-        return await _dispatch_command(app, app.state.control.schedules(uid, expected=body.revision, delete=str(slot)))
+        return await change(uid, body.revision, DeletedSchedule(str(slot)))
 
 
-def register_settings_routes(app, *, preflight):
+def register_settings_routes(app: FastAPI, *, preflight: bool) -> None:
     @app.get("/api/history")
     async def history():
         return app.state.control.store.history()

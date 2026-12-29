@@ -1,7 +1,9 @@
+from local_home.contracts import Json
+
 from . import lan
 
 
-async def observe(address, expected):
+async def observe(address: str, expected: str) -> Json:
     identity, response = await lan.discover_at(address)
     if identity != expected:
         raise ValueError("The Climate device identity did not match")

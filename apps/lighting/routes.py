@@ -1,25 +1,30 @@
 """The HTTP interface, one function for each subject."""
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
 import lan
-from control import TITLES, Action, Model, Profile, RateLimit, Schedule, capture
+from control import RateLimit
+from lamp_state import capture
 from library import Backup
 from local_home.command_state import CommandState, command_outcome
+from local_home.refusals import NOT_DISPATCHED
+from models import Action, Model, Profile, Schedule, Title
 from native_timer import native_timer
+from preview import Preview
+from services import Services
 
 
 class ProfileName(Model):
-    name: TITLES
+    name: Title
 
 
 class NativeTimer(Model):
     minutes: int | None = Field(default=None, strict=True, ge=1, le=60)
 
 
-def register_preview_routes(app, api, preview):
+def register_preview_routes(app: FastAPI, api: str, preview: Preview) -> None:
     @app.post(api + "/preview")
     async def preview_profile(action: Action):
         return await preview.start(action)
@@ -29,7 +34,7 @@ def register_preview_routes(app, api, preview):
         return await preview.end(token)
 
 
-def register_device_routes(app, api, services):
+def register_device_routes(app: FastAPI, api: str, services: Services) -> None:
     @app.get(api + "/overview")
     async def view():
         return services.overview()
@@ -62,7 +67,7 @@ def register_device_routes(app, api, services):
     async def channel(id, action, wanted):
         fields = action.model_dump(exclude_none=True)
         if any(not key.startswith(wanted + "_") and key != "transition_ms" for key in fields):
-            raise HTTPException(422, "הפעולה כוללת שדות של ערוץ אחר")
+            raise HTTPException(422, "הפעולה כוללת שדות של ערוץ אחר", NOT_DISPATCHED)
         return await services.manual(fields, id)
 
     @app.patch(api + "/devices/{id}/main")
@@ -80,7 +85,7 @@ def register_device_routes(app, api, services):
         return body
 
 
-def register_native_routes(app, api, services):
+def register_native_routes(app: FastAPI, api: str, services: Services) -> None:
     @app.get(api + "/devices/{id}/timer")
     async def get_timer(id: str):
         return await native_timer(services, id)
@@ -114,7 +119,7 @@ def register_native_routes(app, api, services):
         }
 
 
-def register_profile_routes(app, api, services):
+def register_profile_routes(app: FastAPI, api: str, services: Services) -> None:
     @app.get(api + "/profiles")
     async def profiles():
         return services.library.profiles()
@@ -150,7 +155,7 @@ def register_profile_routes(app, api, services):
         return await services.manual(services.library.named("profiles", id)["action"])
 
 
-def register_schedule_routes(app, api, services):
+def register_schedule_routes(app: FastAPI, api: str, services: Services) -> None:
     @app.get(api + "/schedules")
     async def schedules():
         return services.library.schedules()
@@ -173,7 +178,7 @@ def register_schedule_routes(app, api, services):
         return {"ok": True}
 
 
-def register_backup_routes(app, api, services):
+def register_backup_routes(app: FastAPI, api: str, services: Services) -> None:
     @app.get(api + "/backup")
     async def export():
         return JSONResponse(

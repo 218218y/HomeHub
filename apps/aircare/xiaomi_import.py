@@ -4,14 +4,17 @@ import asyncio
 import logging
 import re
 import sqlite3
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from secrets import token_hex
 from time import monotonic
 
 import pywintypes
 
-from devices import DeviceError
+from devices import Devices
+from local_home.contracts import Json
 from miot import MODELS, ConnectionFailure, IdentityMismatch, local_address, probe_identity
+from registry import DeviceError, Purifier, Registry
 from xiaomi_cloud import Account, CloudError, Login, PasswordLogin, XiaomiCloud, numeric
 
 LOG = logging.getLogger("uvicorn.error")
@@ -29,7 +32,7 @@ class Candidate:
     key: str = field(default_factory=lambda: token_hex(12))
     availability: str = "noAddress"
 
-    def public(self, devices):
+    def public(self, registry: Registry) -> Json:
         return {
             "key": self.key,
             "model": self.model,
@@ -37,9 +40,15 @@ class Candidate:
             "room": self.room,
             "shared": self.shared,
             "availability": self.availability,
-            "registered": bool(devices.active(self.identity)),
-            "selectable": self.ip is not None and self.token is not None and self.availability != "addressConflict",
+            "registered": registry.active(self.identity) is not None,
+            "selectable": self.purifier() is not None,
         }
+
+    def purifier(self) -> Purifier | None:
+        """What can be connected here, or None when the account does not say how, or another device answers there."""
+        if self.ip is None or self.token is None or self.availability == "addressConflict":
+            return None
+        return Purifier(self.identity, self.model, self.ip, self.name, self.room, self.token)
 
 
 @dataclass
@@ -61,13 +70,13 @@ class Flow:
     expires: float | None = None
     account: Account | None = field(default=None, repr=False)
     login: Login | None = field(default=None, repr=False)
-    catalog: dict = field(default_factory=dict, repr=False)
+    catalog: dict[str, Candidate] = field(default_factory=dict, repr=False)
     restricted: bool = False
-    results: list = field(default_factory=list)
-    job: asyncio.Task | None = field(default=None, repr=False)
-    expiry: asyncio.Task | None = field(default=None, repr=False)
+    results: list[Json] = field(default_factory=list)
+    job: asyncio.Task[None] | None = field(default=None, repr=False)
+    expiry: asyncio.Task[None] | None = field(default=None, repr=False)
 
-    def public(self, devices):
+    def public(self, registry: Registry) -> Json:
         return {
             "id": self.id,
             "phase": self.phase,
@@ -86,18 +95,18 @@ class Flow:
             "errorAt": self.error_at,
             "restricted": self.restricted,
             "seconds": max(0, int(self.expires - monotonic())) if self.phase == "qr" and self.expires else None,
-            "devices": [entry.public(devices) for entry in self.catalog.values()]
+            "devices": [entry.public(registry) for entry in self.catalog.values()]
             if self.phase in {"ready", "importing", "done"}
             else [],
             "results": self.results.copy(),
         }
 
 
-def label(value):
+def label(value: object) -> str:
     return re.sub(r"[\x00-\x1f\x7f]", "", value).strip()[:64] if isinstance(value, str) else ""
 
 
-def candidate(row, room, shared):
+def candidate(row: Json, room: object, shared: bool) -> Candidate | None:
     model = row.get("model")
     identity = numeric(row.get("did"), 0xFFFFFFFE)
     if not isinstance(model, str) or model not in MODELS or identity is None:
@@ -123,7 +132,16 @@ def candidate(row, room, shared):
 
 
 class XiaomiImport:
-    def __init__(self, devices, *, cloud=None, probe=probe_identity, poll_delay=0.8, cooldown=3, lifetime=900):
+    def __init__(
+        self,
+        devices: Devices,
+        *,
+        cloud: XiaomiCloud | None = None,
+        probe: Callable[[str], str | None] = probe_identity,
+        poll_delay: float = 0.8,
+        cooldown: float = 3,
+        lifetime: float = 900,
+    ) -> None:
         self.devices = devices
         self.cloud = cloud or XiaomiCloud()
         self.probe = probe
@@ -131,26 +149,26 @@ class XiaomiImport:
         self.flow: Flow | None = None
         self.next_start = 0.0
 
-    def get(self, flow_id):
+    def get(self, flow_id: str) -> Flow:
         if self.flow is None or self.flow.id != flow_id:
             raise CloudError("xiaomiNoAttempt")
         return self.flow
 
-    def start(self, region, *, username=None, password=None):
+    def start(self, region: str, *, username: str | None = None, password: str | None = None) -> Flow:
         if self.flow is not None or monotonic() < self.next_start:
             raise CloudError("xiaomiBusy")
         self.next_start = monotonic() + self.cooldown
         flow = self.flow = Flow(region)
         if username is not None and password is not None:
             flow.method = "password"
-            flow.password_login = self.cloud.password_session(username, password)
-            flow.job = asyncio.create_task(self.password_sign_in(flow))
+            login = flow.password_login = self.cloud.password_session(username, password)
+            flow.job = asyncio.create_task(self.password_sign_in(flow, login))
         else:
             flow.job = asyncio.create_task(self.sign_in(flow))
         flow.expiry = asyncio.create_task(self.expire(flow))
         return flow
 
-    async def expire(self, flow: Flow):
+    async def expire(self, flow: Flow) -> None:
         await asyncio.sleep(self.lifetime)
         if self.flow is flow:
             self.fail(flow, "xiaomiSessionExpired")
@@ -158,7 +176,7 @@ class XiaomiImport:
                 flow.job.cancel()
 
     @staticmethod
-    def fail(flow, code, stage=None):
+    def fail(flow: Flow, code: str, stage: str | None = None) -> None:
         flow.phase, flow.error = "failed", code
         flow.error_stage = stage
         flow.error_status, flow.error_target = None, None
@@ -166,7 +184,7 @@ class XiaomiImport:
         flow.login, flow.account, flow.password_login = None, None, None
         flow.catalog.clear()
 
-    def cloud_failure(self, flow, error, stage):
+    def cloud_failure(self, flow: Flow, error: CloudError, stage: str) -> None:
         stage = error.stage or stage
         if error.code == "xiaomiRateLimit":
             self.next_start = max(self.next_start, monotonic() + 60)
@@ -188,7 +206,7 @@ class XiaomiImport:
             error.occurred_at,
         )
 
-    async def stop(self, flow_id=None):
+    async def stop(self, flow_id: str | None = None) -> None:
         flow = self.flow if flow_id is None else self.get(flow_id)
         if flow is None:
             return
@@ -199,23 +217,23 @@ class XiaomiImport:
         self.fail(flow, "xiaomiCancelled")
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    def answer_captcha(self, flow_id, challenge, code):
+    def answer_captcha(self, flow_id: str, challenge: int, code: str) -> Flow:
         flow = self.get(flow_id)
-        if flow.phase != "captcha" or flow.password_login is None or flow.password_login.challenge != challenge:
+        login = flow.password_login
+        if flow.phase != "captcha" or login is None or login.challenge != challenge:
             raise CloudError("xiaomiBusy")
         flow.phase = "starting"
-        flow.job = asyncio.create_task(self.password_sign_in(flow, code))
+        flow.job = asyncio.create_task(self.password_sign_in(flow, login, code))
         return flow
 
-    async def password_sign_in(self, flow, captcha=None):
+    async def password_sign_in(self, flow: Flow, login: PasswordLogin, captcha: str | None = None) -> None:
         try:
-            login = flow.password_login
-            flow.account = (
+            account = flow.account = (
                 await self.cloud.begin_password(login)
                 if captcha is None
                 else await self.cloud.submit_password(login, captcha)
             )
-            if flow.account is None:
+            if account is None:
                 if login.email_context:
                     flow.phase = "email"
                 elif login.captcha is not None:
@@ -223,13 +241,14 @@ class XiaomiImport:
                 else:
                     raise CloudError("xiaomiProtocol", stage="password")
                 return
+            # The secrets of the sign-in are not kept longer than the sign-in itself.
             flow.password_login = None
-            login = None
-            await self.load(flow)
+            del login
+            await self.load(flow, account)
         except CloudError as error:
             self.cloud_failure(flow, error, "password")
 
-    def send_email(self, flow_id):
+    def send_email(self, flow_id: str) -> Flow:
         flow = self.get(flow_id)
         login = flow.password_login
         if flow.phase != "email" or login is None or monotonic() < flow.email_retry_at:
@@ -237,30 +256,29 @@ class XiaomiImport:
         if login.email_sends >= 3:
             raise CloudError("xiaomiEmailLimit")
         flow.phase, flow.email_error = "emailSending", None
-        flow.job = asyncio.create_task(self.email_action(flow))
+        flow.job = asyncio.create_task(self.email_action(flow, login))
         return flow
 
-    def answer_email(self, flow_id, code):
+    def answer_email(self, flow_id: str, code: str) -> Flow:
         flow = self.get(flow_id)
         login = flow.password_login
         if flow.phase != "email" or login is None or not login.email_sends:
             raise CloudError("xiaomiBusy")
         flow.phase, flow.email_error = "emailVerifying", None
-        flow.job = asyncio.create_task(self.email_action(flow, code))
+        flow.job = asyncio.create_task(self.email_action(flow, login, code))
         return flow
 
-    async def email_action(self, flow, code=None):
+    async def email_action(self, flow: Flow, login: PasswordLogin, code: str | None = None) -> None:
         try:
-            login = flow.password_login
             if code is None:
                 await self.cloud.send_email(login)
                 flow.email_retry_at = monotonic() + 60
                 flow.phase = "email"
                 return
-            flow.account = await self.cloud.verify_email(login, code)
+            account = flow.account = await self.cloud.verify_email(login, code)
             flow.password_login = None
-            login = None
-            await self.load(flow)
+            del login
+            await self.load(flow, account)
         except CloudError as error:
             if error.code == "xiaomiEmailInvalid":
                 flow.email_error = error.code
@@ -268,17 +286,18 @@ class XiaomiImport:
             else:
                 self.cloud_failure(flow, error, "email")
 
-    async def sign_in(self, flow):
+    async def sign_in(self, flow: Flow) -> None:
         try:
-            flow.login = await self.cloud.begin()
-            flow.expires = monotonic() + flow.login.seconds
+            login = flow.login = await self.cloud.begin()
+            flow.expires = monotonic() + login.seconds
+            account = None
             flow.phase = "qr"
             failures = 0
             try:
-                async with asyncio.timeout_at(asyncio.get_running_loop().time() + flow.login.seconds):
+                async with asyncio.timeout_at(asyncio.get_running_loop().time() + login.seconds):
                     for _ in range(80):
                         try:
-                            flow.account = await self.cloud.confirm(flow.login)
+                            account = flow.account = await self.cloud.confirm(login)
                         except CloudError as error:
                             if error.stage != "approval" or error.code != "xiaomiTransport" or failures >= 2:
                                 raise
@@ -286,25 +305,26 @@ class XiaomiImport:
                             await asyncio.sleep(self.poll_delay * (2**failures))
                             continue
                         failures = 0
-                        if flow.account is not None:
+                        if account is not None:
                             break
                         await asyncio.sleep(self.poll_delay)
             except TimeoutError:
                 raise CloudError("xiaomiQrExpired") from None
-            if flow.account is None:
+            if account is None:
                 raise CloudError("xiaomiQrExpired")
             flow.login = None
-            await self.load(flow)
+            del login
+            await self.load(flow, account)
         except CloudError as error:
             self.cloud_failure(flow, error, "qr" if flow.phase == "starting" else "approval")
 
-    async def load(self, flow):
+    async def load(self, flow: Flow, account: Account) -> None:
         flow.phase = "loading"
         flow.results.clear()
         try:
             async with asyncio.timeout(40):
-                rows, flow.restricted = await self.cloud.inventory(flow.account, flow.region)
-                unique: dict = {}
+                rows, flow.restricted = await self.cloud.inventory(account, flow.region)
+                unique: dict[str, Candidate] = {}
                 for row, room, shared in rows:
                     item = candidate(row, room, shared)
                     if item is None:
@@ -319,7 +339,7 @@ class XiaomiImport:
                     raise CloudError("xiaomiInventory")
                 limiter = asyncio.Semaphore(6)
 
-                async def check(item):
+                async def check(item: Candidate) -> None:
                     if item.ip is None:
                         return
                     async with limiter:
@@ -339,52 +359,63 @@ class XiaomiImport:
         except CloudError as error:
             self.cloud_failure(flow, error, "inventory")
 
-    def refresh(self, flow_id):
+    def refresh(self, flow_id: str) -> Flow:
         flow = self.get(flow_id)
-        if flow.phase not in {"ready", "done"}:
+        if flow.phase not in {"ready", "done"} or flow.account is None:
             raise CloudError("xiaomiBusy")
         flow.phase = "loading"
-        flow.job = asyncio.create_task(self.load(flow))
+        flow.job = asyncio.create_task(self.load(flow, flow.account))
         return flow
 
-    def import_selected(self, flow_id, keys):
+    def import_selected(self, flow_id: str, keys: Sequence[str]) -> Flow:
         flow = self.get(flow_id)
         if flow.phase not in {"ready", "done"}:
             raise CloudError("xiaomiBusy")
-        selected = [flow.catalog.get(key) for key in keys]
-        if any(item is None or not item.public(self.devices)["selectable"] for item in selected):
-            raise CloudError("xiaomiBadSelection")
+        selected: dict[str, Purifier] = {}
+        for key in keys:
+            chosen = flow.catalog.get(key)
+            purifier = chosen.purifier() if chosen else None
+            if purifier is None:
+                raise CloudError("xiaomiBadSelection")
+            selected[key] = purifier
         flow.phase = "importing"
         flow.results.clear()
         flow.job = asyncio.create_task(self.enroll(flow, selected))
         return flow
 
-    async def enroll(self, flow, selected):
-        for item in selected:
+    async def enroll(self, flow: Flow, selected: Mapping[str, Purifier]) -> None:
+        for key, purifier in selected.items():
             try:
-                code = await self.enroll_one(item)
+                code = await self.enroll_one(purifier)
             except DeviceError as error:
                 code = error.code
             except (OSError, pywintypes.error, sqlite3.Error):
                 code = "vaultUnavailable"
             flow.results.append(
                 {
-                    "key": item.key,
-                    "name": item.name,
+                    "key": key,
+                    "name": purifier.name,
                     "code": code,
-                    "id": item.identity if code in {"verified", "pending", "retained"} else None,
+                    "id": purifier.identity if code in {"verified", "pending", "retained"} else None,
                 }
             )
         flow.phase = "done"
 
-    async def enroll_one(self, item):
+    async def enroll_one(self, purifier: Purifier) -> str:
         try:
-            await self.devices.add(item.ip, item.token, item.name, item.room, item.identity, cloud_model=item.model)
+            await self.devices.add(
+                purifier.ip,
+                purifier.token,
+                purifier.name,
+                purifier.room,
+                purifier.identity,
+                cloud_model=purifier.model,
+            )
         except IdentityMismatch:
             return "identityMismatch"
         except ConnectionFailure:
-            found = await asyncio.to_thread(self.probe, item.ip)
+            found = await asyncio.to_thread(self.probe, purifier.ip)
             if found is None:
-                return await self.devices.queue_import(item)
-            return "authorizationUnverified" if found == item.identity else "identityMismatch"
+                return await self.devices.queue_import(purifier)
+            return "authorizationUnverified" if found == purifier.identity else "identityMismatch"
         return "verified"

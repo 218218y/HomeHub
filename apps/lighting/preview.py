@@ -6,16 +6,20 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 import lan
-from control import RateLimit, capture
+from control import RateLimit
+from lamp_state import capture
+from local_home.contracts import Json, Matches
+from models import Action
+from services import Services
 
 
 class Preview:
-    def __init__(self, services):
+    def __init__(self, services: Services) -> None:
         self._services = services
-        self._active = None
-        self._expiry = None
+        self._active: Json | None = None
+        self._expiry: asyncio.Task[None] | None = None
 
-    async def start(self, action):
+    async def start(self, action: Action) -> Json:
         device = self._services.device()
         ctl = self._services.controller
         async with ctl.gate:
@@ -28,9 +32,9 @@ class Preview:
                 raise HTTPException(409, "לא ניתן לאמת את המצב לפני התצוגה החיה") from error
             identity = device["id"]
             generation = ctl.override(identity)
-            after = None
+            after: Json | None = None
 
-            def report(_matches):
+            def report(_matches: Matches) -> None:
                 nonlocal after
                 after = ctl.state.copy()
 
@@ -67,7 +71,7 @@ class Preview:
             self._expiry = asyncio.create_task(self._expire(token))
             return {"status": result, "token": token}
 
-    async def end(self, token):
+    async def end(self, token: str) -> Json:
         ctl = self._services.controller
         async with ctl.gate:
             if not self._active or self._active["token"] != token:
@@ -79,7 +83,7 @@ class Preview:
             try:
                 current = await ctl.refresh()
 
-                def unchanged():
+                def unchanged() -> bool:
                     return ctl.generations.get(saved["device"], 0) == saved["generation"]
 
                 if current != saved["after"] or not unchanged():
@@ -95,10 +99,10 @@ class Preview:
             except (RateLimit, *lan.ERRORS):
                 return {"status": "unverified"}
 
-    async def _expire(self, token):
+    async def _expire(self, token: str) -> None:
         await asyncio.sleep(60)
         await self.end(token)
 
-    async def restore(self):
+    async def restore(self) -> None:
         if self._active:
             await self.end(self._active["token"])

@@ -8,8 +8,9 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from application import VERSION
-from devices import Devices, Vault
+from devices import Devices
 from miot import FIELDS, HEADER, HELLO, ConnectionFailure, IdentityMismatch, Session, Wire, local_address
+from registry import Vault
 from run import create_app, main
 
 SECRET = bytes.fromhex("00112233445566778899aabbccddeeff")
@@ -229,7 +230,14 @@ class LocalApiTests(unittest.TestCase):
         self.assertEqual(self.client.post(url, headers=HEADERS, json=body).json()["outcome"]["state"], "verified")
         self.assertEqual(len(self.transport.writes), 3)
         invalid = {**body, "settings": {"mode": 1, "field": "favoriteLevel", "value": 8}}
-        self.assertEqual(self.client.post(url, headers=HEADERS, json=invalid).status_code, 422)
+        missing = "/api/devices/00000001/command"
+        for refused, status in (
+            (self.client.post(url, headers=HEADERS, json=invalid), 422),
+            (self.client.post(missing, headers=HEADERS, json={"field": "power", "value": True}), 404),
+            (self.client.post(url, json=body), 403),
+        ):
+            self.assertEqual(refused.status_code, status)
+            self.assertEqual(refused.headers.get("x-homehub-dispatch"), "none")
         self.transport.apply = False
         body["settings"] = {"mode": 3, "field": "fanLevel", "value": 3}
         result = self.client.post(url, headers=HEADERS, json=body)

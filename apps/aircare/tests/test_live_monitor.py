@@ -43,7 +43,7 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         await self.ctl.drain_refreshes()
-        self.ctl.db.close()
+        self.ctl.registry.db.close()
         self.folder.cleanup()
 
     async def wait_for(self, predicate):
@@ -71,7 +71,7 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stale_snapshot_cannot_publish_controls(self):
         self.ctl.readings[self.first]["checkedAt"] = int(time()) - 100
-        view = self.ctl.view(self.ctl.entry(self.first))
+        view = self.ctl.view(self.ctl.registry.entry(self.first))
         self.assertEqual(view["availability"], "stale")
         self.assertEqual(view["controls"], [])
         self.assertEqual(view["values"]["pm25"], 8)
@@ -105,7 +105,7 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
         return reads
 
     async def test_a_lost_answer_removes_nothing_that_was_known(self):
-        whole = self.ctl.view(self.ctl.entry(self.first))
+        whole = self.ctl.view(self.ctl.registry.entry(self.first))
         reads = self.losing({2, 4})
         view = await self.ctl.refresh(self.first)
         self.assertEqual(view["availability"], "online")
@@ -223,7 +223,7 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(request, return_exceptions=True)
         self.assertTrue(request.cancelled())
         self.assertFalse(self.ctl.registration.locked())
-        self.assertEqual(self.ctl.entry(self.first)["name"], "A")
+        self.assertEqual(self.ctl.registry.entry(self.first)["name"], "A")
 
     async def test_simultaneous_refreshes_share_result(self):
         original = self.ctl.connection
@@ -351,9 +351,9 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(a, b)
         self.assertEqual(a["availability"], "online")
         self.assertEqual(self.ctl.connection.call_count, 1)
-        self.assertIsNone(self.ctl.pending(self.second))
-        self.assertIsNotNone(self.ctl.active(self.second))
-        self.assertEqual(len(self.ctl.vault.tokens), 2)
+        self.assertIsNone(self.ctl.registry.pending(self.second))
+        self.assertIsNotNone(self.ctl.registry.active(self.second))
+        self.assertEqual(len(self.ctl.registry.vault.tokens), 2)
 
     async def test_mode_controls_match_operating_mode(self):
         state = self.transport.states["192.168.1.20"]
@@ -375,7 +375,7 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
         state["mode"] = 2
         await self.ctl.refresh(self.first)
         self.assertEqual((await self.ctl.command(self.first, "favoriteSpeed", 975))["state"], "verified")
-        view = self.ctl.view(self.ctl.entry(self.first))
+        view = self.ctl.view(self.ctl.registry.entry(self.first))
         self.assertEqual(view["values"]["favoriteSpeed"], 975)
         self.assertNotIn("favoriteLevel", view["values"])
         self.assertIn("favoriteLevel", view["controls"])
@@ -383,7 +383,7 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("favoriteLevel", view["values"])
         self.assertIn("favoriteLevel", view["controls"])
         self.assertEqual((await self.ctl.command(self.first, "favoriteLevel", 0))["state"], "verified")
-        self.assertEqual(self.ctl.view(self.ctl.entry(self.first))["values"]["favoriteLevel"], 0)
+        self.assertEqual(self.ctl.view(self.ctl.registry.entry(self.first))["values"]["favoriteLevel"], 0)
         self.assertEqual(self.transport.writes, [(self.first, "favoriteSpeed", 975), (self.first, "favoriteLevel", 0)])
 
     async def test_partial_read_does_not_invent_values_or_remove_favorite_actions(self):
@@ -417,7 +417,7 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
         view = await self.ctl.refresh(self.first)
         self.assertEqual(view["lastMode"], 1)
         self.assertNotIn("favoriteLevel", view["controls"])
-        self.assertIsNone(self.ctl.view(self.ctl.entry(self.second))["lastMode"])
+        self.assertIsNone(self.ctl.view(self.ctl.registry.entry(self.second))["lastMode"])
 
     async def test_external_mode_change_is_checked_before_write(self):
         state = self.transport.states["192.168.1.20"]
@@ -426,17 +426,17 @@ class LiveMonitorTests(unittest.IsolatedAsyncioTestCase):
         state["mode"] = 1
         self.assertEqual((await self.ctl.command(self.first, "favoriteSpeed", 900))["state"], "rejected")
         self.assertEqual(self.transport.writes, [])
-        self.assertEqual(self.ctl.view(self.ctl.entry(self.first))["values"]["mode"], 1)
+        self.assertEqual(self.ctl.view(self.ctl.registry.entry(self.first))["values"]["mode"], 1)
         self.assertEqual((await self.ctl.command(self.first, "fanLevel", 2))["state"], "rejected")
         self.assertEqual(self.transport.writes, [])
 
     async def test_mode_change_publishes_related_controls_immediately(self):
         self.assertEqual((await self.ctl.command(self.first, "mode", 2))["state"], "verified")
-        view = self.ctl.view(self.ctl.entry(self.first))
+        view = self.ctl.view(self.ctl.registry.entry(self.first))
         self.assertEqual(view["values"]["mode"], 2)
         self.assertIn("favoriteLevel", view["controls"])
         self.assertEqual((await self.ctl.command(self.first, "mode", 3))["state"], "verified")
-        view = self.ctl.view(self.ctl.entry(self.first))
+        view = self.ctl.view(self.ctl.registry.entry(self.first))
         self.assertEqual(view["values"]["mode"], 3)
         self.assertIn("fanLevel", view["controls"])
         self.assertNotIn("favoriteLevel", view["controls"])

@@ -25,6 +25,7 @@ from protocol import (
     schedule_revision,
     schedule_view,
 )
+from schedule_change import DeletedSchedule, EditedSchedule, NewSchedule, SwitchedSchedule
 from store import Store
 
 
@@ -69,7 +70,7 @@ def schedules_response(*records):
 
 class ControlTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.store = Store(":memory:")
+        self.store = Store(Path(":memory:"))
         self.addCleanup(self.store.db.close)
         self.control = Control(self.store)
         self.control.observe(plug())
@@ -128,9 +129,9 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(self.control, "call", call):
             with self.assertRaisesRegex(DeviceError, "schedule_changed"):
-                await self.control.schedules(self.uid, expected="a" * 24, delete="10")
+                await self.control.change_schedule(self.uid, "a" * 24, DeletedSchedule("10"))
             self.assertEqual(calls, [("get_schedules", ())])
-            result = await self.control.schedules(self.uid, expected=schedule_revision({"10": old}), delete="10")
+            result = await self.control.change_schedule(self.uid, schedule_revision({"10": old}), DeletedSchedule("10"))
         self.assertEqual(result, "verified")
         self.assertEqual(calls[-2:], [("delete_schedule", ("a",)), ("get_schedules", ())])
 
@@ -140,7 +141,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(self.control, "call", unavailable):
             with self.assertRaisesRegex(DeviceError, "schedule_read"):
-                await self.control.schedules(self.uid, expected="a" * 24, new={})
+                await self.control.change_schedule(self.uid, "a" * 24, NewSchedule({}))
         self.assertFalse(self.control.target(self.uid).busy)
         old = slot(1, mask=8)
         new = {"start": "22:00", "end": "01:00", "days": [6], "enabled": True}
@@ -156,7 +157,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
             return schedules_response(old, added) if added else schedules_response(old)
 
         with patch.object(self.control, "call", call):
-            result = await self.control.schedules(self.uid, expected=schedule_revision({"1": old}), new=new)
+            result = await self.control.change_schedule(self.uid, schedule_revision({"1": old}), NewSchedule(new))
         self.assertEqual(result, "verified")
 
     async def test_toggle_verifies_slot_and_preserves_one_time_timestamp(self):
@@ -175,7 +176,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
                 return before if len(calls) == 1 else after
 
             with patch.object(self.control, "call", call):
-                result = await self.control.schedules(self.uid, expected=expected, toggle=("10", True))
+                result = await self.control.change_schedule(self.uid, expected, SwitchedSchedule("10", True))
             self.assertEqual(result, wanted)
             self.assertEqual(calls, [("get_schedules", ()), ("update_schedule", (updated,)), ("get_schedules", ())])
 
@@ -194,9 +195,13 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.control, "call", call):
             self.assertEqual(await self.control.auto_shutdown(self.uid), {"seconds": 3660})
             with self.assertRaisesRegex(DeviceError, "auto_shutdown_changed"):
-                await self.control.auto_shutdown(self.uid, 1, 3600)
-            self.assertEqual(await self.control.auto_shutdown(self.uid, 1, 3660), {"result": "verified", "seconds": 60})
-            self.assertEqual(await self.control.auto_shutdown(self.uid, 0, 60), {"result": "verified", "seconds": 0})
+                await self.control.set_auto_shutdown(self.uid, 1, 3600)
+            self.assertEqual(
+                await self.control.set_auto_shutdown(self.uid, 1, 3660), {"result": "verified", "seconds": 60}
+            )
+            self.assertEqual(
+                await self.control.set_auto_shutdown(self.uid, 0, 60), {"result": "verified", "seconds": 0}
+            )
             self.assertEqual(writes, [("set_plug_auto_shutdown", (1,)), ("set_plug_auto_shutdown", (0,))])
 
     def test_address_changes_and_stale_state(self):
@@ -241,8 +246,8 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
             for tamper in (False, True):
                 revised = original
                 calls.clear()
-                result = await self.control.schedules(
-                    self.uid, expected=expected, edit=("3", {"start": "14:25", "end": "15:00", "days": [1, 2]})
+                result = await self.control.change_schedule(
+                    self.uid, expected, EditedSchedule("3", {"start": "14:25", "end": "15:00", "days": [1, 2]})
                 )
                 self.assertEqual(result, "unverified" if tamper else "verified")
                 self.assertEqual(revised[8:], original[8:])
@@ -254,7 +259,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         old, changed = slot(1), slot(1, day=date(2026, 11, 27))
         with patch.object(self.control, "call", AsyncMock(return_value=schedules_response(changed))) as call:
             with self.assertRaisesRegex(DeviceError, "schedule_changed"):
-                await self.control.schedules(self.uid, expected=schedule_revision({"1": old}), delete="1")
+                await self.control.change_schedule(self.uid, schedule_revision({"1": old}), DeletedSchedule("1"))
             self.assertEqual(call.await_count, 1)
         self.assertEqual(schedule_view(old)["start"], schedule_view(changed)["start"])
         self.assertNotEqual(schedule_view(old)["start_at"], schedule_view(changed)["start_at"])
@@ -456,6 +461,14 @@ class ApiTests(unittest.TestCase):
                 )
                 self.assertEqual(client.post(route, json={"on": "false"}, headers=legit).status_code, 422)
                 self.assertEqual(client.post(route, json={"on": False, "minutes": 3}, headers=legit).status_code, 422)
+                missing = "/api/devices/" + "0" * 24 + "/power"
+                for refused, status in (
+                    (client.post(route, json={"on": True}), 403),
+                    (client.post(route, json={"on": "false"}, headers=legit), 422),
+                    (client.post(missing, json={"on": True}, headers=legit), 409),
+                ):
+                    self.assertEqual(refused.status_code, status)
+                    self.assertEqual(refused.headers.get("x-homehub-dispatch"), "none")
                 saved = client.patch(
                     f"/api/devices/{uid}/preferences",
                     headers=legit,

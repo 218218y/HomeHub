@@ -1,15 +1,15 @@
 import asyncio
-import os
 import sys
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from boundary import register_boundary, register_refusals
 from control import Control
+from local_home.navigation import home_redirect
 from local_home.request_log import RequestLog
 from local_home.task_lifecycle import cancel_tasks
 from routes import (
@@ -24,10 +24,15 @@ PORT = 38735
 VERSION = "0.2.0"
 WEB = Path(__file__).resolve().parent / ("web" if getattr(sys, "frozen", False) else "build/web")
 
+type Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
+type ControlFactory = Callable[[Store, str | None], Control]
 
-def service_lifespan(database, token, control_factory, *, preflight, discovery_enabled):
+
+def service_lifespan(
+    database: Path, token: str | None, control_factory: ControlFactory, *, preflight: bool, discovery_enabled: bool
+) -> Lifespan:
     @asynccontextmanager
-    async def lifespan(app):
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         store = Store(database)
         listener = None
         app.state.listener = None
@@ -64,15 +69,15 @@ def service_lifespan(database, token, control_factory, *, preflight, discovery_e
 
 
 def create_app(
-    database,
-    port=PORT,
-    token=None,
-    control_factory=Control,
+    database: Path,
+    port: int = PORT,
+    token: str | None = None,
+    control_factory: ControlFactory = Control,
     *,
-    preflight=False,
-    discovery_enabled=True,
-    web_directory=WEB,
-):
+    preflight: bool = False,
+    discovery_enabled: bool = True,
+    web_directory: Path = WEB,
+) -> FastAPI:
     app = FastAPI(
         title="Switcher Local",
         version=VERSION,
@@ -94,11 +99,6 @@ def create_app(
     return app
 
 
-def register_pages(app, web_directory):
-    @app.api_route("/home", methods=["GET", "HEAD"], include_in_schema=False)
-    async def home():
-        raw = os.environ.get("HOMEHUB_HOME_PORT", "")
-        port = int(raw) if len(raw) <= 5 and raw.isascii() and raw.isdecimal() else 38732
-        return RedirectResponse(f"http://127.0.0.1:{port if 1024 <= port <= 65535 else 38732}/", status_code=302)
-
+def register_pages(app: FastAPI, web_directory: Path) -> None:
+    app.add_api_route("/home", home_redirect, methods=["GET", "HEAD"], include_in_schema=False)
     app.mount("/", StaticFiles(directory=web_directory, html=True), name="web")

@@ -2,11 +2,12 @@ import json
 from pathlib import Path
 
 from local_home.command_state import recovered_receipts
+from local_home.contracts import Json
 from local_home.storage import SQLiteStore
 
 
 class Store(SQLiteStore):
-    def __init__(self, path: Path):
+    def __init__(self, path: Path) -> None:
         super().__init__(
             path,
             (
@@ -21,38 +22,38 @@ class Store(SQLiteStore):
             rows=True,
         )
 
-    def all(self, table):
+    def all(self, table: str) -> dict[str, Json]:
         return {
             row["id"]: json.loads(row["body"])
             for row in self.db.execute(f"SELECT id, body FROM {table} ORDER BY rowid")
         }
 
-    def get(self, table, id):
+    def get(self, table: str, id: str) -> Json | None:
         row = self.db.execute(f"SELECT body FROM {table} WHERE id=?", (id,)).fetchone()
         return json.loads(row["body"]) if row else None
 
-    def put(self, table, id, data):
+    def put(self, table: str, id: str, data: Json) -> None:
         self.db.execute(
             f"INSERT INTO {table}(id,body) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
             (id, json.dumps(data)),
         )
 
-    def remove(self, table, id):
+    def remove(self, table: str, id: str) -> None:
         self.db.execute(f"DELETE FROM {table} WHERE id=?", (id,))
 
-    def receipts(self):
+    def receipts(self) -> list[Json]:
         return [
             json.loads(row["body"])
             for row in self.db.execute("SELECT body FROM history ORDER BY time DESC, rowid DESC LIMIT 250")
         ]
 
-    def record(self, id, data):
+    def record(self, id: str, data: Json) -> None:
         self.db.execute(
             "INSERT INTO history VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body",
             (id, data["time"], json.dumps(data)),
         )
 
-    def recover(self):
+    def recover(self) -> None:
         with self.transaction():
             pending = self.db.execute(
                 "SELECT id, body FROM history WHERE json_extract(body,'$.status')='sending'"
@@ -62,6 +63,6 @@ class Store(SQLiteStore):
             ):
                 self.record(identity, receipt)
 
-    def prune(self, before):
+    def prune(self, before: float) -> None:
         with self.transaction():
             self.db.execute("DELETE FROM history WHERE time < ?", (before,))

@@ -3,12 +3,15 @@
 import asyncio
 from contextlib import suppress
 
-from fastapi import WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+
+from boundary import Access
+from services import Services
 
 
-def register_events(app, services, access):
+def register_events(app: FastAPI, services: Services, access: Access) -> None:
     @app.websocket("/api/events")
-    async def updates(ws: WebSocket):
+    async def updates(ws: WebSocket) -> None:
         ctl = services.controller
         if (
             ws.headers.get("origin") != access.origin

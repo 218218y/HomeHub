@@ -7,24 +7,25 @@ from contextlib import suppress
 from pathlib import Path
 
 import uvicorn
+from fastapi import FastAPI
 
 from application import PORT, create_app
 from local_home.service_log import service_log
 
 
-async def serve(server, path):
-    def stop_requested():
+async def serve(server: uvicorn.Server, app: FastAPI, path: Path) -> None:
+    def stop_requested() -> bool:
         try:
             return path.read_text(encoding="ascii").strip() == str(os.getpid())
         except FileNotFoundError:
             return False
 
-    async def watch_stop():
+    async def watch_stop() -> None:
         # Another process writes the file. Nothing in this one can signal it.
         while not stop_requested():  # noqa: ASYNC110
             await asyncio.sleep(0.4)
-        server.config.app.state.stopping = True
-        server.config.app.state.control.notify()
+        app.state.stopping = True
+        app.state.control.notify()
         server.should_exit = True
 
     stop = asyncio.create_task(watch_stop())
@@ -36,7 +37,7 @@ async def serve(server, path):
             await stop
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--data", type=Path, default=Path(os.environ["LOCALAPPDATA"]) / "SwitcherLocal")
@@ -73,7 +74,7 @@ def main():
             stop_file.unlink(missing_ok=True)
             pid_file.write_text(str(os.getpid()), encoding="ascii")
             try:
-                asyncio.run(serve(server, stop_file))
+                asyncio.run(serve(server, app, stop_file))
             finally:
                 stop_file.unlink(missing_ok=True)
                 pid_file.unlink(missing_ok=True)

@@ -2,49 +2,47 @@
 
 import hmac
 import secrets
+from collections.abc import Mapping
 from time import monotonic
 
-from fastapi import Request, Response
-from fastapi.exception_handlers import request_validation_exception_handler
-from fastapi.exceptions import RequestValidationError
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.middleware.base import RequestResponseEndpoint
 
 from local_home.errors import Conflict, Invalid, NotFound
+from local_home.refusals import NOT_DISPATCHED, register_refusals as register_shared_refusals
 from local_home.web_assets import cache_control
 
 from .models import InvalidAction
 
 COOKIE = "tadiran_climate_session"
-# Goes only on a refusal made before any command could have left for a device. A page
-# tells the user "not sent" on the strength of this header and of nothing else.
-NOT_DISPATCHED = {"X-HomeHub-Dispatch": "none"}
 
 
-def _equal(candidate, expected):
+def _equal(candidate: str | None, expected: str | None) -> bool:
     return bool(candidate and expected and hmac.compare_digest(candidate.encode(), expected.encode()))
 
 
 class Access:
     """The one address that is served, and the two ways to be recognized: the page's cookie or a script's key."""
 
-    def __init__(self, port, api_key):
+    def __init__(self, port: int, api_key: str | None) -> None:
         self.host = f"127.0.0.1:{port}"
         self.origin = "http://" + self.host
         self.session = secrets.token_urlsafe(32)
         self._bearer = f"Bearer {api_key}" if api_key else None
 
-    def script(self, headers):
+    def script(self, headers: Mapping[str, str]) -> bool:
         return _equal(headers.get("authorization"), self._bearer)
 
-    def authorized(self, headers, cookies):
+    def authorized(self, headers: Mapping[str, str], cookies: Mapping[str, str]) -> bool:
         return _equal(cookies.get(COOKIE), self.session) or self.script(headers)
 
 
-def register_boundary(app, access, *, preflight):
-    limits: dict = {}
+def register_boundary(app: FastAPI, access: Access, *, preflight: bool) -> None:
+    limits: dict[str, list[float]] = {}
 
     @app.middleware("http")
-    async def protect(request: Request, call_next):
+    async def protect(request: Request, call_next: RequestResponseEndpoint) -> Response:
         if request.headers.get("host") != access.host:
             return Response(status_code=403, headers=NOT_DISPATCHED)
         if preflight and (request.method != "GET" or request.url.path != "/health/homehub"):
@@ -82,20 +80,10 @@ def register_boundary(app, access, *, preflight):
         return response
 
 
-def register_refusals(app):
-    def refusal(status, headers):
-        async def respond(_request, error):
-            return JSONResponse({"detail": str(error)}, status, headers)
+def register_refusals(app: FastAPI) -> None:
+    register_shared_refusals(app, {InvalidAction: 422, Invalid: 422, NotFound: 404, Conflict: 409})
 
-        return respond
-
-    for kind, status in ((InvalidAction, 422), (Invalid, 422), (NotFound, 404), (Conflict, 409)):
-        app.add_exception_handler(kind, refusal(status, NOT_DISPATCHED))
     # Any other ValueError may come from code that had already started a command.
-    app.add_exception_handler(ValueError, refusal(422, None))
-
-    @app.exception_handler(RequestValidationError)
-    async def unreadable_request(request: Request, error: RequestValidationError):
-        response = await request_validation_exception_handler(request, error)
-        response.headers.update(NOT_DISPATCHED)
-        return response
+    @app.exception_handler(ValueError)
+    async def invalid_value(_request: Request, error: ValueError) -> Response:
+        return JSONResponse({"detail": str(error)}, 422)

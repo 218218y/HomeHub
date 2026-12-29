@@ -1,8 +1,10 @@
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TypedDict
+
+from .contracts import Json
 
 
 class CommandState(StrEnum):
@@ -33,14 +35,14 @@ class CommandAttempt:
             raise
         self.state = CommandState.ACKNOWLEDGED
 
-    def reject(self):
+    def reject(self) -> None:
         self.state = CommandState.REJECTED
 
-    def verify(self):
+    def verify(self) -> None:
         if self.state != CommandState.REJECTED:
             self.state = CommandState.VERIFIED
 
-    def finish(self, *, uncertain="unverified", rejected="failed"):
+    def finish(self, *, uncertain: str = "unverified", rejected: str = "failed") -> str:
         if self.state == CommandState.VERIFIED:
             return self.state.value
         if self.state == CommandState.REJECTED:
@@ -62,7 +64,7 @@ async def verify_readback[T](
     *,
     delays: Iterable[float],
     errors: tuple[type[Exception], ...],
-    stop_on_error=False,
+    stop_on_error: bool = False,
 ) -> Readback[T]:
     """Retry observation only. The actuator write is owned by the caller."""
     value = None
@@ -79,7 +81,7 @@ async def verify_readback[T](
     return Readback(value, False)
 
 
-def retryable_before_dispatch(status):
+def retryable_before_dispatch(status: str) -> bool:
     return status in {"offline", "busy"}
 
 
@@ -101,7 +103,9 @@ def command_outcome(code: str, *, state: CommandState | None = None) -> CommandO
     }
 
 
-def recovered_receipts(receipts, *, sending, uncertain):
+def recovered_receipts(
+    receipts: Iterable[tuple[str, Json]], *, sending: str, uncertain: str
+) -> Iterator[tuple[str, Json]]:
     # A process exit between sending and readback cannot tell us what the
     # hardware applied. Recovery records uncertainty without resending.
     uncertain = recovery_status(sending, uncertain)
@@ -110,7 +114,7 @@ def recovered_receipts(receipts, *, sending, uncertain):
             yield identity, {**receipt, "status": uncertain}
 
 
-def receipt_state(status):
+def receipt_state(status: str) -> CommandState | None:
     return {
         "accepted": CommandState.ACCEPTED,
         "pending": CommandState.ACCEPTED,
@@ -132,7 +136,7 @@ def receipt_state(status):
     }.get(status)
 
 
-def recovery_status(interrupted, uncertain):
+def recovery_status(interrupted: str, uncertain: str) -> str:
     if receipt_state(interrupted) not in {CommandState.ACCEPTED, CommandState.SENT, CommandState.ACKNOWLEDGED}:
         raise ValueError("Unsupported interrupted command state")
     if receipt_state(uncertain) is not CommandState.UNCERTAIN:

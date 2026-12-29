@@ -2,18 +2,21 @@
 
 from uuid import uuid4
 
-from fastapi import HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from local_home.contracts import Json
 from local_home.errors import Conflict
+from local_home.refusals import NOT_DISPATCHED
 
 from . import lan
 from .backup_service import Backup, export_backup, restore_backup
-from .boundary import NOT_DISPATCHED
+from .boundary import Access
 from .models import Action, DeviceDetails, Display, Group, Mac, Schedule, validate_action
+from .services import Services
 
 
-def _health(app, services, preflight):
+def _health(app: FastAPI, services: Services, preflight: bool) -> Json:
     return {
         "service": "tadiran-climate",
         "version": app.version,
@@ -25,7 +28,7 @@ def _health(app, services, preflight):
     }
 
 
-def register_overview_routes(app, services, *, preflight):
+def register_overview_routes(app: FastAPI, services: Services, *, preflight: bool) -> None:
     @app.get("/api/health")
     @app.get("/health/homehub", include_in_schema=False)
     async def health():
@@ -36,12 +39,12 @@ def register_overview_routes(app, services, *, preflight):
         return services.snapshot()
 
 
-def _checked(action):
+def _checked(action: dict[str, int]) -> dict[str, int]:
     validate_action(action)
     return action
 
 
-def register_device_routes(app, services):
+def register_device_routes(app: FastAPI, services: Services) -> None:
     @app.get("/api/devices")
     async def devices():
         return services.controller.devices()
@@ -58,7 +61,7 @@ def register_device_routes(app, services):
     @app.patch("/api/devices/{id}")
     async def update_device(id: Mac, request: DeviceDetails):
         services.device(id)
-        services.save("devices", id, {**services.store.get("devices", id), **request.model_dump()})
+        services.save("devices", id, {**services.saved(id), **request.model_dump()})
         return services.device(id)
 
     @app.delete("/api/devices/{id}")
@@ -68,7 +71,7 @@ def register_device_routes(app, services):
         async with services.controller.locks[id]:
             affected = []
             with services.store.transaction():
-                services.store.put("devices", id, {**services.store.get("devices", id), "hidden": True})
+                services.store.put("devices", id, {**services.saved(id), "hidden": True})
                 for schedule_id, item in services.store.all("schedules").items():
                     if id in item["devices"]:
                         # Keep the rule and its associations so it can be reviewed and resumed.
@@ -96,7 +99,7 @@ def register_device_routes(app, services):
             raise HTTPException(422, "לא התקבלה תשובת GREE מכתובת הרשת שסופקה") from None
 
 
-def register_schedule_routes(app, services):
+def register_schedule_routes(app: FastAPI, services: Services) -> None:
     @app.get("/api/schedules")
     async def list_schedules():
         return services.schedules.list()
@@ -129,7 +132,7 @@ def register_schedule_routes(app, services):
         return {"ok": True}
 
 
-def register_group_routes(app, services, access):
+def register_group_routes(app: FastAPI, services: Services, access: Access) -> None:
     @app.get("/api/groups")
     async def list_groups():
         return services.groups.list()
@@ -159,7 +162,7 @@ def register_group_routes(app, services, access):
         return await services.groups.apply(action)
 
 
-def register_settings_routes(app, services, *, preflight):
+def register_settings_routes(app: FastAPI, services: Services, *, preflight: bool) -> None:
     @app.put("/api/display")
     async def update_display(model: Display):
         services.save("settings", "display", model.model_dump())

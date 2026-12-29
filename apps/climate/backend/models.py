@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import datetime, time as ClockTime
 from typing import Annotated, Literal
 
@@ -10,7 +11,7 @@ Area = Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)]
 Mac = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{12}$")]
 
 
-def normalize_power(value):
+def normalize_power(value: object) -> object:
     if isinstance(value, dict) and type(value.get("power")) is bool:
         return {**value, "power": int(value["power"])}
     return value
@@ -60,7 +61,7 @@ class InvalidAction(ValueError):
     """An action turned away by validation, which runs before anything is sent."""
 
 
-def validate_action(action):
+def validate_action(action: Mapping[str, object]) -> None:
     if not action or any(
         key not in FIELDS or type(value) is not int or value not in FIELDS[key][1] for key, value in action.items()
     ):

@@ -1,30 +1,39 @@
 import asyncio
 import logging
 import os
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from time import monotonic, time
 
+import uvicorn
+
+from .contracts import Json, no_beat
 from .request_log import report_warnings
+from .storage import SQLiteStore
 from .task_lifecycle import cancel_tasks
 
 LOG = logging.getLogger(__name__)
+
+# A background loop. It calls its argument to say that it still makes progress.
+type Factory = Callable[[Callable[[], None]], Awaitable[None]]
 
 # A wait that ends later than this was not a wait: the computer slept, or the whole process stood still.
 SUSPENDED = 1.0
 
 
-async def serve_managed(server):
+async def serve_managed(server: uvicorn.Server, *, stopping: Callable[[], None] = no_beat) -> None:
     stop_file = os.environ.get("HOMEHUB_STOP_FILE")
     if not stop_file:
         return await server.serve()
     report_warnings()
 
-    async def watch_stop():
+    async def watch_stop() -> None:
         # The supervisor creates a local file. Nothing in this process can signal it.
         while not Path(stop_file).is_file():  # noqa: ASYNC110, ASYNC240
             await asyncio.sleep(0.3)
+        stopping()
         server.should_exit = True
 
     watcher = asyncio.create_task(watch_stop())
@@ -45,23 +54,23 @@ class _HeartbeatLease:
 class Worker:
     """Own exactly one background attempt, including its cleanup and heartbeat."""
 
-    def __init__(self, name, factory, timeout, changed):
+    def __init__(self, name: str, factory: Factory, timeout: float, changed: Callable[[], None]) -> None:
         if timeout <= 0:
             raise ValueError("Worker heartbeat timeout must be positive")
         self.name, self.factory, self.timeout, self.changed = name, factory, timeout, changed
         self.state = "starting"
         self.failures = 0
-        self.last_progress = None
-        self.deadline = None
+        self.last_progress: float | None = None
+        self.deadline: float | None = None
         self.task = asyncio.create_task(self.run(), name=f"supervise:{name}")
 
-    def notify(self):
+    def notify(self) -> None:
         try:
             self.changed()
         except Exception:
             LOG.exception("Background worker %s health notification failed", self.name)
 
-    def health(self):
+    def health(self) -> Json:
         stale = self.deadline is not None and monotonic() >= self.deadline
         state = (
             "stopped"
@@ -72,14 +81,14 @@ class Worker:
         )
         return {"state": state, "last_progress": self.last_progress, "failures": self.failures}
 
-    async def run(self):
+    async def run(self) -> None:
         delay = 1
         while True:
             self.state = "starting"
             self.deadline = monotonic() + self.timeout
             lease = _HeartbeatLease()
 
-            def beat(lease=lease):
+            def beat(lease: _HeartbeatLease = lease) -> None:
                 if not lease.active:
                     return
                 now = monotonic()
@@ -90,7 +99,7 @@ class Worker:
                     self.state = "running"
                     self.notify()
 
-            async def attempt(heartbeat):
+            async def attempt(heartbeat: Callable[[], None]) -> None:
                 # Factory failures are handled by the same restart policy.
                 await self.factory(heartbeat)
 
@@ -135,12 +144,12 @@ class Worker:
             delay = min(delay * 2, 30)
 
 
-async def stop_workers(workers):
+async def stop_workers(workers: Iterable[Worker]) -> None:
     """Cancel all producers first, then wait for their owned work to settle."""
     await cancel_tasks(worker.task for worker in workers)
 
 
-def service_health(store, workers):
+def service_health(store: SQLiteStore, workers: Iterable[Worker]) -> Json:
     components = {worker.name: worker.health() for worker in workers}
     try:
         store.db.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone()

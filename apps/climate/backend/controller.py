@@ -1,46 +1,50 @@
 import asyncio
 import logging
 from collections import defaultdict
+from collections.abc import Callable
 from time import monotonic, time
 from uuid import uuid4
 
 from local_home.command_state import CommandAttempt, command_outcome, verify_readback
+from local_home.contracts import Action, Guard, Json, Report, no_beat
 
 from . import lan
 from .models import validate_action
+from .store import Store
 
 LOG = logging.getLogger(__name__)
 CLEAN_CONFIRM_DELAY = 3
 
 
 class Controller:
-    def __init__(self, store):
+    def __init__(self, store: Store) -> None:
         self.store = store
-        self.current = {}
-        self.sessions = {}
-        self.locks = defaultdict(asyncio.Lock)
-        self.generations = {}
-        self.last_override = {}
-        self.poll_after = {}
-        self.failures = defaultdict(int)
-        self.events = set()
+        self.current: dict[str, Json] = {}
+        self.sessions: dict[str, lan.Session] = {}
+        self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self.generations: dict[str, int] = {}
+        self.last_override: dict[str, float] = {}
+        self.poll_after: dict[str, float] = {}
+        self.failures: defaultdict[str, int] = defaultdict(int)
+        self.events: set[asyncio.Event] = set()
         self.io = asyncio.Semaphore(12)
         self.scan_lock = asyncio.Lock()
-        self.last_scan = None
+        self.last_scan: Json | None = None
 
-    def changed(self):
+    def changed(self) -> None:
         for event in self.events:
             event.set()
 
-    def devices(self):
+    def devices(self) -> list[Json]:
         return [device for id in self.store.all("devices") if (device := self.device(id))]
 
-    def device(self, id):
+    def device(self, id: str) -> Json | None:
         entry = self.store.get("devices", id)
         if not entry or entry.get("hidden"):
             return None
         live = self.current.get(id, {})
-        state = live.get("state", entry.pop("last_state", {}))
+        last: Json = entry.pop("last_state", {})
+        state: Json = live["state"] if "state" in live else last
         return {
             "id": id,
             **entry,
@@ -54,7 +58,7 @@ class Controller:
             ),
         }
 
-    async def scan(self, host=None):
+    async def scan(self, host: str | None = None) -> Json:
         async with self.scan_lock:
             if host:
                 id, reply = await lan.discover_at(host)
@@ -83,16 +87,21 @@ class Controller:
                         self.sessions.pop(id, None)
                         self.poll_after[id] = 0
                     discovered.append(id)
-            self.last_scan = {"count": len(discovered), "time": time()}
+            self.last_scan = result = {"count": len(discovered), "time": time()}
             self.changed()
         await asyncio.gather(*(self.poll(id) for id in discovered if self.poll_after.get(id, 0) <= monotonic()))
-        return self.last_scan
+        return result
 
-    def override(self, id):
+    def reachable(self, id: str) -> bool:
+        device = self.device(id)
+        return device is not None and device["online"] is True
+
+    def override(self, id: str) -> int:
         self.generations[id] = self.generations.get(id, 0) + 1
         self.last_override[id] = time()
+        return self.generations[id]
 
-    async def read_locked(self, id, *, external=True):
+    async def read_locked(self, id: str, *, external: bool = True) -> Json:
         device = self.device(id)
         if not device:
             raise ValueError("המזגן אינו רשום")
@@ -109,6 +118,8 @@ class Controller:
         self.failures[id] = 0
         self.poll_after[id] = monotonic() + 3
         saved = self.store.get("devices", id)
+        if saved is None:
+            raise ValueError("המזגן אינו רשום")
         if state != saved.get("last_state") or last_seen - (saved.get("last_seen") or 0) >= 60:
             with self.store.transaction():
                 self.store.put("devices", id, {**saved, "last_seen": last_seen, "last_state": state})
@@ -122,7 +133,7 @@ class Controller:
             self.changed()
         return fields
 
-    def offline(self, id):
+    def offline(self, id: str) -> None:
         self.sessions.pop(id, None)
         previous = self.current.get(id, {})
         self.current[id] = {**previous, "online": False}
@@ -131,7 +142,7 @@ class Controller:
         if previous.get("online"):
             self.changed()
 
-    async def poll(self, id):
+    async def poll(self, id: str) -> None:
         async with self.locks[id], self.io:
             if self.poll_after.get(id, 0) > monotonic():
                 return
@@ -140,7 +151,7 @@ class Controller:
             except lan.ERRORS:
                 self.offline(id)
 
-    async def poll_loop(self, beat=lambda: None):
+    async def poll_loop(self, beat: Callable[[], None] = no_beat) -> None:
         while True:
             await asyncio.gather(
                 *(self.poll(d["id"]) for d in self.devices() if self.poll_after.get(d["id"], 0) <= monotonic())
@@ -148,7 +159,7 @@ class Controller:
             beat()
             await asyncio.sleep(0.5)
 
-    async def discovery_loop(self, beat=lambda: None):
+    async def discovery_loop(self, beat: Callable[[], None] = no_beat) -> None:
         while True:
             try:
                 await self.scan()
@@ -157,12 +168,13 @@ class Controller:
             beat()
             await asyncio.sleep(25 if any(d["online"] is False for d in self.devices()) else 45)
 
-    async def command(self, id, action, guard=None, *, report=None):
+    async def command(
+        self, id: str, action: Action, guard: Guard | None = None, *, report: Report | None = None
+    ) -> str:
         validate_action(action)
         scheduled = guard is not None
-        if not scheduled:
-            self.override(id)
-            generation = self.generations[id]
+        if guard is None:
+            generation = self.override(id)
             guard = lambda: self.generations.get(id) == generation
 
         async with self.locks[id], self.io:
@@ -180,7 +192,7 @@ class Controller:
             device = self.device(id)
             if not device or not action.keys() <= set(device["capabilities"]):
                 return "unsupported"
-            if guard and not guard():
+            if not guard():
                 return "canceled"
             fields = {lan.FIELDS[k][0]: v for k, v in action.items()}
             if "SwhSlp" in fields and "sleep_mode" in device["state"]:
@@ -194,7 +206,7 @@ class Controller:
                 # A lost acknowledgement does not establish whether the write reached the device.
                 pass
 
-            def matches_all(reading):
+            def matches_all(reading: Json) -> bool:
                 return all(reading.get(key) == value for key, value in fields.items())
 
             read = lambda: self.read_locked(id, external=False)
@@ -218,7 +230,7 @@ class Controller:
             reported = observed.value
             if report and reported is not None and "clean" not in action:
 
-                def matches(fields):
+                def matches(fields: Action) -> bool:
                     if "sleep" in fields and reported.get("SlpMod", fields["sleep"]) != fields["sleep"]:
                         return False
                     if "temperature" in fields and reported.get("TemRec", 0) != 0:
@@ -228,7 +240,7 @@ class Controller:
                 report(matches)
             return attempt.finish()
 
-    async def manual(self, id, action):
+    async def manual(self, id: str, action: Action) -> Json:
         # A refusal from here on would claim that nothing was sent, so validate first.
         validate_action(action)
         receipt_id = str(uuid4())

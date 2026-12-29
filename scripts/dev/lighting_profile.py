@@ -11,9 +11,10 @@ from time import time
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "apps/lighting"), str(ROOT / "shared/python/local_home")]
 
-from control import Store, schedule_record
 from lan import local_ipv4
 from library import Backup
+from models import schedule_record
+from store import Store
 
 
 def device_record(value):

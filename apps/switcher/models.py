@@ -1,6 +1,6 @@
 """What a page may send."""
 
-from typing import Annotated
+from typing import Annotated, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StringConstraints, model_validator
 
@@ -17,7 +17,7 @@ class Power(Body):
     minutes: Annotated[StrictInt, Field(ge=1, le=180)] | None = None
 
     @model_validator(mode="after")
-    def validate_timer(self):
+    def validate_timer(self) -> Self:
         if not self.on and self.minutes is not None:
             raise ValueError("a timer can only be used when turning on")
         return self
@@ -38,7 +38,7 @@ class Backup(Body):
     devices: list[BackupDevice] = Field(max_length=100)
 
     @model_validator(mode="after")
-    def unique_devices(self):
+    def unique_devices(self) -> Self:
         if len({row.id for row in self.devices}) != len(self.devices):
             raise ValueError("duplicate devices")
         return self
@@ -51,7 +51,7 @@ class Schedule(Body):
     days: set[Annotated[StrictInt, Field(ge=0, le=6)]] = Field(min_length=1, max_length=7)
 
     @model_validator(mode="after")
-    def validate_times(self):
+    def validate_times(self) -> Self:
         if self.start == self.end:
             raise ValueError("start and end must be different")
         return self

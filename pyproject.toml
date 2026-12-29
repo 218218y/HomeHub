@@ -29,9 +29,16 @@ combine-as-imports = true
 platform = "win32"
 python_version = "3.14"
 check_untyped_defs = true
+disallow_untyped_defs = true
 strict_equality = true
 warn_redundant_casts = true
 warn_unused_ignores = true
+
+# FastAPI reads the return type of a route as the model of its answer, and would check and copy every answer by it.
+# The functions of these modules are routes, and what they call has types.
+[[tool.mypy.overrides]]
+module = ["routes", "backend.routes", "device_routes", "xiaomi_routes"]
+disallow_untyped_defs = false
 
 [[tool.mypy.overrides]]
 module = ["yeelight.*"]

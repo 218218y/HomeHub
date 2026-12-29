@@ -4,11 +4,11 @@ import unittest
 from pathlib import Path
 from uuid import uuid4
 
-from devices import DeviceError
+from registry import DeviceError
 from schedules import ScheduleEdit, ScheduleLibrary
 
 
-class Devices:
+class Registry:
     def entry(self, identity):
         return {"id": identity, "model": "zhimi.airp.mb5"}
 
@@ -17,7 +17,7 @@ class SharedSchedulesTest(unittest.TestCase):
     def test_pending_edit_conflict_and_confirmed_tombstone(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
-            library = ScheduleLibrary(directory, Devices())
+            library = ScheduleLibrary(directory, Registry())
             identity = str(uuid4())
             value = {
                 "device": "12345678",
@@ -59,7 +59,7 @@ class SharedSchedulesTest(unittest.TestCase):
     def test_extended_edit_requires_compatible_platform_and_is_fenced_from_legacy_workers(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
-            library = ScheduleLibrary(directory, Devices())
+            library = ScheduleLibrary(directory, Registry())
             value = {
                 "device": "12345678",
                 "model": "zhimi.airp.mb5",

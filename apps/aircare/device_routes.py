@@ -3,10 +3,13 @@
 import re
 
 import pywintypes
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt, field_validator
 
+from devices import Devices
+from local_home.contracts import Json
+from local_home.refusals import NOT_DISPATCHED
 from miot import ConnectionFailure, IdentityMismatch, UnsupportedModel, local_address
 from schedules import ScheduleEdit, ScheduleSettings
 
@@ -20,12 +23,12 @@ class Enrollment(BaseModel):
 
     @field_validator("ip")
     @classmethod
-    def valid_ip(cls, value):
+    def valid_ip(cls, value: str) -> str:
         return local_address(value)
 
     @field_validator("token")
     @classmethod
-    def valid_token(cls, value):
+    def valid_token(cls, value: SecretStr) -> SecretStr:
         if not re.fullmatch(r"[a-fA-F0-9]{32}", value.get_secret_value()):
             raise ValueError("Invalid token")
         return value
@@ -45,7 +48,7 @@ class ScheduledCommand(BaseModel):
     budgetMs: StrictInt = Field(ge=1, le=12000)
 
 
-def register_overview_routes(app):
+def register_overview_routes(app: FastAPI) -> None:
     @app.get("/api/devices")
     async def overview(viewing: str | None = None):
         return {"devices": app.state.ctl.overview(viewing), "scheduleProtocol": 2}
@@ -59,12 +62,11 @@ def register_overview_routes(app):
         return app.state.schedules.change(body)
 
 
-def register_device_routes(app):
-    async def enroll(body, expected=None):
+def register_device_routes(app: FastAPI) -> None:
+    async def enroll(body: Enrollment, expected: str | None = None) -> Json:
         try:
-            return await app.state.ctl.add(
-                body.ip, bytes.fromhex(body.token.get_secret_value()), body.name, body.room, expected
-            )
+            ctl: Devices = app.state.ctl
+            return await ctl.add(body.ip, bytes.fromhex(body.token.get_secret_value()), body.name, body.room, expected)
         except UnsupportedModel:
             raise HTTPException(422, "unsupportedModel") from None
         except IdentityMismatch:
@@ -90,7 +92,7 @@ def register_device_routes(app):
     async def command(identity: str, body: Command):
         if body.scheduleBudgetMs is not None:
             if body.field != "power":
-                raise HTTPException(422, "invalidInput")
+                raise HTTPException(422, "invalidInput", NOT_DISPATCHED)
             return {
                 "outcome": await app.state.ctl.command(
                     identity, body.field, body.value, budget_ms=body.scheduleBudgetMs
@@ -101,7 +103,7 @@ def register_device_routes(app):
     @app.post("/api/devices/{identity}/scheduled-command")
     async def scheduled_command(identity: str, body: ScheduledCommand):
         if not body.power:
-            raise HTTPException(422, "invalidInput")
+            raise HTTPException(422, "invalidInput", NOT_DISPATCHED)
         actions: list[tuple[str, object]] = [("power", True), ("mode", body.settings.mode)]
         if body.settings.field is not None:
             actions.append((body.settings.field, body.settings.value))

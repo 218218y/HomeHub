@@ -4,15 +4,18 @@ import asyncio
 import ipaddress
 import re
 import socket
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict, dataclass
 from time import monotonic
+from typing import Any
 
 import psutil
 from yeelight import BulbException
 from yeelight.aio import AsyncBulb as _AsyncBulb
 
 import hardware_scope
+from local_home.contracts import Json
 from local_home.private_network import private_address
 
 PORT = 55443
@@ -59,11 +62,11 @@ class Device:
     commands: tuple[str, ...]
 
 
-def local_ipv4(value):
+def local_ipv4(value: str) -> str:
     return private_address(value, "יש להזין כתובת IPv4 פרטית של המנורה")
 
 
-def interfaces():
+def interfaces() -> dict[str, str]:
     if hardware_scope.TEST_SCOPE is not None:
         return {}
     stats = psutil.net_if_stats()
@@ -83,7 +86,7 @@ def interfaces():
     return found
 
 
-def parse_discovery(payload, source):
+def parse_discovery(payload: bytes, source: str) -> Device | None:
     lines = payload.decode("utf-8", errors="replace").splitlines()
     if not lines or lines[0].strip() != "HTTP/1.1 200 OK":
         return None
@@ -105,10 +108,12 @@ def parse_discovery(payload, source):
     )
 
 
-async def search(ip, destinations, duration, address=None):
+async def search(
+    ip: str, destinations: Sequence[str], duration: float, address: str | None = None
+) -> dict[str, Device]:
     hardware_scope.require_physical_transport()
     loop = asyncio.get_running_loop()
-    devices: dict = {}
+    devices: dict[str, Device] = {}
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP) as sock:
         sock.bind((ip, 0))
         sock.setblocking(False)
@@ -137,7 +142,7 @@ async def search(ip, destinations, duration, address=None):
     return devices
 
 
-async def discover(address=None):
+async def discover(address: str | None = None) -> tuple[dict[str, Device], int, int]:
     if address is not None:
         address = local_ipv4(address)
     if hardware_scope.TEST_SCOPE is not None:
@@ -152,20 +157,20 @@ async def discover(address=None):
         ),
         return_exceptions=True,
     )
-    devices = {}
+    devices: dict[str, Device] = {}
     for result in results:
         if isinstance(result, dict):
             devices.update({key: device for key, device in result.items() if not address or device.ip == address})
     return devices, len(networks), sum(isinstance(result, dict) for result in results)
 
 
-def AsyncBulb(*args, **kwargs):
+def AsyncBulb(address: str, *, port: int, auto_on: bool) -> Any:
     hardware_scope.require_physical_transport()
-    return _AsyncBulb(*args, **kwargs)
+    return _AsyncBulb(address, port=port, auto_on=auto_on)
 
 
 @asynccontextmanager
-async def connection(address, notifications=None):
+async def connection(address: str, notifications: Callable[[Json], None] | None = None) -> AsyncIterator[Any]:
     bulb = AsyncBulb(address, port=PORT, auto_on=False)
     try:
         async with asyncio.timeout(OP_TIMEOUT):
@@ -177,7 +182,7 @@ async def connection(address, notifications=None):
                 await bulb.async_stop_listening()
 
 
-async def command(bulb, method, params):
+async def command(bulb: Any, method: str, params: list[Any]) -> list[Any]:
     async with asyncio.timeout(OP_TIMEOUT):
         response = await bulb.async_send_command(method, params)
     values = response.get("result")
@@ -186,7 +191,7 @@ async def command(bulb, method, params):
     return values
 
 
-async def read(bulb):
+async def read(bulb: Any) -> Json:
     values = await command(bulb, "get_prop", list(PROPERTIES))
     if len(values) != len(PROPERTIES):
         raise ValueError("תשובת מצב חלקית")
@@ -200,9 +205,9 @@ async def read(bulb):
     return state
 
 
-async def probe(address, device=None):
+async def probe(address: str, device: Device | None = None) -> Json:
     started = monotonic()
-    info = (
+    info: Json = (
         {**asdict(device), "identity_confirmed": True}
         if device
         else {
@@ -234,14 +239,14 @@ async def probe(address, device=None):
     return info
 
 
-def require_discovered_device(devices, address, expected_id):
+def require_discovered_device(devices: Mapping[str, Device], address: str | None, expected_id: str) -> Device:
     device = devices.get(expected_id)
     if len(devices) != 1 or device is None or device.ip != address:
         raise ValueError("The requested Yeelight identity was not uniquely confirmed at the supplied address.")
     return device
 
 
-async def diagnose(address=None, *, expected_id=None):
+async def diagnose(address: str | None = None, *, expected_id: str | None = None) -> Json:
     if expected_id is not None:
         expected_id = expected_id.lower()
         if not address or not DEVICE_ID.fullmatch(expected_id):
@@ -267,15 +272,15 @@ async def diagnose(address=None, *, expected_id=None):
     }
 
 
-async def observe(address, expected):
+async def observe(address: str, expected: str) -> Json:
     report = await diagnose(address, expected_id=expected)
     (device,) = report["devices"]
     return {"vendorRef": device["id"], "capabilities": list(device["commands"])}
 
 
-async def test_brightness(device):
+async def test_brightness(device: Device) -> dict[str, Json]:
     """Opt-in test. Make a small reversible change on each lit channel."""
-    results: dict[str, dict] = {}
+    results: dict[str, Json] = {}
     async with connection(device.ip) as bulb:
         for prefix in ("", "bg_"):
             method = prefix + "set_bright"

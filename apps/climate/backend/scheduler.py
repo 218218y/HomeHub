@@ -1,4 +1,6 @@
 # ZONE and next_run are part of this module's interface.
+from local_home.contracts import Action, Json
+from local_home.household_schedules import HouseholdSchedules
 from local_home.scheduler import (
     ZONE as ZONE,
     Scheduler as SharedScheduler,
@@ -8,10 +10,12 @@ from local_home.scheduler import (
     wall_time,
 )
 
-from .models import validate_action
+from .controller import Controller
+from .models import Schedule, validate_action
+from .store import Store
 
 
-def normalize(model):
+def normalize(model: Schedule) -> Json:
     validate_action(model.action)
     data = model.model_dump(mode="json")
     data["devices"] = sorted(set(model.devices))
@@ -30,7 +34,7 @@ def normalize(model):
     return data
 
 
-def actions_conflict(action, other):
+def actions_conflict(action: Action, other: Action) -> bool:
     return action != other and (
         action.get("power") == 0
         or other.get("power") == 0
@@ -38,14 +42,14 @@ def actions_conflict(action, other):
     )
 
 
-def conflicting(a, b):
+def conflicting(a: Json, b: Json) -> bool:
     return overlapping(a, b, actions_conflict)
 
 
-def is_shutdown(action):
+def is_shutdown(action: Action) -> bool:
     return action == {"power": 0}
 
 
 class Scheduler(SharedScheduler):
-    def __init__(self, store, controller, household=None):
+    def __init__(self, store: Store, controller: Controller, household: HouseholdSchedules | None = None) -> None:
         super().__init__(store, controller, actions_conflict, is_shutdown=is_shutdown, household=household)

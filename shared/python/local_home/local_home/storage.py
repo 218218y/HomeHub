@@ -1,4 +1,5 @@
 import sqlite3
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -7,8 +8,16 @@ from uuid import uuid4
 class SQLiteStore:
     database_errors = (sqlite3.Error,)
 
-    def __init__(self, path, schema, *, timeout=5.0, wal=False, rows=False, migrations=()):
-        path = Path(path)
+    def __init__(
+        self,
+        path: Path,
+        schema: Iterable[str],
+        *,
+        timeout: float = 5.0,
+        wal: bool = False,
+        rows: bool = False,
+        migrations: Sequence[Iterable[str]] = (),
+    ) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, timeout=timeout)
         try:
@@ -35,7 +44,7 @@ class SQLiteStore:
             raise
 
     @contextmanager
-    def transaction(self):
+    def transaction(self) -> Iterator[None]:
         if not self.db.in_transaction:
             with self.db:
                 self.db.execute("BEGIN")

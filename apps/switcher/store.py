@@ -1,11 +1,15 @@
 import time
+from collections.abc import Iterable
+from pathlib import Path
 
 from local_home.command_state import recovery_status
+from local_home.contracts import Json
 from local_home.storage import SQLiteStore
+from models import BackupDevice
 
 
 class Store(SQLiteStore):
-    def __init__(self, path):
+    def __init__(self, path: Path) -> None:
         super().__init__(
             path,
             (
@@ -37,7 +41,7 @@ class Store(SQLiteStore):
                 (recovery_status("pending", "unverified"), time.time(), "pending"),
             )
 
-    def remember(self, uid, name, model):
+    def remember(self, uid: str, name: str, model: str) -> None:
         with self.transaction():
             self.db.execute(
                 """
@@ -47,7 +51,7 @@ class Store(SQLiteStore):
                 (uid, name, model),
             )
 
-    def preferences(self, uid, changes):
+    def preferences(self, uid: str, changes: Json) -> bool:
         columns = [key for key in ("alias", "room", "favorite") if key in changes]
         if not columns:
             return False
@@ -61,18 +65,18 @@ class Store(SQLiteStore):
                 == 1
             )
 
-    def devices(self):
+    def devices(self) -> list[Json]:
         return [dict(row) for row in self.db.execute("SELECT * FROM devices ORDER BY favorite DESC, room, name, id")]
 
-    def begin(self, uid, action):
+    def begin(self, uid: str, action: str) -> int:
         with self.transaction():
-            cursor = self.db.execute(
-                "INSERT INTO events(device_id, action, result, at) VALUES (?, ?, ?, ?)",
+            ((event,),) = self.db.execute(
+                "INSERT INTO events(device_id, action, result, at) VALUES (?, ?, ?, ?) RETURNING id",
                 (uid, action, "pending", time.time()),
-            )
-            return cursor.lastrowid
+            ).fetchall()
+            return int(event)
 
-    def finish(self, event, result):
+    def finish(self, event: int, result: str) -> None:
         with self.transaction():
             self.db.execute("UPDATE events SET result=?, finished=? WHERE id=?", (result, time.time(), event))
             if result in {"failed", "unverified"}:
@@ -92,7 +96,7 @@ class Store(SQLiteStore):
                 (event - 500,),
             )
 
-    def acknowledge(self, event):
+    def acknowledge(self, event: int) -> bool:
         with self.transaction():
             return (
                 self.db.execute(
@@ -103,7 +107,7 @@ class Store(SQLiteStore):
                 == 1
             )
 
-    def history(self, alerts=False):
+    def history(self, alerts: bool = False) -> list[Json]:
         condition = (
             "WHERE (result='unverified' OR (result='failed' AND action='off')) AND acknowledged=0" if alerts else ""
         )
@@ -116,13 +120,13 @@ class Store(SQLiteStore):
         """)
         ]
 
-    def export_preferences(self):
+    def export_preferences(self) -> list[Json]:
         return [
             {"id": row["id"], "alias": row["alias"], "room": row["room"], "favorite": bool(row["favorite"])}
             for row in self.devices()
         ]
 
-    def restore_preferences(self, rows):
+    def restore_preferences(self, rows: Iterable[BackupDevice]) -> int:
         with self.transaction():
             return sum(
                 self.db.execute(

@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import mkstemp
 
 
-def backup_database(source: Path, destination: Path):
+def backup_database(source: Path, destination: Path) -> None:
     if source.resolve() == destination.resolve() or destination.exists():
         raise ValueError("Choose a new destination for the backup")
     destination.parent.mkdir(parents=True, exist_ok=True)

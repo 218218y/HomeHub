@@ -12,11 +12,13 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 import lan
-from control import OFF, Action, Controller, Schedule, Store, actions_conflict, schedule_definition
+from control import Controller
 from library import Library
 from local_home.household_schedules import HouseholdSchedules
 from local_home.scheduler import Scheduler, next_run
+from models import OFF, Action, Schedule, actions_conflict, schedule_definition
 from run import STATIC, create_app
+from store import Store
 
 ORIGIN = "http://127.0.0.1:38734"
 API = "/api/lighting"
@@ -66,10 +68,9 @@ class StoreTransactionTests(unittest.TestCase):
             store = Store(Path(directory) / "store.db")
             try:
                 household = HouseholdSchedules(
-                    directory,
+                    Path(directory),
                     store,
                     None,
-                    "lighting",
                     lambda form, devices: schedule_definition(Schedule(**form), devices[0]),
                 )
                 record = household.record(shared)
@@ -121,6 +122,21 @@ class Application(unittest.TestCase):
         self.client.cookies.clear()
         self.client.get("/")
         self.assertEqual(self.client.get(API + "/overview").status_code, 200)
+
+    def test_a_refusal_before_a_command_says_that_nothing_was_sent(self):
+        state = f"{API}/devices/{ID}/state"
+        with patch.object(self.ctl, "command", new=AsyncMock(return_value="verified")) as command:
+            for refused, status in (
+                (self.client.patch(state, json={}), 422),
+                (self.client.patch(f"{API}/devices/{ID}/main", json={"ambient_power": True}), 422),
+                (self.client.patch(f"{API}/devices/0x1/state", json={"main_power": True}), 404),
+                (self.client.patch(state, json={"main_power": True}, headers={"Origin": "http://elsewhere"}), 403),
+            ):
+                self.assertEqual(refused.status_code, status, refused.text)
+                self.assertEqual(refused.headers.get("x-homehub-dispatch"), "none")
+            command.assert_not_awaited()
+            sent = self.client.patch(state, json={"main_power": True})
+            self.assertEqual((sent.status_code, sent.headers.get("x-homehub-dispatch")), (200, None))
 
     def test_health_degrades_when_scheduler_stops(self):
         self.assertEqual(self.client.get("/health").status_code, 200)

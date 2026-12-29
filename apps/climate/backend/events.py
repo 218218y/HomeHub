@@ -2,13 +2,16 @@
 
 import asyncio
 
-from fastapi import WebSocket
+from fastapi import FastAPI, WebSocket
 from starlette.websockets import WebSocketDisconnect
 
+from .boundary import Access
+from .services import Services
 
-def register_events(app, services, access, *, preflight):
+
+def register_events(app: FastAPI, services: Services, access: Access, *, preflight: bool) -> None:
     @app.websocket("/api/events")
-    async def events(websocket: WebSocket):
+    async def events(websocket: WebSocket) -> None:
         if (
             preflight
             or websocket.headers.get("host") != access.host

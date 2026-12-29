@@ -3,36 +3,39 @@
 import json
 import sys
 from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence, Set
 from datetime import UTC, datetime, timedelta
 from itertools import combinations
 from math import isfinite
 from uuid import UUID
 
+from .contracts import Action, Conflicts, Json
+from .household_schedules import Normalize
 from .scheduler import RETRY_WINDOW, START_GRACE, next_event
 
 
-def _uuid(value):
+def _uuid(value: object) -> str:
     if not isinstance(value, str) or str(UUID(value)) != value:
         raise ValueError("Invalid canonical identity")
     return value
 
 
-def _utc(value):
+def _utc(value: str) -> float:
     timestamp = datetime.fromisoformat(value)
     if timestamp.utcoffset() != timedelta(0):
         raise ValueError("Planning timestamps must be in UTC")
     return timestamp.timestamp()
 
 
-def _iso(stamp):
+def _iso(stamp: float) -> str:
     return datetime.fromtimestamp(stamp, UTC).isoformat(timespec="microseconds").removesuffix("+00:00") + "Z"
 
 
-def _rows(snapshot):
+def _rows(snapshot: Json) -> dict[str, Json]:
     rows, cursor = snapshot["items"], snapshot["cursor"]
     if not isinstance(rows, list) or type(cursor) is not int or cursor < 0:
         raise ValueError("Invalid configuration snapshot")
-    result = {}
+    result: dict[str, Json] = {}
     for row in rows:
         identity = _uuid(row["id"])
         if (
@@ -46,7 +49,7 @@ def _rows(snapshot):
     return result
 
 
-def _schedule(item, devices, normalize):
+def _schedule(item: Json, devices: Mapping[str, str], normalize: Normalize) -> tuple[Json, float | None]:
     form = item["value"]
     targets = form["devices"]
     if (
@@ -67,14 +70,17 @@ def _schedule(item, devices, normalize):
     return normalize(local, [devices[target] for target in targets]), skip
 
 
-def _group_occurrences(events, actions_conflict):
-    minutes = defaultdict(list)
+def _group_occurrences(
+    events: Sequence[Json], actions_conflict: Conflicts
+) -> tuple[list[Json], list[Json], list[Json]]:
+    minutes: defaultdict[tuple[str, str], list[Json]] = defaultdict(list)
     for event in events:
         if not event["skipped"]:
             minutes[event["deviceId"], event["occurrenceUtc"][:16]].append(event)
 
-    conflicts, operations = [], []
-    blocked = set()
+    conflicts: list[Json] = []
+    operations: list[Json] = []
+    blocked: set[tuple[str, str]] = set()
     for (device, minute), entries in minutes.items():
         if any(actions_conflict(left["action"], right["action"]) for left, right in combinations(entries, 2)):
             conflicts.append(
@@ -86,11 +92,11 @@ def _group_occurrences(events, actions_conflict):
             )
             blocked.add((device, minute))
             continue
-        by_instant = defaultdict(list)
+        by_instant: defaultdict[str, list[Json]] = defaultdict(list)
         for event in entries:
             by_instant[event["occurrenceUtc"]].append(event)
         for stamp, same_time in by_instant.items():
-            action = {}
+            action: Action = {}
             for event in same_time:
                 action.update(event["action"])
             operations.append(
@@ -116,13 +122,15 @@ def _group_occurrences(events, actions_conflict):
     return conflicts, eligible, operations
 
 
-def _without_superseded_deferrals(events, deferred, actions_conflict):
+def _without_superseded_deferrals(
+    events: Sequence[Json], deferred: Set[tuple[str, str, str]], actions_conflict: Conflicts
+) -> list[Json]:
     """Drop a shutdown moved out of a clock gap when a placed rule claims that minute."""
 
-    def moved(event):
+    def moved(event: Json) -> bool:
         return (event["scheduleId"], event["deviceId"], event["occurrenceUtc"]) in deferred
 
-    def superseded(event):
+    def superseded(event: Json) -> bool:
         return moved(event) and any(
             not moved(other)
             and not other["skipped"]
@@ -135,7 +143,15 @@ def _without_superseded_deferrals(events, deferred, actions_conflict):
     return [event for event in events if not superseded(event)]
 
 
-def compile_plan(request, adapter, *, normalize, actions_conflict, is_shutdown, parse_profile=None):
+def compile_plan(
+    request: Json,
+    adapter: str,
+    *,
+    normalize: Normalize,
+    actions_conflict: Conflicts,
+    is_shutdown: Callable[[Action], bool],
+    parse_profile: Callable[[Json], Action] | None = None,
+) -> Json:
     definitions = request["definitions"]
     if definitions["adapter"] != adapter:
         raise ValueError("Configuration is for a different adapter")
@@ -167,8 +183,8 @@ def compile_plan(request, adapter, *, normalize, actions_conflict, is_shutdown, 
         if len(rules) > 512:
             raise ValueError("Plan exceeded the lab schedule limit")
 
-    occurrences = []
-    deferred = set()
+    occurrences: list[Json] = []
+    deferred: set[tuple[str, str, str]] = set()
     for schedule_id, row, rule, skip in rules:
         event = next_event(rule, after)
         while event is not None and event.stamp <= through:
@@ -209,7 +225,7 @@ def compile_plan(request, adapter, *, normalize, actions_conflict, is_shutdown, 
     }
 
 
-def plan_from_stdin(plan):
+def plan_from_stdin(plan: Callable[[Json], Json]) -> int:
     try:
         payload = sys.stdin.buffer.read(393217)
         if len(payload) > 393216:

@@ -2,13 +2,15 @@
 
 from pathlib import Path
 from time import time
+from typing import Self
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
-from devices import DeviceError
+from local_home.contracts import Json
 from local_home.json_files import read_json, write_json
 from miot import FIELDS
+from registry import DeviceError, Registry
 
 
 class ScheduleSettings(BaseModel):
@@ -18,7 +20,7 @@ class ScheduleSettings(BaseModel):
     value: StrictInt | None = None
 
     @model_validator(mode="after")
-    def validate_strength(self):
+    def validate_strength(self) -> Self:
         allowed = {2: {"favoriteLevel", "favoriteSpeed"}, 3: {"fanLevel", "manualLevel"}}
         if self.field is None and self.value is None:
             return self
@@ -39,7 +41,7 @@ class Schedule(BaseModel):
     settings: ScheduleSettings | None = None
 
     @model_validator(mode="after")
-    def validate_power(self):
+    def validate_power(self) -> Self:
         if not self.power and self.settings is not None:
             raise ValueError("A power-off schedule cannot change operating settings")
         return self
@@ -53,7 +55,7 @@ class ScheduleEdit(BaseModel):
     editId: UUID | None
 
 
-def read(path):
+def read(path: Path) -> Json:
     result = read_json(path, {})
     if not isinstance(result, dict):
         raise ValueError("invalid schedule file")
@@ -61,18 +63,17 @@ def read(path):
 
 
 class ScheduleLibrary:
-    def __init__(self, directory, devices):
-        self.dir = Path(directory)
-        self.devices = devices
-        self.edits = self.dir / "aircare-schedule-edits.json"
-        self.cloud = self.dir / "aircare-schedule-cloud.json"
+    def __init__(self, directory: Path, registry: Registry) -> None:
+        self.registry = registry
+        self.edits = directory / "aircare-schedule-edits.json"
+        self.cloud = directory / "aircare-schedule-cloud.json"
 
-    def state(self):
+    def state(self) -> tuple[Json, Json]:
         return read(self.edits), read(self.cloud)
 
     @staticmethod
-    def projected(edits, cloud):
-        rows = {}
+    def projected(edits: Json, cloud: Json) -> dict[str, Json]:
+        rows: dict[str, Json] = {}
         for identity, item in cloud.get("items", {}).items():
             rows[identity] = {**item, "id": identity, "editId": None, "pending": False, "conflict": False}
         for identity, edit in edits.items():
@@ -100,7 +101,7 @@ class ScheduleLibrary:
                 }
         return rows
 
-    def overview(self):
+    def overview(self) -> Json:
         edits, cloud = self.state()
         rows = self.projected(edits, cloud)
         return {
@@ -114,7 +115,7 @@ class ScheduleLibrary:
             ],
         }
 
-    def change(self, change):
+    def change(self, change: ScheduleEdit) -> Json:
         # The ASGI route has no await inside this transaction. Platform only
         # writes its own projection, and CAS detects edits from another node.
         edits, cloud = self.state()
@@ -134,7 +135,7 @@ class ScheduleLibrary:
         if rich and cloud.get("scheduleProtocol") != 2:
             raise DeviceError("scheduleNotConfigured")
         if change.value is not None:
-            device = self.devices.entry(change.value.device)
+            device = self.registry.entry(change.value.device)
             if device["model"] != change.value.model:
                 raise DeviceError("identityMismatch")
         if identity not in edits and len(edits) >= 512:

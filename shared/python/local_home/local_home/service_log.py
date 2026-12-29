@@ -6,14 +6,16 @@ writes no file of its own. A service that runs by itself has no other log, and k
 
 import logging
 import os
+from collections.abc import Iterator
 from contextlib import contextmanager
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 from .request_log import report_warnings
 
 
 @contextmanager
-def service_log(path):
+def service_log(path: Path) -> Iterator[None]:
     if os.environ.get("HOMEHUB_LOG") == "1":
         report_warnings()
         yield

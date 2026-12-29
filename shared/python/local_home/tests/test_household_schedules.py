@@ -35,8 +35,8 @@ class Controller:
     def changed(self):
         pass
 
-    def device(self, identity):
-        return {"id": identity, "online": True}
+    def reachable(self, identity):
+        return True
 
 
 class HouseholdScheduleTest(unittest.IsolatedAsyncioTestCase):
@@ -47,9 +47,7 @@ class HouseholdScheduleTest(unittest.IsolatedAsyncioTestCase):
             second.mkdir()
             stores = [Store(), Store()]
             replicas = [
-                HouseholdSchedules(
-                    path, store, Controller(), "climate", lambda form, devices: {**form, "devices": devices}
-                )
+                HouseholdSchedules(path, store, Controller(), lambda form, devices: {**form, "devices": devices})
                 for path, store in zip((first, second), stores, strict=True)
             ]
             a, b = replicas

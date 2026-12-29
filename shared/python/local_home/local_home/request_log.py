@@ -15,19 +15,30 @@ from time import monotonic
 from traceback import walk_tb
 from uuid import uuid4
 
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
 HEADER = "x-homehub-request"
 _IDENTIFIER = re.compile(r"[a-f0-9]{32}")
 _WORD = re.compile(r"[a-z]{1,24}(?:-[a-z]{1,24}){0,3}|v[0-9]")
 _current: ContextVar[str | None] = ContextVar("homehub_request", default=None)
 
 
-def route_name(path):
+def route_name(path: str) -> str:
     """Keep fixed route words only: an identifier, a name or a ticket in the path is replaced."""
     words = path.split("/")[1:11]
     return ("/" + "/".join(word if not word or _WORD.fullmatch(word) else ":id" for word in words))[:100]
 
 
-def log_activity(action, code, *, level="info", request=None, run=None, ms=None, where=None):
+def log_activity(
+    action: str,
+    code: str,
+    *,
+    level: str = "info",
+    request: str | None = None,
+    run: str | None = None,
+    ms: int | None = None,
+    where: str | None = None,
+) -> None:
     if os.environ.get("HOMEHUB_LOG") != "1" or sys.stdout is None:
         return
     fields = {
@@ -48,17 +59,17 @@ def log_activity(action, code, *, level="info", request=None, run=None, ms=None,
 class RequestLog:
     """Outermost ASGI layer. An action, unlike a read, gets one line and an ID."""
 
-    def __init__(self, app):
+    def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope["method"] in {"GET", "HEAD", "OPTIONS"}:
             return await self.app(scope, receive, send)
         given = dict(scope["headers"]).get(HEADER.encode(), b"").decode("latin-1")
         request = given if _IDENTIFIER.fullmatch(given) else uuid4().hex
         started, status = monotonic(), None
 
-        async def answer(message):
+        async def answer(message: Message) -> None:
             nonlocal status
             if message["type"] == "http.response.start":
                 status = message["status"]
@@ -81,14 +92,14 @@ class RequestLog:
             )
 
 
-def _kind(error):
+def _kind(error: BaseException) -> str:
     # Windows tells a busy file from a refused socket by number only; the class is the same.
     number = getattr(error, "winerror", None) or error.errno if isinstance(error, OSError) else None
     name = re.sub(r"[^A-Za-z0-9]", "", type(error).__name__)[:50]
     return f"{name}.{number}" if isinstance(number, int) and number > 0 else name
 
 
-def _where(error):
+def _where(error: BaseException) -> str | None:
     """The deepest line outside the standard library: names of code only, never a value."""
     found = None
     for frame, line in walk_tb(error.__traceback__):
@@ -99,7 +110,7 @@ def _where(error):
 
 
 class _ActivityHandler(logging.Handler):
-    def emit(self, record):
+    def emit(self, record: logging.LogRecord) -> None:
         error = record.exc_info[1] if record.exc_info else None
         log_activity(
             getattr(record, "activity", None) or "log." + re.sub(r"[^A-Za-z0-9._-]", "_", record.name)[:80],
@@ -109,7 +120,7 @@ class _ActivityHandler(logging.Handler):
         )
 
 
-def report_warnings():
+def report_warnings() -> None:
     """Warnings and errors of every library reach the activity log by name and kind."""
     root = logging.getLogger()
     # The default configuration of uvicorn keeps the records of the server from the root logger.

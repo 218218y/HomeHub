@@ -4,16 +4,19 @@ import asyncio
 import ipaddress
 import re
 import socket
+from collections.abc import Collection
 from dataclasses import dataclass
+from typing import Self
 
 import psutil
 
+from local_home.contracts import Json
 from local_home.private_network import private_address
 
 from .ewpe import protocol
 
 PORT = 7000
-FIELDS = {
+FIELDS: dict[str, tuple[str, Collection[int]]] = {
     "power": ("Pow", range(2)),
     "mode": ("Mod", range(5)),
     "temperature": ("SetTem", range(16, 31)),
@@ -50,8 +53,8 @@ PROPERTIES = [*(wire for wire, _ in FIELDS.values()), *SENSORS.values()]
 ERRORS = (protocol.EwpeError, OSError, ValueError, KeyError, TypeError)
 
 
-def networks():
-    addresses = []
+def networks() -> list[dict[str, str]]:
+    addresses: list[dict[str, str]] = []
     for name, entries in psutil.net_if_addrs().items():
         for entry in entries:
             if entry.family != socket.AF_INET or not entry.netmask:
@@ -63,18 +66,18 @@ def networks():
     return addresses
 
 
-def local_address(value):
+def local_address(value: str) -> str:
     return private_address(value, "נדרשת כתובת IPv4 פרטית של המזגן", link_local=True)
 
 
-def identity(reply):
+def identity(reply: Json) -> str:
     mac = str(reply.get("cid") or reply.get("mac") or "").lower()
     if reply.get("t") != "dev" or re.fullmatch(r"[0-9a-f]{12}", mac) is None:
         raise ValueError("התקן GREE לא זוהה")
     return mac
 
 
-async def discover(selected=None):
+async def discover(selected: str | None = None) -> dict[str, Json]:
     replies = await asyncio.gather(
         *(
             protocol.scan(net["broadcast"], PORT, 1.4, net["ip"])
@@ -83,7 +86,7 @@ async def discover(selected=None):
         ),
         return_exceptions=True,
     )
-    devices = {}
+    devices: dict[str, Json] = {}
     for scan in replies:
         if isinstance(scan, BaseException):
             continue
@@ -95,7 +98,7 @@ async def discover(selected=None):
     return devices
 
 
-async def discover_at(host):
+async def discover_at(host: str) -> tuple[str, Json]:
     address = local_address(host)
     reply, version = await protocol.unicast_scan(address, PORT, 1.5)
     return identity(reply), {**reply, "address": address, "_version": version}
@@ -109,7 +112,7 @@ class Session:
     key: bytes
 
     @classmethod
-    async def connect(cls, mac, host, version):
+    async def connect(cls, mac: str, host: str, version: int) -> Self:
         reply, version, binding = await protocol.scan_then_bind(host, PORT, 1.5, 1.3, version)
         if identity(reply) != mac:
             raise ValueError("כתובת הרשת שייכת להתקן אחר")
@@ -118,10 +121,10 @@ class Session:
             raise ValueError("מפתח התקן לא תקין")
         return cls(mac, host, version, key)
 
-    async def request(self, payload):
+    async def request(self, payload: Json) -> Json:
         return await protocol.send_request(self.host, PORT, self.key, {"mac": self.mac, **payload}, 1.25, self.version)
 
-    async def read(self):
+    async def read(self) -> Json:
         reply = await self.request({"t": "status", "cols": PROPERTIES})
         if reply.get("t") != "dat" or not isinstance(reply.get("cols"), list) or not isinstance(reply.get("dat"), list):
             raise protocol.EwpeProtocolError("תשובת מצב לא תקינה")
@@ -134,11 +137,11 @@ class Session:
             raise protocol.EwpeProtocolError("תשובת מצב חסרה")
         return fields
 
-    async def write(self, desired):
+    async def write(self, desired: Json) -> None:
         protocol.parse_cmd_reply(await self.request({"t": "cmd", "opt": list(desired), "p": list(desired.values())}))
 
 
-def normalized(fields):
+def normalized(fields: Json) -> Json:
     state = {key: fields[wire] for key, (wire, _) in FIELDS.items() if type(fields.get(wire)) is int}
     for key, wire in SENSORS.items():
         value = fields.get(wire)

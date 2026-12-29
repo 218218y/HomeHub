@@ -7,13 +7,16 @@ import math
 import secrets
 import socket
 import struct
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from hashlib import md5
 from time import monotonic
+from typing import Any, Self
 
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from local_home.contracts import Json
 from local_home.private_network import private_address
 
 MODELS = frozenset({"zhimi.airp.mb5", "zhimi.airp.mb5a"})
@@ -35,11 +38,18 @@ class UnsupportedModel(ConnectionFailure):
     pass
 
 
-def local_address(value):
+def local_address(value: str) -> str:
     return private_address(value, "Expected a private IPv4 address")
 
 
-def exchange(sock, timeout, packet, identify, *, sends=1):
+def exchange[T](
+    sock: socket.socket,
+    timeout: float,
+    packet: Callable[[], bytes],
+    identify: Callable[[bytes], T | None],
+    *,
+    sends: int = 1,
+) -> T:
     """The first matching reply. `packet` makes each of the `sends`, which share the timeout evenly."""
     started = monotonic()
     try:
@@ -60,21 +70,21 @@ def exchange(sock, timeout, packet, identify, *, sends=1):
     raise ConnectionFailure()
 
 
-def hello(packet):
+def hello(packet: bytes) -> tuple[int, int] | None:
     if len(packet) != 32:
         return None
     magic, size, _, identity, stamp = HEADER.unpack_from(packet)
     return (identity, stamp) if magic == 0x2131 and size == 32 and 0 < identity < 0xFFFFFFFF else None
 
 
-def locate(last_ip, identity, *, port=54321, timeout=1.5):
+def locate(last_ip: str, identity: str, *, port: int = 54321, timeout: float = 1.5) -> list[str]:
     """Addresses in the last known /24 whose hello reports this device ID.
 
     A hello reply is not authenticated. Verify the device token at an address
     before trusting it.
     """
     network = ipaddress.ip_network(local_address(last_ip) + "/24", strict=False)
-    found = []
+    found: list[str] = []
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             for host in network.hosts():
@@ -103,7 +113,7 @@ def locate(last_ip, identity, *, port=54321, timeout=1.5):
     return found
 
 
-def probe_identity(ip):
+def probe_identity(ip: str) -> str | None:
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
             sock.connect((local_address(ip), 54321))
@@ -118,11 +128,11 @@ class Property:
     siid: int
     piid: int
     kind: type
-    choices: tuple = ()
-    bounds: tuple = ()
+    choices: tuple[int, ...] = ()
+    bounds: tuple[()] | tuple[int, int] = ()
     writable: bool = False
 
-    def valid(self, value):
+    def valid(self, value: Any) -> bool:
         if self.kind is float:
             if type(value) not in (int, float) or not math.isfinite(value):
                 return False
@@ -163,20 +173,20 @@ FIELDS = {
 }
 
 
-def digest(value):
+def digest(value: bytes) -> bytes:
     # MD5 and AES-CBC are specified by the device wire protocol.
     return md5(value).digest()
 
 
 class Wire:
-    def __init__(self, token):
+    def __init__(self, token: bytes) -> None:
         if len(token) != 16:
             raise ValueError("Invalid token size")
         self.token = token
         key = digest(token)
         self.cipher = Cipher(algorithms.AES(key), modes.CBC(digest(key + token)))
 
-    def encode(self, device, stamp, payload):
+    def encode(self, device: int, stamp: int, payload: Json) -> bytes:
         clear = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode()
         padder = padding.PKCS7(128).padder()
         encryptor = self.cipher.encryptor()
@@ -184,7 +194,7 @@ class Wire:
         head = HEADER.pack(0x2131, 32 + len(body), 0, device, stamp & 0xFFFFFFFF)
         return head + digest(head + self.token + body) + body
 
-    def decode(self, packet, device):
+    def decode(self, packet: bytes, device: int) -> Json | None:
         if len(packet) <= 32 or len(packet) > 4096 or (len(packet) - 32) % 16:
             return None
         magic, length, _, reported, _ = HEADER.unpack_from(packet)
@@ -207,13 +217,15 @@ class Wire:
 
 
 class Session:
-    def __init__(self, ip, token, expected=None, *, port=54321, timeout=1.8):
+    def __init__(
+        self, ip: str, token: bytes, expected: str | None = None, *, port: int = 54321, timeout: float = 1.8
+    ) -> None:
         self.ip = local_address(ip)
         self.wire = Wire(token)
         self.port, self.timeout, self.expected = port, timeout, expected
         self.sequence = secrets.randbelow(900000) + 10000
 
-    def __enter__(self):
+    def __enter__(self) -> Self:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             self.sock.connect((self.ip, self.port))
@@ -228,19 +240,19 @@ class Session:
             raise ConnectionFailure() from None
         return self
 
-    def __exit__(self, *_):
+    def __exit__(self, *_: object) -> None:
         self.sock.close()
 
-    def request(self, method, params):
+    def request(self, method: str, params: list[Json]) -> Any:
         first = self.sequence + 1
 
-        def frame():
+        def frame() -> bytes:
             # Each send has its own number, because a device may ignore one that it has already seen.
             self.sequence += 1
             request = {"id": self.sequence, "method": method, "params": params}
             return self.wire.encode(self.device, self.stamp + int(monotonic() - self.synced), request)
 
-        def matching(packet):
+        def matching(packet: bytes) -> Json | None:
             response = self.wire.decode(packet, self.device)
             number = response.get("id") if response else None
             return response if type(number) is int and first <= number <= self.sequence else None
@@ -249,12 +261,12 @@ class Session:
         return exchange(self.sock, self.timeout, frame, matching, sends=sends).get("result")
 
     @staticmethod
-    def address(name):
+    def address(name: str) -> Json:
         prop = FIELDS[name]
         return {"did": name, "siid": prop.siid, "piid": prop.piid}
 
     @staticmethod
-    def matching(result, name):
+    def matching(result: Any, name: str) -> Json:
         prop = FIELDS[name]
         rows = (
             [
@@ -267,7 +279,7 @@ class Session:
         )
         return rows[0] if len(rows) == 1 else {}
 
-    def identify(self):
+    def identify(self) -> tuple[str, str]:
         info = self.request("miIO.info", [])
         if not isinstance(info, dict) or not isinstance(info.get("model"), str):
             raise ConnectionFailure()
@@ -275,7 +287,7 @@ class Session:
             raise UnsupportedModel()
         return f"{self.device:08x}", info["model"]
 
-    def read(self, names):
+    def read(self, names: Sequence[str]) -> Json:
         result = self.request("get_properties", [self.address(name) for name in names])
         output = {}
         for name in names:
@@ -284,7 +296,7 @@ class Session:
                 output[name] = item["value"]
         return output
 
-    def write(self, name, value):
+    def write(self, name: str, value: object) -> int | None:
         result = self.request("set_properties", [{**self.address(name), "value": value}])
         code = self.matching(result, name).get("code")
         return code if type(code) is int else None

@@ -1,6 +1,7 @@
 """Windows process-lifetime exclusion for HomeHub's Yeelight LAN runtimes."""
 
 import ctypes
+from collections.abc import Iterator
 from contextlib import contextmanager
 from ctypes import wintypes
 
@@ -34,7 +35,7 @@ parse_descriptor.restype = wintypes.BOOL
 
 
 @contextmanager
-def hold_hardware():
+def hold_hardware() -> Iterator[None]:
     descriptor = wintypes.LPVOID()
     if not parse_descriptor(DESCRIPTOR, 1, ctypes.byref(descriptor), None):
         raise ctypes.WinError(ctypes.get_last_error())

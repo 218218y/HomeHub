@@ -1,13 +1,17 @@
 """The lamp's own turn-off timer, which keeps working without this service."""
 
+from collections.abc import Sequence
+
 from fastapi import HTTPException
 
 import lan
 from control import RateLimit
 from local_home.command_state import command_outcome
+from local_home.contracts import Json
+from services import Services
 
 
-async def native_timer(services, id, writer=None, parameters=()):
+async def native_timer(services: Services, id: str, writer: str | None = None, parameters: Sequence[int] = ()) -> Json:
     device = services.device(id)
     ctl = services.controller
     if "cron_get" not in device["commands"] or (writer and writer not in device["commands"]):

@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
 from time import time
 
@@ -30,12 +31,14 @@ from .store import Store
 
 VERSION = "0.1.1"
 
+type Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
 
-def service_lifespan(data, services, *, preflight):
+
+def service_lifespan(data: Path, services: Services, *, preflight: bool) -> Lifespan:
     workers = services.workers
 
     @asynccontextmanager
-    async def lifespan(_app):
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         services.store = Store(data)
         workers.clear()
         try:
@@ -47,8 +50,7 @@ def service_lifespan(data, services, *, preflight):
                 data.parent,
                 services.store,
                 services.controller,
-                "climate",
-                lambda form, devices: scheduler.normalize(Schedule(**form)),
+                lambda form, devices: scheduler.normalize(Schedule(**form, devices=devices)),
             )
             engine = scheduler.Scheduler(services.store, services.controller, household)
             if not preflight:
@@ -65,7 +67,9 @@ def service_lifespan(data, services, *, preflight):
     return lifespan
 
 
-def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None, *, preflight=False):
+def create_app(
+    data: Path, frontend: Path, port: int, api_key: str | None = None, *, preflight: bool = False
+) -> FastAPI:
     access = Access(port, api_key)
     services = Services()
     app = FastAPI(
@@ -88,9 +92,9 @@ def create_app(data: Path, frontend: Path, port: int, api_key: str | None = None
     return app
 
 
-def register_pages(app, frontend, access):
+def register_pages(app: FastAPI, frontend: Path, access: Access) -> None:
     @app.get("/")
-    async def index():
+    async def index() -> FileResponse:
         response = FileResponse(frontend / "index.html")
         response.set_cookie(COOKIE, access.session, httponly=True, samesite="strict")
         return response
@@ -98,11 +102,11 @@ def register_pages(app, frontend, access):
     app.add_api_route("/home", home_redirect, methods=["GET", "HEAD"], include_in_schema=False)
 
     @app.get("/climate.webmanifest")
-    async def manifest():
+    async def manifest() -> FileResponse:
         return FileResponse(frontend / "climate.webmanifest")
 
     @app.get("/climate-icon.png")
-    async def icon():
+    async def icon() -> FileResponse:
         return FileResponse(frontend / "climate-icon.png")
 
     if (frontend / "assets").is_dir():
