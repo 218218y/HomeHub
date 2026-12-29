@@ -465,10 +465,12 @@ test('clean here ends the drive, asks the robot where it is and sends one small 
   await expect(dialog.locator('.drive-status')).toContainText('Standing still.');
   await publish({ ...seen(at, 900), phase: 'unknown' });
   log.length = 0;
+  // The resting robot is told to stay until the very moment of the stop.
+  const sinceStop = () => log.slice(log.indexOf('stop'));
   answers.push(0);
   await cleanHere.click();
   await expect(dialog.getByText('Waiting for the robot to finish driving…')).toBeVisible();
-  await expect.poll(() => log).toEqual(['stop']);
+  await expect.poll(sinceStop).toEqual(['stop']);
   await publish(seen(at, 900));
   await expect
     .poll(() => commands)
@@ -482,7 +484,7 @@ test('clean here ends the drive, asks the robot where it is and sends one small 
         zone: [-750, -750, 750, 750],
       },
     ]);
-  expect(log).toEqual(['stop', 'refresh', 'zone']);
+  expect(sinceStop()).toEqual(['stop', 'refresh', 'zone']);
   await expect(dialog).toHaveCount(0);
 });
 
