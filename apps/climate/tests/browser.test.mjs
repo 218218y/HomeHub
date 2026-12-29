@@ -650,6 +650,19 @@ test('Climate cards show live operating states and step the reported setpoint', 
   }
   await dialog.getByRole('button', { name: 'שמירת פרטים' }).waitFor();
   await dialog.getByRole('region', { name: 'פרטי המזגן' }).waitFor();
+  // The daily controls stand on the right, and everything else on the left. A phone shows them first.
+  const sides = async () => [
+    await dialog.getByRole('region', { name: 'מצב המזגן' }).boundingBox(),
+    await dialog.getByRole('group', { name: 'תריס אנכי', exact: true }).boundingBox(),
+  ];
+  await page.setViewportSize({ width: 1200, height: 800 });
+  let [main, more] = await sides();
+  assert.ok(main.x >= more.x + more.width, 'the daily controls are at the right of the rest');
+  await page.setViewportSize({ width: 390, height: 800 });
+  [main, more] = await sides();
+  assert.ok(more.y >= main.y + main.height, 'the daily controls come before the rest');
+  const daily = dialog.getByRole('region', { name: 'מצב המזגן' });
+  for (const name of ['מצב עבודה', 'מהירות מפוח']) await daily.getByRole('group', { name, exact: true }).waitFor();
   for (const theme of ['light', 'dark']) {
     await broadcastTheme(theme);
     for (const width of [320, 540, 720, 1200]) {
@@ -675,6 +688,26 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await dialog.getByText('72°F', { exact: true }).waitFor();
   assert.equal(await dialog.getByRole('button', { name: 'העלאת טמפרטורה' }).count(), 0);
   assert.equal(await dialog.getByRole('group', { name: 'מהירות מפוח', exact: true }).count(), 0);
+  await dialog.getByRole('button', { name: 'סגירה' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  // One press on a direction sends the air there. A louvre that sweeps a part keeps sweeping, around that place.
+  heat.capabilities.push(...['vertical', 'horizontal'].filter(key => !heat.capabilities.includes(key)));
+  Object.assign(heat.state, { vertical: 1, horizontal: 0 });
+  events.send(JSON.stringify(overview));
+  await card(heat.name).getByRole('button', { name: 'שליטה מלאה' }).click();
+  const louvre = dialog.getByRole('group', { name: 'תריס אנכי', exact: true });
+  for (const [name, vertical] of [
+    ['תחתון', 6],
+    ['סריקה חלקית', 11],
+    ['תנועה עליונה', 7],
+    ['זווית קבועה', 2],
+  ]) {
+    await louvre.getByRole('button', { name, exact: true }).click();
+    await dialog.locator('.climate-control[aria-busy="false"]').waitFor();
+    events.send(JSON.stringify(overview));
+    await louvre.getByRole('button', { name, exact: true, pressed: true }).waitFor();
+    assert.deepEqual(heatWrites.at(-1), { vertical });
+  }
   await dialog.getByRole('button', { name: 'סגירה' }).click();
   await dialog.waitFor({ state: 'detached' });
   const shortcut = card(cool.name).locator('.power');

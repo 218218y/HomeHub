@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Plus, Zap } from 'lucide-react';
 import type { Action, Device, Group, Overview } from './api';
 import { viewOnlyPage } from '../../../shared/ui/react/device-client';
-import { Modal } from './Controls';
+import { Modal } from './Modal';
 import { ActionFields } from './Schedules';
 
 /** The page of the saved scenes. */
