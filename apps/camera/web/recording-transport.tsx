@@ -1,5 +1,6 @@
 // The buttons and the texts around a recording, on the camera pages and on the home page. The player holds what they
 // show, and does what they ask.
+import type { ReactNode } from 'react';
 import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import type { PlayerView } from '../public/recording-state.js';
 import { usePopoverMenu } from './popover-menu.tsx';
@@ -57,27 +58,47 @@ function besideSpeed(button: DOMRect, menu: { width: number; height: number }) {
   };
 }
 
+/** Under a button of a toolbar, over the page and not over the buttons beside it. */
+export function underToolbar(button: DOMRect, menu: { width: number; height: number }) {
+  return { left: button.left + (button.width - menu.width) / 2, top: button.bottom + 6 };
+}
+
+const speeds = [0.5, 1, 4, 16];
+
 export function SpeedMenu({
   view: { controls, speed, fast },
   className,
-  speeds,
+  label = 'מהירות צפייה',
+  title = 'מהירות צפייה מבוקשת',
+  place = besideSpeed,
+  children,
   choose,
-}: Part & { speeds: number[]; choose: (rate: number) => void }) {
-  const { id, trigger, menu, expanded, close } = usePopoverMenu(besideSpeed, controls);
+}: {
+  view: Pick<PlayerView, 'controls' | 'speed' | 'fast'>;
+  className?: string;
+  label?: string;
+  title?: string;
+  place?: typeof besideSpeed;
+  /** Before the speed on the button. */
+  children?: ReactNode;
+  choose: (rate: number) => void;
+}) {
+  const { id, trigger, menu, expanded, close } = usePopoverMenu(place, controls);
   return (
     <>
       <button
         ref={trigger}
         type="button"
         className={className}
-        dir="ltr"
-        title="מהירות צפייה מבוקשת"
-        aria-label={`מהירות צפייה ${speed}×`}
+        title={title}
+        aria-label={`${label} ${speed}×`}
+        hidden={!controls}
         aria-expanded={expanded}
         aria-controls={id}
         popoverTarget={id}
       >
-        {speed}×
+        {children}
+        <bdi dir="ltr">{speed}×</bdi>
       </button>
       <div
         ref={menu}

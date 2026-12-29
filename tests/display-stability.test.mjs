@@ -1344,7 +1344,7 @@ test(
     assert.equal(download.suggestedFilename(), 'fixture.mp4');
     assert.equal(recordings.filter(data => data.action === 'start').length, 1);
     assert.ok(recordings.every(data => data.id === recordings[0].id && data.generation === receipt));
-    await clickControl(card.getByRole('button', { name: 'ארכיון', exact: true }));
+    await clickControl(card.getByRole('button', { name: 'ציר הקלטות', exact: true }));
     const archive = card.getByRole('region', { name: 'הקלטות מכרטיס זיכרון' });
     await live.waitFor({ state: 'detached' });
     const timeline = archive.locator('.archive-day-rail');
@@ -1367,7 +1367,7 @@ test(
     await picture.dblclick({ position: { x: 120, y: 160 } });
     await expanded.waitFor({ state: 'detached' });
     assert.equal(await archive.count(), 1);
-    await archive.getByRole('button', { name: 'סגור הקלטות' }).click();
+    await archive.getByRole('button', { name: 'חזרה לשידור חי' }).click();
     await archive.waitFor({ state: 'detached' });
     await card.getByText('בשידור חי', { exact: true }).waitFor();
     assert.equal(await card.locator('iframe').count(), 0);

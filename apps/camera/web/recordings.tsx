@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import type { Moment } from './archive-workspace.tsx';
 import { flag, mountView } from './mounted-view.tsx';
+import { SpeedMenu, underToolbar } from './recording-transport.tsx';
 import { CameraTheme, ThemeToggle } from './theme.tsx';
 
 type Choice = { id: string; name: string; checked: boolean; unavailable?: string | undefined };
@@ -17,6 +18,7 @@ type Actions = {
   show: () => void;
   seek: (at: number) => void;
   togglePlayback: () => void;
+  chooseSpeed: (rate: number) => void;
   refresh: () => void;
   toggleSidebar: () => void;
 };
@@ -25,6 +27,8 @@ type ReviewView = {
   refreshDisabled: boolean;
   /** Several cameras play on one clock. */
   transport: 'paused' | 'playing' | undefined;
+  /** The speed of all the cameras that were not given one of their own. */
+  speed: number;
   sidebar: boolean;
   /** Whether the list of cameras is open when the page is drawn, or when nothing is chosen. The person opens and closes it. */
   pickerOpen: boolean;
@@ -49,6 +53,7 @@ const initialView: ReviewView = {
   busy: false,
   refreshDisabled: false,
   transport: undefined,
+  speed: 1,
   sidebar: true,
   pickerOpen: false,
   rooms: [],
@@ -173,7 +178,7 @@ function NothingChosen() {
   );
 }
 
-function Toolbar({ view: { busy, refreshDisabled, transport, sidebar, actions } }: { view: ReviewView }) {
+function Toolbar({ view: { busy, refreshDisabled, transport, speed, sidebar, actions } }: { view: ReviewView }) {
   const sidebarLabel = sidebar ? 'קפל סרגל בחירה' : 'פתח סרגל בחירה';
   return (
     <div id="review-toolbar">
@@ -198,6 +203,16 @@ function Toolbar({ view: { busy, refreshDisabled, transport, sidebar, actions } 
         <Icon name={transport === 'paused' ? 'play' : 'pause'} />
         <span>{transport === 'paused' ? 'נגן הכול' : 'השהה הכול'}</span>
       </button>
+      <SpeedMenu
+        view={{ controls: transport !== undefined, speed, fast: true }}
+        className="button review-speed"
+        label="מהירות כל המצלמות"
+        title="מהירות כל המצלמות, מלבד מצלמה שנבחרה לה מהירות משלה"
+        place={underToolbar}
+        choose={rate => actions?.chooseSpeed(rate)}
+      >
+        מהירות
+      </SpeedMenu>
       <button
         type="button"
         className="button review-sidebar-toggle"

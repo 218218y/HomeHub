@@ -198,19 +198,20 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .archive-timeline-trigger:focus-visible { outline: 0; }
 .archive-timeline-trigger:focus-visible::before { outline: 2px solid white; outline-offset: 3px; }
 
-:is(.camera-card, .viewer-fullscreen) > .recording-controls {
+:is(.camera-card, .viewer-fullscreen, .archive-screen) > .recording-controls {
   position: absolute; z-index: 5; left: var(--viewer-gutter); right: var(--viewer-gutter);
   bottom: calc(var(--viewer-controls-offset) + var(--viewer-gutter));
   display: flex; direction: ltr; align-items: center; gap: 6px; border: 0; padding: 0;
   background: transparent; pointer-events: none;
 }
-:is(.camera-card, .viewer-fullscreen) > .recording-controls > * { pointer-events: auto; }
-:is(.camera-card, .viewer-fullscreen) > .recording-controls :is(.icon-button, .recording-speed) {
+:is(.camera-card, .viewer-fullscreen, .archive-screen) > .recording-controls > * { pointer-events: auto; }
+:is(.camera-card, .viewer-fullscreen, .archive-screen) > .recording-controls :is(.icon-button, .recording-speed) {
   border: 1px solid #ffffff45; border-radius: var(--radius-pill); color: #fff; background: #202932e8;
 }
-:is(.camera-card, .viewer-fullscreen) > .recording-controls .recording-play { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); }
-:is(.camera-card, .viewer-fullscreen) > .recording-controls .recording-side-controls { flex-direction: column; }
-:is(.camera-card, .viewer-fullscreen) > .recording-controls .recording-volume {
+:is(.camera-card, .viewer-fullscreen, .archive-screen) > .recording-controls :is(.icon-button, .recording-speed):enabled:hover { background: #36495c; }
+:is(.camera-card, .viewer-fullscreen, .archive-screen) > .recording-controls .recording-play { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); }
+:is(.camera-card, .viewer-fullscreen, .archive-screen) > .recording-controls .recording-side-controls { flex-direction: column; }
+:is(.camera-card, .viewer-fullscreen, .archive-screen) > .recording-controls .recording-volume {
   position: absolute; bottom: 0; left: 52px; width: 92px; padding: 5px;
   border-radius: var(--radius-pill); background: #202932e8;
 }
@@ -283,7 +284,10 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
   display: block; flex: none; width: 64px; height: var(--dock-key); min-height: 0;
   appearance: none; text-align: center; padding: 0 10px 0 2px;
   font: var(--text-sm) ui-monospace, monospace; font-variant-numeric: tabular-nums;
-  color: #fff0d9; background: #f1c18c16 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 5'%3E%3Cpath d='m1 1 3 3 3-3' fill='none' stroke='%23f1c18c' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 2px center / 7px 5px;
+  color: #fff0d9; background: #f1c18c16;
+  /* An arrow of two halves. The site of the gateway refuses a picture that is written inside a style. */
+  background-image: linear-gradient(45deg, #0000 50%, #f1c18c 50%), linear-gradient(-45deg, #0000 50%, #f1c18c 50%);
+  background-repeat: no-repeat; background-position: right 5.5px center, right 2px center; background-size: 3.5px 3.5px;
   border: 1px solid #f1c18c59; border-radius: var(--radius-sm); cursor: pointer;
 }
 :is(.camera-archive-dock, .review-archive-dock) select.day-rail-dates option { color: #fff; background: #202932; }
@@ -339,15 +343,15 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 :is(.camera-archive-dock, .review-archive-dock) .day-rail-ticks .day-tick-label { top: 7px; font-size: var(--text-2xs); line-height: 12px; }
 :is(.camera-archive-dock, .review-archive-dock) .day-rail-person-step { width: var(--dock-key); height: var(--dock-key); min-height: 0; border-radius: var(--radius-sm); padding: 0; }
 :is(.camera-archive-dock, .review-archive-dock) .day-rail-person-step svg { width: 14px; height: 14px; }
-.camera-card > .archive-timeline-trigger {
+:is(.camera-card, .camera-shortcut-stage) > .archive-timeline-trigger {
   left: 50%; right: auto; transform: translateX(-50%); width: 88px; height: var(--viewer-handle);
   min-height: 0; padding: 0 6px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: #121b24d9;
   color: #f6f8fa; font-size: var(--text-2xs); font-weight: var(--weight-semibold);
 }
-.camera-card > .archive-timeline-trigger::before { content: 'הקלטות'; width: auto; height: auto; background: none; box-shadow: none; }
+:is(.camera-card, .camera-shortcut-stage) > .archive-timeline-trigger::before { content: 'הקלטות'; width: auto; height: auto; background: none; box-shadow: none; }
 .camera-card > .archive-timeline-trigger[aria-expanded="true"] { width: 88px; height: var(--viewer-handle); background: transparent; }
 .camera-card > .archive-timeline-trigger[aria-expanded="true"]::before { content: ''; width: 32px; height: 3px; background: #d8e1e8; }
-.camera-card > .archive-timeline-trigger:not([aria-expanded="true"]):hover::before { background: none; }
+:is(.camera-card, .camera-shortcut-stage) > .archive-timeline-trigger:not([aria-expanded="true"]):hover::before { background: none; }
 @container (max-width: 360px) {
   .camera-card:not(.viewer-fullscreen) > .camera-archive-dock { --dock-key: 23px; --dock-gap: 2px; --dock-pad: 4px; }
   .camera-archive-dock .camera-archive-mode { font-size: 0; gap: 0; min-width: 6px; }
@@ -378,15 +382,15 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
   .camera-card.viewer-fullscreen .camera-archive-mode { font-size: 0; min-width: 6px; gap: 0; }
 }
 
-/* Archive transport is inline outside the picture, but floats in fullscreen
-   and in the embedded camera viewer. Only what lies over the picture hides when
-   nothing moves. */
-:is(.camera-card, .review-video, .archive-playback):not(.archive-playback-active):not(:has(.recording-controls :focus-visible, .recording-controls :popover-open, .recording-controls button:active, .archive-screen :focus-visible, .archive-screen button:active)) :is(.archive-screen > .zoom-reset, .archive-screen:has(video:not([hidden])) > .archive-fullscreen),
+/* What lies over the picture hides when nothing moves. In the window of the recordings the buttons of the player stand
+   below the picture, and they stay. */
+:is(.camera-card, .review-video, .archive-playback):not(.archive-playback-active):not(:has(.recording-controls :focus-visible, .recording-controls :popover-open, .recording-controls button:active, .archive-screen :focus-visible, .archive-screen button:active)) :is(.archive-screen > .zoom-reset, .archive-screen:has(video:not([hidden])) > :is(.archive-fullscreen, .recording-controls)),
 :is(.camera-card, .viewer-fullscreen):not(.archive-playback-active):not(:has(.recording-controls :focus-visible, .recording-controls :popover-open, .recording-controls button:active, .archive-screen :focus-visible, .archive-screen button:active)) > .recording-controls {
-  opacity: 0; pointer-events: none;
+  opacity: 0;
 }
+:is(.camera-card, .review-video, .archive-playback):not(.archive-playback-active):not(:has(.recording-controls :focus-visible, .recording-controls :popover-open, .recording-controls button:active, .archive-screen :focus-visible, .archive-screen button:active)) :is(.archive-screen > .zoom-reset, .archive-screen:has(video:not([hidden])) > :is(.archive-fullscreen, .recording-controls), .archive-screen:has(video:not([hidden])) > .recording-controls *),
 :is(.camera-card, .viewer-fullscreen):not(.archive-playback-active):not(:has(.recording-controls :focus-visible, .recording-controls :popover-open, .recording-controls button:active, .archive-screen :focus-visible, .archive-screen button:active)) > .recording-controls :is(button, input, .recording-side-controls) { pointer-events: none; }
-.archive-screen > :is(.zoom-reset, .archive-fullscreen),
+.archive-screen > :is(.zoom-reset, .archive-fullscreen, .recording-controls),
 :is(.camera-card, .viewer-fullscreen) > .recording-controls { transition: opacity .16s ease; }
 
 /* Event snapshots are original cloud images; never crop or stretch them. */

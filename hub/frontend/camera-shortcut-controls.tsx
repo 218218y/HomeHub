@@ -6,7 +6,7 @@ import { fault } from './camera-shortcut-stream.ts';
 import type { CameraTile } from './camera-shortcut-tile.ts';
 
 export function CornerButtons({ tile }: { tile: CameraTile }) {
-  const { fullscreen, viewer, expanded, camera, group, inArchive, shownCurrent, powerBlocked, press } = tile;
+  const { fullscreen, viewer, expanded } = tile;
   return (
     <div className="tile-corners tile-controls" data-no-reorder="">
       <button
@@ -22,19 +22,24 @@ export function CornerButtons({ tile }: { tile: CameraTile }) {
       >
         <Icon name={expanded ? 'focus' : 'expand-diagonal'} />
       </button>
-      {camera?.recordings && group && !inArchive && (
-        <button
-          className="tile-button action-fullscreen"
-          type="button"
-          aria-label="ארכיון"
-          title="ארכיון"
-          disabled={camera.power !== 'allowed' || !shownCurrent || powerBlocked}
-          onClick={() => press({ kind: 'archive' })}
-        >
-          <Icon name="sd-card" />
-        </button>
-      )}
     </div>
+  );
+}
+
+/** Opens the recordings, from the same place as on the camera page. */
+export function RecordingsButton({ tile }: { tile: CameraTile }) {
+  const { camera, group, inArchive, shownCurrent, powerBlocked, press } = tile;
+  if (!camera?.recordings || !group || inArchive) return null;
+  return (
+    <button
+      type="button"
+      className="archive-timeline-trigger"
+      aria-label="ציר הקלטות"
+      aria-expanded="false"
+      data-no-reorder=""
+      disabled={camera.power !== 'allowed' || !shownCurrent || powerBlocked}
+      onClick={() => press({ kind: 'archive' })}
+    />
   );
 }
 

@@ -37,6 +37,7 @@ function playerStatus(show) {
  *   onEnded?: (boundary: import('./archive-coverage.js').Boundary) => boolean,
  *   onReady?: (() => void) | undefined, onFailure?: (message: string | null) => void,
  *   onReadStalled?: (at: number, options: {timedOut: boolean}) => boolean, onTogglePlayback?: (() => void) | undefined,
+ *   onChooseSpeed?: (() => void) | undefined,
  *   signal?: AbortSignal, fetcher?: import('./recording-source.js').ReadRecording, firstFrameDeadlineMs?: number
  * }} options `screen` has the video. With `recordAudio`, what is watched can be recorded, with sound when it says so.
  */
@@ -54,6 +55,7 @@ export function recordingPlayer({
   onFailure = () => {},
   onReadStalled = () => false,
   onTogglePlayback = undefined,
+  onChooseSpeed = undefined,
   signal,
   fetcher = archiveSocketFetch(mount),
   firstFrameDeadlineMs = 18000,
@@ -83,6 +85,7 @@ export function recordingPlayer({
     onFailure,
     onReadStalled,
     onTogglePlayback,
+    onChooseSpeed,
   });
   player.recovery = playbackRecovery({
     state,
@@ -98,7 +101,8 @@ export function recordingPlayer({
   });
   Object.assign(player, playbackControls(player), playerPicture(player), playerSeek(player));
   const { resumeFilledGap, interruptDecoderRecovery } = player.recovery;
-  const { renderIntent, syncSound, setSpeed, setPlaybackRate, pauseVideo, playVideo, currentOffset } = player;
+  const { renderIntent, syncSound, setSpeed, chosenRate, setPlaybackRate, pauseVideo, playVideo, currentOffset } =
+    player;
   const read = recordingSource({
     ...player,
     fetcher,
@@ -111,9 +115,8 @@ export function recordingPlayer({
       state.heldFrame = undefined;
     }
     if (state.request && !state.clientRate) {
-      const rate = state.sharedRate ? 1 : state.continuous ? state.continuousRate : state.clipRate;
       state.sessionSpent ||=
-        Math.max(1, rate) !== state.requestedSpeed || (state.requestedSpeed > 1 && !state.streamFinished);
+        Math.max(1, chosenRate()) !== state.requestedSpeed || (state.requestedSpeed > 1 && !state.streamFinished);
     }
     capture.retire();
     state.captureHint = undefined;
@@ -211,7 +214,7 @@ export function recordingPlayer({
     const url = new URL(path, location.href);
     state.continuous = url.searchParams.get('continuous') === '1';
     show({ fast: state.continuous });
-    setSpeed(state.sharedRate ? 1 : state.continuous ? state.continuousRate : state.clipRate);
+    setSpeed(chosenRate());
     const framesReported = typeof video.requestVideoFrameCallback === 'function';
     if (captureCamera)
       state.captureHint = framesReported ? 'ממתין לתמונה מההקלטה' : 'הדפדפן אינו מספק אישור הצגת תמונה';
@@ -257,9 +260,15 @@ export function recordingPlayer({
       else playVideo();
     },
     /** @param {boolean} value */
-    set sharedRate(value) {
-      state.sharedRate = value;
-      renderIntent();
+    set sharedClock(value) {
+      state.sharedClock = value;
+    },
+    /** The speed of continuous viewing. A single clip keeps its own.
+     * @param {number} rate @returns Whether the camera is read again for it. */
+    follow(rate) {
+      if (state.continuous) return player.chooseSpeed(rate);
+      state.continuousRate = rate;
+      return false;
     },
     /** @param {boolean | undefined} value */
     set sharedPlaying(value) {
@@ -272,7 +281,7 @@ export function recordingPlayer({
     set rates(value) {
       state.continuousRate = value.continuous;
       state.clipRate = value.clip;
-      setSpeed(state.continuous ? state.continuousRate : state.clipRate);
+      setSpeed(chosenRate());
       syncSound();
       setPlaybackRate();
     },

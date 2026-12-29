@@ -1475,9 +1475,78 @@ test(
   },
 );
 
+/** In place of the reader of the cards: it answers at once, and keeps what the page asked of each camera. */
+const recordingReader = `
+window.readers = [];
+export function archiveController(view, { onReady, onChooseSpeed, onTogglePlayback }) {
+  let rates = { continuous: 1, clip: 1 };
+  const show = patch => view.updatePart('player', patch);
+  const reader = {
+    asked: [], instant: undefined, playing: true, presentation: { open() {}, close() {} },
+    get rates() { return rates; },
+    set rates(value) { rates = value; show({ speed: value.continuous }); },
+    set sharedClock(value) {},
+    set sharedPlaying(value) {},
+    setCamera() {}, stop() {}, catchUp() {}, setPlaying() {},
+    destroy() { window.readers.splice(window.readers.indexOf(reader), 1); },
+    hold(held) { reader.asked.push(held ? 'hold' : 'play'); },
+    async load() {},
+    async seek(at) { reader.instant = at; show({ controls: true, playing: true }); queueMicrotask(onReady); },
+    follow(rate) {
+      if (rate === rates.continuous) return false;
+      reader.rates = { ...rates, continuous: rate };
+      reader.asked.push('read at ' + rate);
+      queueMicrotask(onReady);
+      return true;
+    },
+  };
+  window.readers.push(reader);
+  const chooseSpeed = rate => { if (reader.follow(rate)) onChooseSpeed(); };
+  view.update({ actions: { player: { chooseSpeed, togglePlayback: onTogglePlayback } } });
+  return reader;
+}`;
+
+/** Several cameras follow one speed, and a camera that was given its own keeps it. */
+async function assertSharedSpeed(page) {
+  const chosen = page.locator('#review-camera input[type="checkbox"]');
+  for (const index of [4, 5, 6]) await chosen.nth(index).check();
+  await page.getByRole('button', { name: 'הצג בשעה שנבחרה' }).click();
+  const tiles = page.locator('.review-video');
+  const buttons = tiles.getByRole('group', { name: 'פקדי ניגון' });
+  await buttons.nth(2).waitFor();
+  for (const group of await buttons.all()) {
+    assert.equal(await group.getByRole('button', { name: 'השהה' }).isVisible(), true);
+    assert.equal(await group.getByRole('button', { name: 'מהירות צפייה 1×' }).isVisible(), true);
+    assert.equal(await group.evaluate(element => element.parentElement.className), 'archive-screen');
+  }
+  const choose = async (place, rate) => {
+    await place.getByRole('button', { name: /^מהירות/ }).click();
+    await page
+      .getByRole('group', { name: 'מהירויות צפייה' })
+      .getByRole('button', { name: rate + '×', exact: true })
+      .click();
+  };
+  const speeds = () => page.evaluate(() => window.readers.map(reader => reader.rates.continuous));
+  const toolbar = page.locator('#review-toolbar');
+  await page.evaluate(() => window.readers.forEach(reader => reader.asked.splice(0)));
+  await choose(toolbar, 4);
+  assert.deepEqual(await speeds(), [4, 4, 4]);
+  // Nobody goes on before every camera shows a picture at the new speed.
+  const asked = await page.evaluate(() => window.readers.map(reader => reader.asked));
+  assert.deepEqual(asked, Array(3).fill(['hold', 'read at 4', 'play']));
+  await choose(buttons.nth(1), 1);
+  await choose(toolbar, 16);
+  assert.deepEqual(await speeds(), [16, 1, 16]);
+  // At the speed of the others it follows them again.
+  await choose(buttons.nth(1), 16);
+  await choose(toolbar, 0.5);
+  assert.deepEqual(await speeds(), [0.5, 0.5, 0.5]);
+  await toolbar.getByRole('button', { name: 'מהירות כל המצלמות 0.5×' }).waitFor();
+}
+
 test(
   'the Camera React shell preserves the live workspace, recording navigation and theme',
-  { timeout: 60000 },
+  { timeout: 90000 },
   async t => {
     const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
     const workspace = await testWorkspace(t, 'camera-ui');
@@ -1839,6 +1908,10 @@ test(
       cameras.map(camera => camera.id),
       new Set([cameras[1].id, cameras[2].id]),
     );
+    // The page plays several cameras; what each of them reads from its card is not part of this test.
+    await page.route('**/assets/archive-controller.js', route =>
+      route.fulfill({ contentType: 'text/javascript', body: recordingReader }),
+    );
     const reviewScript = Promise.withResolvers();
     await page.route('**/assets/recordings.js', async route => {
       await reviewScript.promise;
@@ -1857,6 +1930,7 @@ test(
     assert.equal(await page.locator('#review-camera input:checked').count(), 0);
     await page.getByRole('button', { name: 'מעבר למצב כהה' }).waitFor();
     assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
+    await assertSharedSpeed(page);
     await page.getByRole('link', { name: 'מצלמות', exact: true }).click();
     await page.locator('#start-all:enabled').waitFor();
     await page.locator('#start-all').click();

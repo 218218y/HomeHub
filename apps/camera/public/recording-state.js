@@ -44,7 +44,7 @@ import { noRecording } from './live-recording.js';
  * @property {boolean} buildingReserve
  * @property {boolean} reportedReady
  * @property {boolean} held A player beside this one is not ready yet.
- * @property {boolean} sharedRate
+ * @property {boolean} sharedClock Cameras beside this one show the same time, so it keeps its exact rate.
  * @property {boolean} absoluteMediaClock
  * @property {boolean | undefined} sharedPlaying
  * @property {ReturnType<typeof setTimeout> | undefined} waitingTimer
@@ -65,19 +65,17 @@ import { noRecording } from './live-recording.js';
  * What the page shows of the player: its buttons, the line under the picture, and the text in place of a picture.
  * The video itself stays with the player.
  * @typedef {{
- *   controls: boolean, playing: boolean, grouped: boolean, recovery: string | undefined, message: string,
+ *   controls: boolean, playing: boolean, recovery: string | undefined, message: string,
  *   placeholder: boolean, prompt: string | undefined, muted: boolean, silence: 'fast' | 'blocked' | undefined,
  *   volume: number, speed: number, fast: boolean, recording: import('./live-recording.js').RecordingView
  * }} PlayerView
- * `grouped` places a local play button over each picture in a grid. `recovery` is what the button that
- * continues after a stop does. Without a `prompt`, the page says what can be chosen. `silence` is why there is no sound
+ * `recovery` is what the button that continues after a stop does. Without a `prompt`, the page says what can be chosen. `silence` is why there is no sound
  * although it was asked for, and `fast` allows the speeds that only a continuous recording has.
  */
 /** Before anything was chosen. @type {PlayerView} */
 export const idlePlayer = {
   controls: false,
   playing: false,
-  grouped: false,
   recovery: undefined,
   message: '',
   placeholder: true,
@@ -127,7 +125,7 @@ export function playerState() {
     buildingReserve: false,
     reportedReady: false,
     held: false,
-    sharedRate: false,
+    sharedClock: false,
     absoluteMediaClock: false,
     sharedPlaying: undefined,
     waitingTimer: undefined,

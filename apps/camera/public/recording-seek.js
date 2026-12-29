@@ -139,7 +139,7 @@ export function playerSeek(player) {
     return true;
   }
 
-  /** @param {number} at */
+  /** Joins a clock that is ahead by more than a second and a half of viewing. @param {number} at */
   function catchUp(at) {
     if (
       state.held ||
@@ -152,7 +152,7 @@ export function playerSeek(player) {
       video.ended ||
       state.sourceGap ||
       state.decoderRecovery ||
-      at - (state.clip.start + currentOffset()) < 1.5
+      at - (state.clip.start + currentOffset()) < 1.5 * Math.max(1, state.speed)
     )
       return;
     const target = (at - state.clip.start - state.startOffset) / state.mediaSpeed;

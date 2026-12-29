@@ -73,7 +73,7 @@ export function CardDock({
 }
 
 /** Reading the list of the recordings while the picture is live, and the way back to the live picture. */
-function PhaseButtons({ dock: { phase, ready, working }, actions }: { dock: DockView; actions: DockActions }) {
+function PhaseButtons({ dock: { phase, picture, ready, working }, actions }: { dock: DockView; actions: DockActions }) {
   const label = working ? 'טוען הקלטות…' : ready ? 'רענן הקלטות' : 'טען הקלטות';
   return (
     <>
@@ -94,7 +94,7 @@ function PhaseButtons({ dock: { phase, ready, working }, actions }: { dock: Dock
         className="button camera-archive-return"
         aria-label="חזרה לשידור חי"
         title="חזרה לשידור חי"
-        hidden={phase === 'live'}
+        hidden={phase === 'live' && !picture}
         onClick={actions.returnLive}
       >
         <Icon name="camera" />

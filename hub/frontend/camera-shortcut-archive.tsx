@@ -4,7 +4,7 @@ import { localParts } from '../../apps/camera/public/archive-timeline.js';
 import { emptyWorkspace } from '../../apps/camera/public/archive-view.js';
 import type { DockView } from '../../apps/camera/public/camera-card-review.js';
 import { mountCardWorkspace } from '../../apps/camera/web/archive-workspace.tsx';
-import { Icon, IconAsset } from '../../shared/ui/react/Icon.tsx';
+import { IconAsset } from '../../shared/ui/react/Icon.tsx';
 import { shortcutFetch } from './shortcut-request.mts';
 
 type Props = {
@@ -143,11 +143,6 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
     });
   }, [expanded]);
 
-  function leave() {
-    binding.current?.stop();
-    close(true);
-  }
-
   return (
     <section
       ref={card}
@@ -156,15 +151,6 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
       data-no-reorder=""
     >
       <div ref={screen} className="tile-screen" />
-      <button
-        type="button"
-        className="tile-button camera-shortcut-return"
-        aria-label="סגור הקלטות"
-        title="חזרה לשידור חי"
-        onClick={leave}
-      >
-        <Icon name="camera" />
-      </button>
       <button
         type="button"
         className="archive-timeline-trigger"
