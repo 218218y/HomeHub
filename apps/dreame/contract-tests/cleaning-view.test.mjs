@@ -29,7 +29,7 @@ test('mop after vacuuming at 94% of the vacuum stage names the stage and does no
 });
 
 test('the two stages, the wait between them and the end follow the robot', () => {
-  assert.equal(view({ cleaningTask: vacuum, cleaningProgress: 100 }).note, 'cleaningStageEnding');
+  assert.equal(view({ cleaningTask: vacuum, cleaningProgress: 100 }).note, undefined);
   const between = view({
     phase: 'docked',
     cleaningJob: false,
@@ -46,9 +46,9 @@ test('the two stages, the wait between them and the end follow the robot', () =>
     stationStatus: 'stationWashing',
     cleaningTask: mop,
     cleaningProgress: null,
+    cleaningEstimate: 0,
   });
-  assert.equal(washing.note, 'stationWashing');
-  assert.equal(washing.overall, undefined);
+  assert.deepEqual([washing.stage, washing.percent, washing.overall, washing.note], [2, 0, 50, undefined]);
   const second = view({ cleaningTask: mop, cleaningProgress: 2 });
   assert.deepEqual([second.stage, second.percent, second.overall], [2, 2, 51]);
   assert.deepEqual(
@@ -58,16 +58,16 @@ test('the two stages, the wait between them and the end follow the robot', () =>
   assert.equal(view({ phase: 'docked', cleaningJob: false, cleaningTask: null }), undefined);
 });
 
-test('pauses, faults and station trips keep the stage and its percentage', () => {
-  for (const [change, note, tone] of [
-    [{ phase: 'paused' }, 'paused', 'paused'],
-    [{ phase: 'error' }, 'error', 'alert'],
-    [{ phase: 'returning' }, 'returning', 'active'],
-    [{ phase: 'stationBusy', stationStatus: 'stationIdle' }, 'stationBusy', 'active'],
-  ]) {
-    const shown = view({ ...change, cleaningTask: vacuum, cleaningProgress: 40 });
-    assert.deepEqual([shown.note, shown.tone, shown.stage, shown.percent], [note, tone, 1, 40]);
-  }
+test('pauses, faults and station trips change nothing but the colour', () => {
+  const cleaning = view({ cleaningTask: vacuum, cleaningProgress: 40 });
+  for (const [change, tone] of [
+    [{ phase: 'paused' }, 'paused'],
+    [{ phase: 'error' }, 'alert'],
+    [{ phase: 'returning' }, 'active'],
+    [{ phase: 'stationBusy', stationStatus: 'stationWashing' }, 'active'],
+    [{ phase: 'stationBusy', stationStatus: 'stationIdle' }, 'active'],
+  ])
+    assert.deepEqual(view({ ...change, cleaningTask: vacuum, cleaningProgress: 40 }), { ...cleaning, tone });
 });
 
 test('what was not reported is left out', () => {
@@ -77,6 +77,7 @@ test('what was not reported is left out', () => {
     [undefined, 2, 30, undefined, []],
   );
   assert.equal(view({ cleaningTask: vacuum }).note, 'cleaningPercentPending');
+  assert.equal(view({ cleaningTask: vacuum, phase: 'stationBusy' }).note, undefined);
   const stale = view({ connection: 'stale', cleaningTask: null, cleaningProgress: 94 });
   assert.deepEqual(
     [stale.title, stale.stage, stale.percent, stale.note],
@@ -99,7 +100,7 @@ test('the covered floor stands in for a percentage that the robot did not report
     [estimate.percent, estimate.estimated, estimate.overall, estimate.note],
     [40, true, 20, 'cleaningPercentEstimated'],
   );
-  assert.equal(view({ cleaningTask: vacuum, cleaningEstimate: 40, phase: 'paused' }).note, 'paused');
+  assert.deepEqual(view({ cleaningTask: vacuum, cleaningEstimate: 40, phase: 'stationBusy' }), estimate);
   const reported = view({ cleaningTask: vacuum, cleaningProgress: 0, cleaningEstimate: 40 });
   assert.deepEqual([reported.percent, reported.estimated, reported.note], [0, false, undefined]);
   const stale = view({ connection: 'stale', cleaningTask: null, cleaningEstimate: 40 });
@@ -117,7 +118,7 @@ test('a shortcut names every stage, and 100% of the first one is not the end', (
     stageActivities: ['sweep', 'mop'],
   };
   const first = view({ cleaningTask: task, cleaningProgress: 100 });
-  assert.deepEqual([first.stage, first.stages, first.overall, first.note], [1, 2, 50, 'cleaningStageEnding']);
+  assert.deepEqual([first.stage, first.stages, first.overall, first.note], [1, 2, 50, undefined]);
   assert.deepEqual(first.steps, [
     { state: 'current', activity: 'sweep' },
     { state: 'next', activity: 'mop' },

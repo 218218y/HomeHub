@@ -35,6 +35,11 @@ fn returning_to_dock(snapshot: &Value) -> bool {
     snapshot["phase"] == "returning"
 }
 
+/// A program is running, also in the short rest between two of its stages, when the robot reports no task.
+fn program_running(snapshot: &Value) -> bool {
+    snapshot["cleaningJob"] == true || !snapshot["cleaningTask"].is_null()
+}
+
 pub(super) enum Observation<'a> {
     Http(Vec<CachedProp>),
     Mqtt(&'a [PropId]),
@@ -70,7 +75,11 @@ pub(super) fn update_freshness(live: &mut Live) {
         && live.snapshot["cleaningJob"] == true
         && live.snapshot["cleaningProgress"].is_null()
     {
-        json!(live.covered)
+        // Nothing of the floor is drawn while the next stage waits for its pads to be washed.
+        json!(
+            live.covered
+                .or_else(|| live.telemetry.nothing_cleaned_yet().then_some(0))
+        )
     } else {
         Value::Null
     };
@@ -91,6 +100,12 @@ pub(super) fn update_freshness(live: &mut Live) {
         Value::Null
     } else {
         json!(live.telemetry.drying_progress())
+    };
+    live.snapshot["dryingEstimate"] = if stale {
+        Value::Null
+    } else {
+        let hours = live.snapshot["deviceSettings"]["dryingTime"].as_u64();
+        live.telemetry.drying_estimate(hours)
     };
     let maintenance_stale = stale
         || commands::MAINTENANCE_READINESS_PROPERTIES

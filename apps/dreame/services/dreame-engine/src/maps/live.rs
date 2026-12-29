@@ -169,6 +169,38 @@ impl LiveMap {
     }
 }
 
+/// A frame of a robot that stands in the station can come without any stroke. It takes nothing away from
+/// what was drawn on the same floor. `None`: the new drawing stands by itself.
+pub(crate) fn keep_strokes(floor: i64, shown: Option<&Value>, drawn: &Value) -> Option<Value> {
+    // A path of one point is where the robot stands, not something that it cleaned.
+    let has_strokes = |view: &Value| {
+        ["sweep", "mop"].iter().any(|kind| {
+            view["coverage"][kind]
+                .as_str()
+                .is_some_and(|path| !path.is_empty())
+        })
+    };
+    if !has_strokes(drawn) || drawn["id"].as_str() != Some(floor.to_string().as_str()) {
+        return None;
+    }
+    let Some(shown) = shown else {
+        return Some(drawn.clone());
+    };
+    if has_strokes(shown) {
+        return None;
+    }
+    let mut kept = shown.clone();
+    for field in ["path", "coverage"] {
+        kept[field] = drawn[field].clone();
+    }
+    for field in ["activeRooms", "activeZones"] {
+        if kept[field].as_array().is_none_or(Vec::is_empty) {
+            kept[field] = drawn[field].clone();
+        }
+    }
+    Some(kept)
+}
+
 // Dreame live-map `da2.areas` entries start with opposite corners in world mm.
 // Do not infer a zone from the robot path, map boundaries or saved restrictions.
 pub(crate) fn active_zones(data: &Value) -> Vec<[f64; 4]> {
@@ -226,6 +258,25 @@ mod tests {
         ] {
             assert!(dock_pose(&frame(trailer)).is_none());
         }
+    }
+
+    #[test]
+    fn a_frame_without_strokes_takes_nothing_away_from_the_same_floor() {
+        let view = |id: &str, path: &str, rooms: &[u32]| json!({"id":id,"robot":{"x":1},"path":path,"coverage":{"sweep":path,"mop":""},"activity":null,"activeRooms":rooms,"activeZones":[]});
+        let drawn = view("5", "M0 0L9 9", &[3, 1]);
+        let mut kept = drawn.clone();
+        kept["robot"]["x"] = json!(2);
+        let mut resting = view("5", "", &[]);
+        resting["robot"]["x"] = json!(2);
+        assert_eq!(keep_strokes(5, Some(&resting), &drawn), Some(kept));
+        assert_eq!(keep_strokes(5, None, &drawn), Some(drawn.clone()));
+        let rooms = keep_strokes(5, Some(&view("5", "", &[7])), &drawn).unwrap();
+        assert_eq!(rooms["activeRooms"], json!([7]));
+        let newer = view("5", "M1 1L2 2", &[]);
+        assert_eq!(keep_strokes(5, Some(&newer), &drawn), None);
+        assert_eq!(keep_strokes(7, None, &drawn), None, "another floor");
+        assert_eq!(keep_strokes(5, Some(&resting), &json!(null)), None);
+        assert_eq!(keep_strokes(5, Some(&resting), &view("5", "", &[3])), None);
     }
 
     #[test]

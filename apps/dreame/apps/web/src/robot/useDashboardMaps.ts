@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { MapData, Snapshot } from '../../../../packages/api-contracts';
+import type { MapData, Phase, Snapshot } from '../../../../packages/api-contracts';
 import { loadLiveMap, read, runtimePath } from '../api';
 import { MapRepository } from '../map-repository';
 import { driveTargetMap, selectMaps } from '../mapSelection';
@@ -14,6 +14,9 @@ type Input = {
   clock: number;
   robotView: RobotView;
 };
+
+/** A robot that stands, on the floor or in the station, sends no new path. What it sent before is still right. */
+const movingPhases: ReadonlySet<Phase> = new Set(['cleaning', 'returning', 'unknown']);
 
 /** The floor on the dashboard, the floor for driving, and how old each of them is. */
 export function useDashboardMaps({ snapshot, demoMaps, connected, clock, robotView }: Input) {
@@ -65,7 +68,11 @@ export function useDashboardMaps({ snapshot, demoMaps, connected, clock, robotVi
     retry: resource.retry,
     live,
     stale,
-    progressStale: !demo && Boolean(snapshot.cleaningJob) && (progressTime == null || clock - progressTime > 90_000),
+    progressStale:
+      !demo &&
+      Boolean(snapshot.cleaningJob) &&
+      movingPhases.has(snapshot.phase) &&
+      (progressTime == null || clock - progressTime > 90_000),
     onActiveMap,
     /** The floor on screen is the robot's own, complete and recent. */
     usable: current && onActiveMap && !stale,

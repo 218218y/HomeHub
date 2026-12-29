@@ -95,8 +95,8 @@ pub(crate) use status::{
     AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, DRAINAGE_STATUS, DRYING_PROGRESS, DUST_COLLECTION,
     GENIUS_MODE, MODE, ROUTE, SUCTION, WATER_TANK, WETNESS, cleaning_job, cleaning_program,
     cleaning_scope, dock_exit_status, drive_qualification_status, drive_recovery_ready,
-    drive_status_safe, drying_progress, floor_activity, motion_readiness_properties, reported_mode,
-    robot_supports_wetness, task_scope, vacuum_routes, wetness_level,
+    drive_status_safe, drying, drying_progress, floor_activity, motion_readiness_properties,
+    reported_mode, robot_supports_wetness, task_scope, vacuum_routes, wetness_level,
 };
 pub(crate) use status::{phase, read_hardware_probe, route_probe, snapshot};
 pub(crate) async fn shortcut_qualification_ready(robot: &Robot) -> anyhow::Result<bool> {

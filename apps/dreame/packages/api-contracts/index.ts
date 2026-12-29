@@ -484,6 +484,8 @@ export type Snapshot = {
   stationMaintenance?: StationMaintenance[];
   stationStatus?: string;
   dryingProgress?: number | null;
+  /** By the robot's percentage, or by the time that passed since the drying began when it sent none. */
+  dryingEstimate?: { percent: number; minutesLeft: number } | null;
   supplies?: { name: string; state: string }[];
   deviceSettings?: DeviceSettings;
   consumables: Consumable[];

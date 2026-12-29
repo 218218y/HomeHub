@@ -76,6 +76,7 @@ function DashboardMap({ dashboard, hosts }: { dashboard: Dashboard; hosts: Drive
   const { t, lang, demo, snapshot, session, controlled, connection, robot, access, draft, plan, work } = dashboard;
   const { maps, mapRefresh, account } = dashboard;
   const { scopeLocked, phase, coordinationFresh } = robot;
+  const programRuns = scopeLocked || robot.betweenStages;
   const { rooms, zones } = shownTargets(dashboard);
   return (
     <MapView
@@ -93,15 +94,20 @@ function DashboardMap({ dashboard, hosts }: { dashboard: Dashboard; hosts: Drive
           <DryingProgress snapshot={snapshot} t={t} />
         ))
       }
-      dockedOnMap={maps.usable && snapshot.connection === 'online' && phase === 'docked' && snapshot.charging === true}
+      dockedOnMap={
+        maps.usable &&
+        snapshot.connection === 'online' &&
+        (phase === 'docked' || phase === 'stationBusy') &&
+        snapshot.charging === true
+      }
       deviceId={snapshot.device?.id ?? 'none'}
       demo={demo}
       scope={work.displayedScope ?? 'all'}
       rooms={rooms}
-      scopeLocked={scopeLocked}
+      scopeLocked={programRuns}
       activeZones={zones}
-      cleaningJob={robot.cleaningJob}
-      zones={scopeLocked ? [] : draft.zones}
+      cleaningJob={robot.cleaningJob || robot.betweenStages}
+      zones={programRuns ? [] : draft.zones}
       toggleRoom={draft.toggleRoom}
       addZone={draft.addZone}
       updateZone={draft.updateZone}
@@ -154,7 +160,7 @@ function DashboardMap({ dashboard, hosts }: { dashboard: Dashboard; hosts: Drive
           </button>
         )
       }
-      canEdit={!!maps.map && maps.usable && access.canControl && !robot.exclusionBusy && !robot.mapHold && !scopeLocked}
+      canEdit={!!maps.map && maps.usable && access.canControl && !robot.exclusionBusy && !robot.mapHold && !programRuns}
       canSave={maps.current && robot.inactive && !plan.settingsDisabled && !maps.stale}
       saveEdit={dashboard.saveMapEdit}
     />
@@ -163,8 +169,10 @@ function DashboardMap({ dashboard, hosts }: { dashboard: Dashboard; hosts: Drive
 
 /** The rooms and zones on the map: of the running job while there is one, otherwise the person's choice. */
 function shownTargets({ snapshot, robot, maps, draft }: Dashboard) {
-  if (!robot.scopeLocked) return { rooms: draft.rooms, zones: [] };
+  if (!robot.scopeLocked && !robot.betweenStages) return { rooms: draft.rooms, zones: [] };
   const job = !maps.stale && !maps.progressStale && maps.onActiveMap ? maps.live : undefined;
+  // Between two stages the robot reports no task, and so no kind of area either.
+  if (robot.betweenStages) return { rooms: job?.activeRooms ?? [], zones: job?.activeZones ?? [] };
   return {
     rooms: snapshot.cleaningScope === 'rooms' ? (job?.activeRooms ?? []) : [],
     zones: snapshot.cleaningScope === 'zone' ? (job?.activeZones ?? []) : [],

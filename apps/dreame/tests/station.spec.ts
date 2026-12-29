@@ -271,7 +271,7 @@ test('the dock shares washing, manual drying and emptying controls with settings
 test('pad drying fills a bar by its reported percentage on the main and station pages', async ({ page }) => {
   await mockBridge(page, { phase: 'stationBusy', stationStatus: 'stationDrying', dryingProgress: 42 });
   await page.goto('/');
-  const card = page.getByRole('region', { name: 'Drying pads', exact: true });
+  const card = page.getByRole('region', { name: 'Drying progress', exact: true });
   const bar = card.getByRole('progressbar', { name: 'Drying progress' });
   // The part that is still to come must be visibly empty, not only named by the number.
   const share = () =>
@@ -301,10 +301,20 @@ test('pad drying fills a bar by its reported percentage on the main and station 
         ...patch,
       } satisfies Snapshot,
     );
-  await publish({ dryingProgress: null });
-  await expect(card).toContainText('The percentage appears with the robot’s next report');
-  await expect(bar).not.toHaveAttribute('aria-valuenow');
-  await expect.poll(async () => (await share()).filled).toBe(0);
+  await publish({ dryingProgress: 60, dryingEstimate: { percent: 60, minutesLeft: 72 } });
+  await expect(card.locator('.cleaning-ring')).toHaveText('60%');
+  await expect(card).toContainText('About 1:12 hours left');
+  // The robot sent no percentage: the time since the drying began tells about as much.
+  await publish({ dryingEstimate: { percent: 75, minutesLeft: 45 } });
+  await expect(card.locator('.cleaning-ring')).toHaveText('~75%');
+  await expect(card).toContainText('About 45 minutes left');
+  await expect.poll(async () => (await share()).filled).toBe(75);
+  await publish({ dryingEstimate: { percent: 99, minutesLeft: 0 } });
+  await expect(card).toContainText('About to finish');
+  // Nothing is known: the state of the station stands alone, without an empty bar.
+  await publish({ dryingProgress: null, dryingEstimate: null });
+  await expect(card).toHaveCount(0);
+  await expect(page.locator('.station-layout')).toContainText('Drying pads');
   await publish({ phase: 'docked', stationStatus: 'stationIdle', dryingProgress: 42 });
   await expect(card).toHaveCount(0);
 });

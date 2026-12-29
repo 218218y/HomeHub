@@ -577,6 +577,9 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   cleaningScope: maybeNull(choice('all', 'rooms', 'zone')),
   stationStatus: optional(string),
   dryingProgress: maybeNull(checked(integer, n => n >= 0 && n <= 100)),
+  dryingEstimate: maybeNull(
+    shape({ percent: checked(integer, n => n >= 0 && n <= 100), minutesLeft: checked(integer, n => n >= 0) }),
+  ),
   supplies: optional(list(shape({ name: string, state: string }))),
   deviceSettings: optional(settings),
   consumables: list(

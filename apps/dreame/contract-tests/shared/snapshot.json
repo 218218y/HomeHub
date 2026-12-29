@@ -183,6 +183,7 @@
   "cleaningProgress": null,
   "cleaningEstimate": null,
   "cleaningTask": null,
+  "dryingEstimate": null,
   "pauseReason": null,
   "coordinationArmed": true,
   "localExecution": false,

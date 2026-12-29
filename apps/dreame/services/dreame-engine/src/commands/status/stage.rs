@@ -181,11 +181,13 @@ pub(in crate::commands) fn station_state(s: &Status) -> Option<SelfWashBaseStatu
     }
 }
 
+pub(crate) fn drying(s: &Status) -> bool {
+    station_state(s) == Some(SelfWashBaseStatus::Drying)
+}
+
+/// The percentage that the robot reported for the present drying. What is estimated is never put here.
 pub(crate) fn drying_progress(s: &Status) -> Option<i64> {
-    // Only an explicit station drying observation qualifies. No synthetic
-    // progress or inferred duration for the intelligent/quiet drying modes.
-    if s.station.self_wash_base.and_then(|value| value.known()) != Some(SelfWashBaseStatus::Drying)
-    {
+    if !drying(s) {
         return None;
     }
     match s.raw.get(&DRYING_PROGRESS)? {

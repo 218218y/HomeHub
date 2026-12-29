@@ -28,20 +28,9 @@ const titles = {
   shortcut: 'cleaningProgramShortcut',
   schedule: 'cleaningProgramSchedule',
 } as const satisfies Record<string, TextKey>;
-const stationNotes: Record<string, TextKey> = {
-  stationWashing: 'stationWashing',
-  stationRinsing: 'stationRinsing',
-  stationDrying: 'stationDrying',
-  stationPaused: 'stationPaused',
-  stationReturning: 'stationReturning',
-};
 
-function phaseNote({ phase, stationStatus }: Snapshot): TextKey | undefined {
-  if (phase === 'stationBusy') return stationNotes[stationStatus ?? ''] ?? 'stationBusy';
-  return phase === 'paused' || phase === 'returning' || phase === 'error' || phase === 'docked' ? phase : undefined;
-}
-
-/** What the progress card says. A stage, a percentage or a program that was not reported is left out. */
+/** What the progress card says. A stage, a percentage or a program that was not reported is left out. What the
+ * robot does at the moment stands above the map, so that a wash in the station does not change this card. */
 export function cleaningView(snapshot: Snapshot, coordinatedFresh: boolean): CleaningView | undefined {
   const shared = snapshot.sharedRun && !snapshot.sharedRun.mapHold ? snapshot.sharedRun : undefined;
   const run = shared ?? snapshot.localRun ?? undefined;
@@ -71,16 +60,11 @@ export function cleaningView(snapshot: Snapshot, coordinatedFresh: boolean): Cle
       ? 'cleaningProgressUnavailable'
       : done || !running
         ? 'cleaningNextStage'
-        : !job
-          ? undefined
-          : (phaseNote(snapshot) ??
-            (staged && percent === 100
-              ? 'cleaningStageEnding'
-              : percent === undefined
-                ? 'cleaningPercentPending'
-                : estimated
-                  ? 'cleaningPercentEstimated'
-                  : undefined));
+        : job && snapshot.phase === 'cleaning' && percent === undefined
+          ? 'cleaningPercentPending'
+          : estimated && percent > 0
+            ? 'cleaningPercentEstimated'
+            : undefined;
   return {
     title: program ? titles[program] : 'cleaningProgramUnknown',
     tone:

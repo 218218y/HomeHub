@@ -1,6 +1,6 @@
 import { ChevronDown } from 'lucide-react';
 import type { TextKey } from '../../../../packages/i18n';
-import { DryingProgress } from '../DryingProgress';
+import { DryingProgress, dryingIsKnown } from '../DryingProgress';
 import { Maintenance } from '../Maintenance';
 import { SettingGroupList } from '../settings/SettingGroups';
 import { settingEntries } from '../settings/settingEntries';
@@ -18,7 +18,7 @@ export function StationPage({ dashboard }: { dashboard: Dashboard }) {
       <div className="station-controls-column">
         <section className="panel detail">
           <h2>{t('stationState')}</h2>
-          {snapshot.stationStatus === 'stationDrying' ? (
+          {dryingIsKnown(snapshot) ? (
             <DryingProgress snapshot={snapshot} t={t} />
           ) : (
             snapshot.stationStatus && <p dir="auto">{t(snapshot.stationStatus as TextKey)}</p>

@@ -30,6 +30,7 @@ pub(super) async fn diagnostics(State(app): State<App>) -> Json<Value> {
         "cleaningProgress": status["cleaningProgress"], "cleaningTask": status["cleaningTask"],
         "rawTaskCode": (!live.telemetry.is_stale(telemetry::TASK)).then(|| live.telemetry.status.task_status.map(|task| task.code())).flatten(),
         "attention": status["attention"],
+        "dryingProbe": live.telemetry.drying_probe(),
         "routeProbe": live.robot.as_ref().map(|_| commands::route_probe(&live.telemetry.status)),
         "dndProbe": live.robot.as_ref().map(|robot| device_settings::dnd_probe(&live.telemetry.status, |id| live.telemetry.is_stale(id), device_settings::known_task_dnd(robot))),
         "dndPresentation": dnd_presentation(status),

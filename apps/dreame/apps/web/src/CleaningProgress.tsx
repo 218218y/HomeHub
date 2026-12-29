@@ -27,7 +27,8 @@ export function CleaningProgress({
       ? t('cleaningStagesUnknown').replace('{total}', String(stages))
       : t('cleaningStageOf').replace('{stage}', String(stage)).replace('{total}', String(stages));
   // A single-stage program already names its activity in the title.
-  const doing = activity && activity !== view.title ? t(activity) : undefined;
+  const waiting = view.note === 'cleaningNextStage';
+  const doing = waiting ? t('cleaningNextStage') : activity && activity !== view.title ? t(activity) : undefined;
   const bar = percent !== undefined && {
     role: 'progressbar',
     'aria-valuemin': 0,
@@ -71,7 +72,7 @@ export function CleaningProgress({
           </span>
         )}
       </div>
-      {view.note && <span className="cleaning-progress-note">{t(view.note)}</span>}
+      {view.note && !waiting && <span className="cleaning-progress-note">{t(view.note)}</span>}
       {steps.length > 0 && (
         <div className="cleaning-program">
           <div

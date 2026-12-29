@@ -297,7 +297,13 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
     case 'wash':
       return demoWash(next, 'pause');
     case 'dry':
-      return { ...moved, phase: 'stationBusy', station: ['stopDry'], stationStatus: 'stationDrying' };
+      return {
+        ...moved,
+        phase: 'stationBusy',
+        station: ['stopDry'],
+        stationStatus: 'stationDrying',
+        dryingEstimate: { percent: 0, minutesLeft: 180 },
+      };
     case 'empty':
       return { ...next, stationStatus: 'empty' };
     // The demonstration does not pretend to be a qualified maintenance device.

@@ -778,6 +778,10 @@ test('station duration, wash method and reported drying progress are strictly de
       { method: 'other', interval: null },
     ].map(washFrequency => ({ ...snapshot, deviceSettings: { washFrequency } })),
   );
+  for (const dryingEstimate of [{ percent: 40, minutesLeft: 108 }, { percent: 99, minutesLeft: 0 }, null])
+    assert.deepEqual(d.decodeSnapshot({ ...snapshot, dryingEstimate }).dryingEstimate, dryingEstimate);
+  for (const dryingEstimate of [{ percent: 40 }, { percent: 101, minutesLeft: 0 }, { percent: 1, minutesLeft: -1 }])
+    assert.throws(() => d.decodeSnapshot({ ...snapshot, dryingEstimate }));
   for (const dryingProgress of [0, 50, 100, null])
     assert.equal(d.decodeSnapshot({ ...snapshot, dryingProgress }).dryingProgress, dryingProgress);
   rejects(

@@ -89,9 +89,22 @@ fn the_snapshot_keeps_the_drying_percentage_between_two_reports() {
     live.telemetry.robot_at = Some(now);
     update_freshness(&mut live);
     assert_eq!(live.snapshot["dryingProgress"], 60);
+    assert!(live.snapshot["dryingEstimate"].is_null(), "no duration");
+    let settings = [PropId::new(4, 40), commands::ROUTE];
+    for id in settings {
+        report.update(id, &RawValue::Int(3));
+    }
+    live.telemetry.merge(&report, now, Some(&settings));
+    live.snapshot["deviceSettings"] = json!({"dryingTime": 3});
+    update_freshness(&mut live);
+    assert_eq!(
+        live.snapshot["dryingEstimate"],
+        json!({"percent": 60, "minutesLeft": 72})
+    );
     live.telemetry.robot_at = Some(now - telemetry::ROBOT_MAX_AGE);
     update_freshness(&mut live);
     assert!(live.snapshot["dryingProgress"].is_null());
+    assert!(live.snapshot["dryingEstimate"].is_null());
 }
 
 #[test]

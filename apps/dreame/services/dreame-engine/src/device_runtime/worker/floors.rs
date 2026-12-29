@@ -43,6 +43,34 @@ fn visible_pose_read(
     )
 }
 
+/// The floor whose frames are followed, whether it is confirmed, and by what.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Followed {
+    tracked: Option<i64>,
+    confirmed: Option<i64>,
+    authority: Option<maps::FloorAuthority>,
+}
+
+/// In the station the robot often answers without the floor, or with the log of an earlier cleaning. While
+/// a program runs that is no news about where it is: only a report of another floor is.
+fn followed(
+    before: Followed,
+    read: Followed,
+    running: bool,
+    known: impl Fn(i64) -> bool,
+) -> Followed {
+    match before.tracked {
+        Some(id) if running && known(id) && read.tracked.is_none_or(|read| read == id) => {
+            Followed {
+                tracked: Some(id),
+                confirmed: before.confirmed.or(read.confirmed),
+                authority: before.authority.or(read.authority),
+            }
+        }
+        _ => read,
+    }
+}
+
 impl Worker<'_> {
     /// Frames of another job or floor must not be drawn on this one.
     pub(super) fn forget_frames(&mut self) {
@@ -242,18 +270,33 @@ impl Worker<'_> {
         // Track live pose against the resolved navigation floor even
         // when the firmware omits curid. Keep activeMap explicit for
         // cleaning, map editing and room settings.
-        let tracking_floor = floors.active.or(floors.navigation);
-        let changed_floor =
-            self.active_id != tracking_floor || self.active_authority != floors.authority;
+        let before = Followed {
+            tracked: self.active_id,
+            confirmed: self.active_id.filter(|_| self.active_authority.is_some()),
+            authority: self.active_authority,
+        };
+        let read = Followed {
+            tracked: floors.active.or(floors.navigation),
+            confirmed: floors.active,
+            authority: floors.authority,
+        };
+        let running = super::super::program_running(&self.app.live.read().intact().snapshot);
+        let now = followed(before, read, running, |id| {
+            floors.entries.iter().any(|floor| floor.id == id)
+        });
+        let changed_floor = self.active_id != now.tracked || self.active_authority != now.authority;
         if changed_floor {
             self.leave_floor();
             self.timers.progress.reset_immediately();
         }
-        self.active_id = tracking_floor;
-        self.active_authority = floors.authority;
-        let confirmed = floors.active;
-        let authority = floors.authority;
-        let navigation = floors.navigation;
+        self.active_id = now.tracked;
+        self.active_authority = now.authority;
+        let Followed {
+            confirmed,
+            authority,
+            ..
+        } = now;
+        let navigation = floors.navigation.or(confirmed);
         let listing = maps::listing(&floors);
         let dock = floors.current.as_ref().and_then(|read| {
             Some((
@@ -313,11 +356,19 @@ impl Worker<'_> {
 
     /// Publishes what the live frames of the followed floor show.
     fn show_drawing(&self, live: &mut Live) {
-        live.snapshot["live"] = json!(self.active_id.and_then(|id| self.tracker.view(id)));
-        live.covered = self
+        let shown = self.active_id.and_then(|id| self.tracker.view(id));
+        let covered = self
             .room_floor
             .as_ref()
             .and_then(|floor| self.tracker.covered(floor, self.job_scope.as_deref()));
+        let kept = self
+            .active_id
+            .filter(|_| super::super::program_running(&live.snapshot))
+            .and_then(|id| maps::keep_strokes(id, shown.as_ref(), &live.snapshot["live"]));
+        if kept.is_none() {
+            live.covered = covered;
+        }
+        live.snapshot["live"] = kept.unwrap_or_else(|| json!(shown));
         update_freshness(live);
     }
 
@@ -453,6 +504,36 @@ impl Worker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_running_program_keeps_its_floor_until_the_robot_names_another() {
+        use maps::FloorAuthority::{LiveFrame, SavedCatalogue};
+        let floor = |id: Option<i64>, authority: Option<maps::FloorAuthority>| Followed {
+            tracked: id,
+            confirmed: id.filter(|_| authority.is_some()),
+            authority,
+        };
+        let cleaning = floor(Some(5), Some(LiveFrame));
+        let known = |id| id == 5 || id == 7;
+        for read in [
+            floor(None, None),
+            floor(Some(5), None),
+            floor(Some(5), Some(SavedCatalogue)),
+        ] {
+            assert_eq!(followed(cleaning, read, true, known), cleaning, "{read:?}");
+            assert_eq!(followed(cleaning, read, false, known), read, "{read:?}");
+        }
+        let other = floor(Some(7), Some(LiveFrame));
+        assert_eq!(followed(cleaning, other, true, known), other);
+        let removed = floor(None, None);
+        assert_eq!(followed(cleaning, removed, true, |id| id == 7), removed);
+        // A floor that was only guessed is confirmed as soon as the robot names it.
+        assert_eq!(
+            followed(floor(Some(5), None), cleaning, true, known),
+            cleaning
+        );
+        assert_eq!(followed(floor(None, None), cleaning, true, known), cleaning);
+    }
 
     #[test]
     fn visible_map_uses_new_reports_and_bounds_full_requests_during_cleaning() {

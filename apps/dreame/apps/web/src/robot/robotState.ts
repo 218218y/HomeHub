@@ -16,6 +16,8 @@ export function robotState(snapshot: Snapshot, demo: boolean, clock: number) {
     // The running job is read-only observation, never a draft to be submitted.
     // Keep the next-job selection independent, including when external updates arrive.
     scopeLocked: !demo && cleaningJob,
+    /** The robot rests in the station, and goes on with the next stage of the program by itself. */
+    betweenStages: !demo && !cleaningJob && snapshot.cleaningTask?.stageDone === true,
     geniusActive,
     separatePassesAvailable: snapshot.mode === 'sweepThenMop' && !geniusActive,
     ...sharedRunState(snapshot, demo, clock),

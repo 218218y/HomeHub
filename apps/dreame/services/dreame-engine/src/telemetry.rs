@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+mod drying;
 mod shortcut_stages;
 pub(crate) use shortcut_stages::ShortcutPlan;
 use shortcut_stages::ShortcutStages;
@@ -35,6 +36,9 @@ pub struct Telemetry {
     vacuum_finished: Option<Instant>,
     /// The current task followed a finished vacuum task of the same program.
     second_stage: bool,
+    /// The present task began here, and nothing that was cleaned in it was reported yet.
+    task_begun: bool,
+    drying: drying::DryingCycle,
     /// The stages of the shortcut that is running.
     shortcut: ShortcutStages,
     /// Notifications stopped arriving here.
@@ -121,15 +125,19 @@ impl Telemetry {
                 self.observed.insert(*id, observed);
             }
         }
+        self.follow_drying(observed);
     }
 
     pub fn merge_cache(&mut self, properties: &[CachedProp], started: Instant) {
         let now = Instant::now();
         let wall_now = crate::timestamp();
         self.merge_cached_progress(properties, started, now, wall_now);
+        self.drying.read_cloud(properties, started);
         for property in properties {
-            // 4:64 is push-only. Cached progress can belong to a prior cycle.
+            // The robot itself is asked for these, or their age in the cloud decides to what they belong.
             if [
+                STATE,
+                STATION,
                 crate::commands::DRYING_PROGRESS,
                 crate::commands::DRAINAGE_STATUS,
                 CLEANING_PROGRESS,
@@ -229,15 +237,16 @@ impl Telemetry {
         self.reported_progress()
     }
 
-    /// Percent of the station's current drying cycle. Like the cleaning
-    /// percentage it is sent only when the number changes, so it holds while
-    /// the station keeps reporting the same cycle. `merge` drops it with any
-    /// change of the station's status.
-    pub fn drying_progress(&self) -> Option<i64> {
-        if self.is_stale(STATION) || self.notifications_missed() {
-            return None;
-        }
-        crate::commands::drying_progress(&self.status)
+    /// The next stage of a program begins in the station, long before the robot has something to report of it.
+    pub fn nothing_cleaned_yet(&self) -> bool {
+        self.task_begun
+            && self.activity.is_none()
+            && self
+                .status
+                .raw
+                .get(&MINUTES)
+                .and_then(RawValue::as_i64)
+                .is_none_or(|minutes| minutes == 0)
     }
 
     fn notifications_missed(&self) -> bool {
@@ -283,12 +292,6 @@ impl Telemetry {
     fn change_activity(&mut self, at: Instant) {
         self.forget_progress();
         self.activity_changed = Some(at);
-    }
-
-    fn forget_drying_progress(&mut self) {
-        let progress = crate::commands::DRYING_PROGRESS;
-        self.observed.remove(&progress);
-        self.status.raw.remove(&progress);
     }
 
     fn two_stage(&self) -> bool {
@@ -392,6 +395,7 @@ impl Telemetry {
                         .is_some_and(|done| at.saturating_duration_since(done) < NEXT_STAGE_WAIT);
             self.vacuum_finished = None;
         }
+        self.task_begun = !ended;
         self.activity = None;
         self.activity_changed = None;
         self.forget_progress();
@@ -615,20 +619,18 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
     let mut cache = cache.unwrap_or_default();
     cache.retain(|property| {
         property.id != MAP_FRAMES
-            // The time of the task's status dates the cached percentage.
-            && (property.id == TASK || !core.contains(&property.id))
+            // The times of these date the cached percentages of the cleaning and of the drying.
+            && ([TASK, STATE, STATION].contains(&property.id) || !core.contains(&property.id))
             && ![
                 device_settings::DRYING_TIME,
                 device_settings::MOP_WASH_LEVEL,
                 device_settings::AUTO_EMPTY_MODE,
                 device_settings::AUTO_EMPTY_FREQUENCY,
-                crate::commands::DRYING_PROGRESS,
                 crate::commands::DRAINAGE_STATUS,
                 crate::commands::MODE,
                 crate::commands::ROUTE,
                 PropId::new(4, 34),
                 PropId::new(4, 37),
-                STATION,
             ]
             .contains(&property.id)
             && !device_settings::requires_direct_observation(property.id)
@@ -969,11 +971,14 @@ mod tests {
             json!({"program":"sweepThenMop","activity":null,"stage":1,"stages":2,"stageDone":true})
         );
         report(&mut telemetry, now, &[(MINUTES, 0), (TASK, 1)]);
+        assert!(telemetry.nothing_cleaned_yet());
         report(&mut telemetry, now, &[(STATE, 9)]);
+        assert!(telemetry.nothing_cleaned_yet(), "the pads are washed first");
         let mopping = json!({"program":"sweepThenMop","activity":"mop","stage":2,"stages":2,"stageDone":false});
         assert_eq!(telemetry.cleaning_progress(), None);
         assert_eq!(telemetry.cleaning_task(None), mopping);
         report(&mut telemetry, now, &[(STATE, 7)]);
+        assert!(!telemetry.nothing_cleaned_yet());
         report(&mut telemetry, now, &[(CLEANING_PROGRESS, 3)]);
         assert_eq!(telemetry.cleaning_progress(), Some(3));
         assert_eq!(telemetry.cleaning_task(Some("mop")), mopping);
@@ -981,6 +986,7 @@ mod tests {
         report(&mut telemetry, now, &[(CLEANING_PROGRESS, 100)]);
         report(&mut telemetry, now, &[(STATE, 6), (TASK, 0)]);
         assert!(telemetry.cleaning_task(Some("mop")).is_null());
+        assert!(!telemetry.nothing_cleaned_yet());
     }
 
     const SHORTCUT: (PropId, i64) = (PropId::new(4, 58), 5);

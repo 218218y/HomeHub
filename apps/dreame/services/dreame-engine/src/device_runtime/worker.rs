@@ -288,12 +288,19 @@ impl Worker<'_> {
         self.shortcut_reads = (self.job_generation, 0);
         self.forget_frames();
         self.app.update(self.epoch, |live| {
+            // The next stage begins with a wash in the station. What the stage before it cleaned stays on
+            // the map until the robot has something of its own to draw.
+            let next_stage = live.snapshot["cleaningTask"]["stage"]
+                .as_u64()
+                .is_some_and(|stage| stage > 1);
             if let Some(overlay) = live.snapshot["live"].as_object_mut() {
-                overlay.remove("path");
-                overlay.remove("coverage");
                 overlay.remove("activity");
-                overlay.insert("activeRooms".into(), json!([]));
-                overlay.remove("activeZones");
+                if !next_stage {
+                    overlay.remove("path");
+                    overlay.remove("coverage");
+                    overlay.insert("activeRooms".into(), json!([]));
+                    overlay.remove("activeZones");
+                }
             }
             live.snapshot["freshness"]["progressAt"] = Value::Null;
             live.covered = None;

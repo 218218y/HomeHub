@@ -108,7 +108,14 @@ test('paused cleaning retains its map and dock evidence while important alerts a
   await expect(page.getByText('Cleaning is paused. The robot did not report the reason.')).toBeVisible();
   await page.getByRole('button', { name: 'Refresh map from robot', exact: true }).click();
   await expect(page.getByText('The active map was confirmed.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Last reported cleaning path. The robot has not sent a newer path.')).toBeVisible();
+  const older = page.getByText('Last reported cleaning path. The robot has not sent a newer path.');
+  await expect(older).toHaveCount(0);
+  snapshot.phase = 'cleaning';
+  await publish(page);
+  await expect(older).toBeVisible();
+  snapshot.phase = 'paused';
+  await publish(page);
+  await expect(older).toHaveCount(0);
 
   snapshot.liveDock = { id: floor.id, revision: 'obsolete-map', pose: { x: 600, y: 300, angle: 180 }, observedAt: now };
   await publish(page);
@@ -187,11 +194,15 @@ test('mop after vacuuming shows the running stage, its percentage and an estimat
     phase: 'stationBusy',
     stationStatus: 'stationWashing',
     cleaningProgress: null,
+    cleaningEstimate: 0,
     cleaningTask: { ...vacuum, activity: 'mop', stage: 2 },
   });
   await expect(card.locator('.cleaning-progress-stage')).toHaveText('Stage 2 of 2 · Mop');
-  await expect(card.getByText('Washing pads')).toBeVisible();
-  await expect(card.getByRole('progressbar')).toHaveCount(0);
+  await expect(stage).toHaveAttribute('aria-valuenow', '0');
+  await expect(program).toHaveAttribute('aria-valuenow', '50');
+  // What the robot does at the moment is told once, above the map.
+  await expect(page.locator('.map-status')).toContainText('Washing pads');
+  await expect(card).not.toContainText('Washing pads');
   await pushSnapshot(page, {
     ...snapshot,
     cleaningProgress: 2,
@@ -251,7 +262,7 @@ test('the progress card fits a phone and stays readable in Hebrew', async ({ pag
   const card = page.getByRole('region', { name: 'התקדמות הניקיון' });
   await expect(card.locator('strong')).toHaveText('שטיפה אחרי שאיבה');
   await expect(card.locator('.cleaning-progress-stage')).toHaveText('שלב 1 מתוך 2 · שאיבה');
-  await expect(card.getByText('הניקיון הושהה')).toBeVisible();
+  await expect(card).not.toContainText('הניקיון הושהה');
   await expect(card.getByText('כ־47%')).toBeVisible();
   expect(await card.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
@@ -285,4 +296,51 @@ test('separate passes show the verified stage of the run', async ({ page }) => {
   await pushSnapshot(page, { ...snapshot, cleaningProgress: null, cleaningEstimate: 40 });
   await expect(card.locator('.cleaning-ring')).toHaveText('~40%');
   await expect(card.getByText('An estimate from the floor already covered on the map')).toBeVisible();
+});
+
+test('a wash in the station, also between two stages, takes nothing off the map', async ({ page }) => {
+  const now = Date.now();
+  const floor = { id: 'main', name: 'Main floor', revision: 'floor-geometry' };
+  const vacuum = { program: 'sweepThenMop', activity: 'sweep', stage: 1, stages: 2, stageDone: false } as const;
+  const rooms = demoMaps.main!.rooms.slice(0, 1).map(room => room.id);
+  const path = 'M 100 100 L 300 100 L 300 200';
+  const snapshot: Snapshot = {
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'cleaning',
+    device,
+    maps: [floor],
+    activeMap: floor.id,
+    workActive: true,
+    cleaningJob: true,
+    cleaningScope: 'rooms',
+    mode: 'sweepThenMop',
+    cleaningProgress: 60,
+    cleaningTask: vacuum,
+    freshness: { http: 'online', mqtt: 'online', geometryAt: now, progressAt: now },
+    live: { id: floor.id, activeRooms: rooms, path, coverage: { sweep: path, mop: '' } },
+  };
+  await mockBridge(page, snapshot);
+  await page.route('**/api/v1/maps/main?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, revision: floor.revision, deviceId: device.id } }),
+  );
+  await page.route('**/api/v1/devices/test-robot/maps/main/view', route => route.fulfill({ json: null }));
+  await page.goto('/');
+  const cleaned = page.locator('.map-stage path[d="' + path + '"]').first();
+  const active = page.locator('[data-room-state="active"]');
+  await expect(cleaned).toBeAttached();
+  await expect(active).toHaveCount(rooms.length);
+  // The robot has been standing in the station for minutes, and sends no new path.
+  const resting = { ...snapshot, freshness: { ...snapshot.freshness!, progressAt: now - 200_000 } };
+  for (const change of [
+    { phase: 'stationBusy', stationStatus: 'stationWashing' },
+    { phase: 'docked', charging: true, cleaningJob: false, cleaningScope: null, cleaningProgress: null },
+  ] as Partial<Snapshot>[]) {
+    const between = change.cleaningJob === false && { cleaningTask: { ...vacuum, activity: null, stageDone: true } };
+    await pushSnapshot(page, { ...resting, ...change, ...between });
+    await expect(page.locator('.map-status')).toContainText(between ? 'Waiting at the dock' : 'Washing pads');
+    await expect(cleaned).toBeAttached();
+    await expect(active).toHaveCount(rooms.length);
+    await expect(page.getByText('Last reported cleaning path.')).toHaveCount(0);
+  }
 });

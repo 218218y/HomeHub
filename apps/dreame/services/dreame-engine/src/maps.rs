@@ -8,8 +8,8 @@ pub use edits::{
     CheckEdit, MapEdit, VerifyEdit, prepare_edit, room_order, room_profiles, verify_edit,
 };
 pub use live::LiveMap;
-pub(crate) use live::active_zones;
 pub(super) use live::dock_pose;
+pub(crate) use live::{active_zones, keep_strokes};
 pub(super) use projection::pose;
 pub use projection::{coverage, geometry, listing, path_svg};
 
