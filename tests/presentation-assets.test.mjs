@@ -137,7 +137,7 @@ test('one palette names the colours of every application, and every used name is
     camera: ['shared/ui/base.css', 'shared/ui/camera-archive.css', 'apps/camera/public/style.css'],
     lighting: [...widget, 'shared/ui/react/device-screens.css', 'apps/lighting/web/app.css'],
     switcher: [...widget, 'shared/ui/react/device-screens.css', 'apps/switcher/web/style.css'],
-    aircare: [...widget, 'apps/aircare/web/style.css'],
+    aircare: [...widget, 'shared/ui/react/device-screens.css', 'apps/aircare/web/style.css'],
     climate: [...widget, 'apps/climate/frontend/style.css'],
     dreame: [...widget.slice(1), 'apps/dreame/apps/web/src/styles.css'],
   };
@@ -147,8 +147,12 @@ test('one palette names the colours of every application, and every used name is
     const defined = new Set([...(common + css).matchAll(/(--[\w-]+)\s*:/g)].map(match => match[1]));
     for (const [, name] of (common + css).matchAll(/@property (--[\w-]+)/g)) defined.add(name);
     // A few sizes come from the script that measures them.
-    const scripts = { camera: 'apps/camera/public/camera-layout.js', aircare: 'apps/aircare/web/controls.tsx' };
-    if (scripts[id]) for (const [, name] of read(scripts[id]).matchAll(/'(--[\w-]+)'/g)) defined.add(name);
+    const scripts = {
+      camera: ['apps/camera/public/camera-layout.js'],
+      aircare: ['apps/aircare/web/controls.tsx', 'apps/aircare/web/Air.tsx'],
+    };
+    for (const script of scripts[id] ?? [])
+      for (const [, name] of read(script).matchAll(/'(--[\w-]+)'/g)) defined.add(name);
     const missing = [...css.matchAll(/var\((--[\w-]+)\s*\)/g)]
       .map(match => match[1])
       .filter(name => !defined.has(name));
