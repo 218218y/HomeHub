@@ -1,23 +1,29 @@
 use super::fresh;
 use super::status::{
     ACTIVITY, CUSTOMIZED_CLEANING, MODE, ROUTE, STATION, SUCTION, SUCTION_MAX_KEY, WATER, WETNESS,
-    customized_cleaning_off, genius, phase, station_state,
+    cleaning_scope, customized_cleaning_off, genius, phase, station_state,
 };
 use crate::device_settings::dnd_task_json;
 use crate::device_settings::{OFF_PEAK_CHARGING, StationGuard, off_peak_charging};
 use crate::{maintenance, maps};
 use dreame::Robot;
 use dreame_cloud::{PropId, RawValue};
-use dreame_model::Status;
 use dreame_model::codec::consumables::{Consumable, ConsumableLife};
 use dreame_model::codec::{HhMm, dnd::DND_TASK, off_peak::OffPeakCharging};
 use dreame_model::enums::SelfWashBaseStatus;
+use dreame_model::{Command, Status};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 pub(super) enum Verify {
     State(&'static str),
+    /// Cleaning goes on, in the scope of the paused task when the task names one.
+    Resumed(Option<&'static str>),
+    /// Cleaning of rooms. `order`: the write that comes first, when the robot has another order saved.
+    Rooms {
+        order: Option<Box<(Command, maps::VerifyEdit)>>,
+    },
     Station(SelfWashBaseStatus),
     Property(PropId, RawValue),
     GuardedStation {
@@ -321,6 +327,12 @@ pub(super) async fn verify_after(robot: &Robot, verify: Verify) -> anyhow::Resul
         Verify::State(expected) => {
             let status = fresh(robot, ACTIVITY).await?;
             phase(&status) == expected || expected == "returning" && phase(&status) == "docked"
+        }
+        Verify::Rooms { .. } => phase(&fresh(robot, ACTIVITY).await?) == "cleaning",
+        Verify::Resumed(scope) => {
+            let status = fresh(robot, ACTIVITY).await?;
+            phase(&status) == "cleaning"
+                && scope.is_none_or(|scope| cleaning_scope(&status) == Some(scope))
         }
         Verify::Station(expected) => {
             station_state(&fresh(robot, &[STATION]).await?) == Some(expected)

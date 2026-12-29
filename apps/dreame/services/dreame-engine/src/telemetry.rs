@@ -39,6 +39,10 @@ pub struct Telemetry {
     shortcut: ShortcutStages,
     /// Notifications stopped arriving here.
     notifications_lost: Option<Instant>,
+    /// The robot began another activity here within one task, so an older percentage is not its own.
+    activity_changed: Option<Instant>,
+    /// The cloud was asked here, and its percentage is the one that is held.
+    progress_confirmed: Option<Instant>,
 }
 
 impl Telemetry {
@@ -122,12 +126,14 @@ impl Telemetry {
     pub fn merge_cache(&mut self, properties: &[CachedProp], started: Instant) {
         let now = Instant::now();
         let wall_now = crate::timestamp();
+        self.merge_cached_progress(properties, started, now, wall_now);
         for property in properties {
             // 4:64 is push-only. Cached progress can belong to a prior cycle.
             if [
                 crate::commands::DRYING_PROGRESS,
                 crate::commands::DRAINAGE_STATUS,
                 CLEANING_PROGRESS,
+                TASK,
             ]
             .contains(&property.id)
                 || device_settings::requires_direct_observation(property.id)
@@ -156,13 +162,68 @@ impl Telemetry {
         }
     }
 
+    /// The robot sends its percentage in notifications only, and they do not reach every network. The cloud
+    /// keeps the last one. It belongs to the running task when the cloud received it after that task's own
+    /// status; both times are the cloud's, so the clock of this computer does not decide it.
+    fn merge_cached_progress(
+        &mut self,
+        properties: &[CachedProp],
+        started: Instant,
+        now: Instant,
+        wall_now: u64,
+    ) {
+        let cached = |id| properties.iter().find(|property| property.id == id);
+        let (Some(progress), Some(task)) = (cached(CLEANING_PROGRESS), cached(TASK)) else {
+            return;
+        };
+        let (Some(reported), Some(begun), Some(percent)) = (
+            progress.updated_ms,
+            task.updated_ms,
+            progress
+                .value
+                .as_i64()
+                .filter(|value| (0..=100).contains(value)),
+        ) else {
+            return;
+        };
+        let running = task.value.as_i64();
+        if running == Some(TaskStatus::Completed.code())
+            || running != self.status.raw.get(&TASK).and_then(RawValue::as_i64)
+        {
+            return;
+        }
+        let held = self.reported_progress();
+        // A pause and a return to work are new statuses of the same task.
+        if reported < begun && held != Some(percent) {
+            return;
+        }
+        let Some(at) = u64::try_from(reported)
+            .ok()
+            .and_then(|time| now.checked_sub(Duration::from_millis(wall_now.saturating_sub(time))))
+        else {
+            return;
+        };
+        if self.activity_changed.is_some_and(|changed| at <= changed) {
+            return;
+        }
+        let newer = self
+            .observed
+            .get(&CLEANING_PROGRESS)
+            .is_none_or(|last| *last < at);
+        if held.is_none() || newer {
+            self.status.update(CLEANING_PROGRESS, &progress.value);
+            self.observed.insert(CLEANING_PROGRESS, at);
+        }
+        self.progress_confirmed = Some(started);
+    }
+
     /// Percent of the robot's current task, which is one stage of a program.
     /// The robot sends it only when the number changes, and one percent can
     /// take minutes. Its age therefore says nothing: it holds until the task
     /// ends, or until notifications were missed long enough to have hidden a
-    /// change.
+    /// change that the cloud does not show either.
     pub fn cleaning_progress(&self) -> Option<i64> {
-        if self.is_stale(TASK) || self.notifications_missed() {
+        if self.is_stale(TASK) || self.notifications_missed() && !self.progress_confirmed() {
             return None;
         }
         self.reported_progress()
@@ -184,6 +245,11 @@ impl Telemetry {
             .is_some_and(|at| at.elapsed() >= ROBOT_MAX_AGE)
     }
 
+    fn progress_confirmed(&self) -> bool {
+        self.progress_confirmed
+            .is_some_and(|at| at.elapsed() < ROBOT_MAX_AGE)
+    }
+
     fn reported_progress(&self) -> Option<i64> {
         if !self.observed.contains_key(&CLEANING_PROGRESS) {
             return None;
@@ -199,7 +265,9 @@ impl Telemetry {
             return;
         }
         if self.notifications_missed() {
-            self.forget_progress();
+            if !self.progress_confirmed() {
+                self.forget_progress();
+            }
             self.forget_drying_progress();
         }
         self.notifications_lost = None;
@@ -208,6 +276,13 @@ impl Telemetry {
     fn forget_progress(&mut self) {
         self.observed.remove(&CLEANING_PROGRESS);
         self.status.raw.remove(&CLEANING_PROGRESS);
+        self.progress_confirmed = None;
+    }
+
+    /// The task goes on with another activity, whose percentage starts over.
+    fn change_activity(&mut self, at: Instant) {
+        self.forget_progress();
+        self.activity_changed = Some(at);
     }
 
     fn forget_drying_progress(&mut self) {
@@ -254,7 +329,7 @@ impl Telemetry {
             }
             // Wash frequency and water share this property with the mode.
             MODE if old.is_some_and(|old| old & 3 != new & 3) => {
-                self.forget_progress();
+                self.change_activity(at);
                 let before = self.reported_mode();
                 let mut next = Status::new(self.status.ctx);
                 next.update(MODE, value);
@@ -266,7 +341,7 @@ impl Telemetry {
             STATE => {
                 if let Some(activity) = crate::commands::floor_activity(new) {
                     if self.activity.is_some_and(|last| last != activity) && self.two_stage() {
-                        self.forget_progress();
+                        self.change_activity(at);
                     }
                     self.activity = Some(activity);
                 }
@@ -318,6 +393,7 @@ impl Telemetry {
             self.vacuum_finished = None;
         }
         self.activity = None;
+        self.activity_changed = None;
         self.forget_progress();
         // The counter restarts with the task; only a later drop is news.
         self.status.raw.remove(&MINUTES);
@@ -539,7 +615,8 @@ pub async fn read(robot: &Robot) -> anyhow::Result<(Status, Vec<CachedProp>)> {
     let mut cache = cache.unwrap_or_default();
     cache.retain(|property| {
         property.id != MAP_FRAMES
-            && !core.contains(&property.id)
+            // The time of the task's status dates the cached percentage.
+            && (property.id == TASK || !core.contains(&property.id))
             && ![
                 device_settings::DRYING_TIME,
                 device_settings::MOP_WASH_LEVEL,
@@ -642,6 +719,85 @@ mod tests {
         report.update(progress, &RawValue::Int(0));
         telemetry.merge(&report, Instant::now(), Some(&[progress]));
         assert_eq!(telemetry.cleaning_progress(), Some(0));
+    }
+
+    /// What the cloud keeps, with the seconds since it received each value.
+    fn cloud_cache(telemetry: &mut Telemetry, values: &[(PropId, i64, u64)]) {
+        let now = crate::timestamp();
+        let cached: Vec<_> = values
+            .iter()
+            .map(|(id, value, age)| CachedProp {
+                id: *id,
+                value: RawValue::Int(*value),
+                updated_ms: Some((now - age * 1000) as i64),
+            })
+            .collect();
+        telemetry.merge_cache(&cached, Instant::now());
+    }
+
+    const ROOMS: i64 = 3;
+
+    fn cleaning_rooms() -> Telemetry {
+        assert_eq!(TaskStatus::SegmentCleaning.code(), ROOMS);
+        let mut telemetry = Telemetry::default();
+        report(&mut telemetry, Instant::now(), &[(TASK, ROOMS)]);
+        telemetry
+    }
+
+    #[test]
+    fn a_percentage_that_reached_only_the_cloud_is_shown() {
+        let mut telemetry = cleaning_rooms();
+        cloud_cache(
+            &mut telemetry,
+            &[(TASK, ROOMS, 300), (CLEANING_PROGRESS, 12, 20)],
+        );
+        assert_eq!(telemetry.cleaning_progress(), Some(12));
+        cloud_cache(
+            &mut telemetry,
+            &[(TASK, ROOMS, 300), (CLEANING_PROGRESS, 13, 1)],
+        );
+        assert_eq!(telemetry.cleaning_progress(), Some(13));
+        // No notification arrives at all, and the cloud goes on answering.
+        telemetry.notifications_lost = Some(Instant::now() - ROBOT_MAX_AGE);
+        assert_eq!(telemetry.cleaning_progress(), Some(13));
+        telemetry.progress_confirmed = Some(Instant::now() - ROBOT_MAX_AGE);
+        assert_eq!(telemetry.cleaning_progress(), None);
+    }
+
+    #[test]
+    fn a_percentage_of_another_task_is_not_taken_from_the_cloud() {
+        const COMPLETED: i64 = 0;
+        assert_eq!(TaskStatus::Completed.code(), COMPLETED);
+        for cached in [
+            // Older than the task that runs now.
+            &[(TASK, ROOMS, 20), (CLEANING_PROGRESS, 100, 300)][..],
+            // Nothing tells to which task it belongs.
+            &[(CLEANING_PROGRESS, 40, 1)],
+            &[(TASK, 1, 300), (CLEANING_PROGRESS, 40, 1)],
+            &[(TASK, COMPLETED, 300), (CLEANING_PROGRESS, 40, 1)],
+            &[(TASK, ROOMS, 300), (CLEANING_PROGRESS, 140, 1)],
+        ] {
+            let mut telemetry = cleaning_rooms();
+            cloud_cache(&mut telemetry, cached);
+            assert_eq!(telemetry.cleaning_progress(), None, "{cached:?}");
+        }
+    }
+
+    #[test]
+    fn the_cloud_does_not_replace_a_newer_percentage_or_that_of_the_next_activity() {
+        let mut telemetry = cleaning_rooms();
+        report(&mut telemetry, Instant::now(), &[(CLEANING_PROGRESS, 50)]);
+        cloud_cache(
+            &mut telemetry,
+            &[(TASK, ROOMS, 300), (CLEANING_PROGRESS, 49, 5)],
+        );
+        assert_eq!(telemetry.cleaning_progress(), Some(50));
+        telemetry.change_activity(Instant::now());
+        cloud_cache(
+            &mut telemetry,
+            &[(TASK, ROOMS, 300), (CLEANING_PROGRESS, 100, 5)],
+        );
+        assert_eq!(telemetry.cleaning_progress(), None);
     }
 
     const DRYING: i64 = 2;

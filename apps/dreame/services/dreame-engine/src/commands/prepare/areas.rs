@@ -137,7 +137,9 @@ pub(super) async fn rooms(
     }
     Ok((
         control::clean_rooms(&map, rooms, options)?,
-        Verify::State("cleaning"),
+        Verify::Rooms {
+            order: maps::room_order(&map, rooms)?.map(Box::new),
+        },
     ))
 }
 

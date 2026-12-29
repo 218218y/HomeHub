@@ -1,6 +1,7 @@
 import { Armchair, Bath, BedDouble, DoorOpen, Laptop, Soup, Utensils } from 'lucide-react';
 import type { Bounds, MapData, Point, Pose } from '../../../../packages/api-contracts';
 import type { TextKey } from '../../../../packages/i18n';
+import { ChosenRoom } from './ChosenRoom';
 import { localizedRoom } from './roomNames';
 
 const roomIcons = [Armchair, Soup, Utensils, BedDouble, Laptop, DoorOpen, Bath];
@@ -13,8 +14,8 @@ type Props = {
   angle: number;
   place: (point: Point) => Point;
   zones: Bounds[];
-  /** Rooms in their cleaning order; none while the map is edited. */
-  order: number[];
+  /** Rooms in the order in which they were chosen; none while the map is edited. */
+  chosen: number[];
   /** While cleaning, the rooms that are not part of the job are dimmed. */
   focused?: number[];
   dock?: Pose | null;
@@ -72,14 +73,13 @@ export function MapMarks(props: Props) {
 }
 
 function RoomLabel(
-  props: Pick<Props, 'demo' | 'wide' | 'order' | 'focused' | 't'> & {
+  props: Pick<Props, 'map' | 'demo' | 'wide' | 'chosen' | 'focused' | 't'> & {
     room: MapData['rooms'][number];
     transform: string;
   },
 ) {
   const { room, wide, focused } = props;
   const Icon = roomIcons[(room.id - 1) % roomIcons.length] ?? DoorOpen;
-  const order = props.order.indexOf(room.id) + 1;
   const label = localizedRoom(room, props.demo, props.t);
   return (
     <g
@@ -97,14 +97,7 @@ function RoomLabel(
       >
         {label}
       </text>
-      {order > 0 && (
-        <g transform="translate(0 24)">
-          <circle r="8" />
-          <text y="3.5" textAnchor="middle">
-            {order}
-          </text>
-        </g>
-      )}
+      <ChosenRoom map={props.map} chosen={props.chosen} id={room.id} y={24} />
     </g>
   );
 }

@@ -892,7 +892,8 @@ fn sequence_uses_independent_passes_and_applies_settings_before_each_stage() {
         stage_settings(PlanMode::Sweep, &settings),
         vec![
             Request::Mode {
-                value: "sweep".into()
+                value: "sweep".into(),
+                thorough_route: false,
             },
             Request::Suction {
                 value: "strong".into()
@@ -903,7 +904,8 @@ fn sequence_uses_independent_passes_and_applies_settings_before_each_stage() {
         stage_settings(PlanMode::Mop, &settings),
         vec![
             Request::Mode {
-                value: "mop".into()
+                value: "mop".into(),
+                thorough_route: false,
             },
             Request::Route {
                 value: "intensive".into(),
@@ -916,7 +918,8 @@ fn sequence_uses_independent_passes_and_applies_settings_before_each_stage() {
         stage_settings(PlanMode::Mop, &Default::default()),
         vec![
             Request::Mode {
-                value: "mop".into()
+                value: "mop".into(),
+                thorough_route: false,
             },
             Request::Route {
                 value: "slow".into(),
@@ -931,7 +934,8 @@ fn sequence_uses_independent_passes_and_applies_settings_before_each_stage() {
         stage_settings(PlanMode::Sweep, &separate),
         vec![
             Request::Mode {
-                value: "sweep".into()
+                value: "sweep".into(),
+                thorough_route: false,
             },
             Request::Suction {
                 value: "strong".into()
@@ -1131,7 +1135,8 @@ fn manual_hold_allows_normal_cleaning_but_preserves_map_ownership() {
     assert_eq!(held_access(&Request::CleanStation), HeldAccess::Deny);
     assert_eq!(
         held_access(&Request::Mode {
-            value: "mop".into()
+            value: "mop".into(),
+            thorough_route: false,
         }),
         HeldAccess::Allow
     );

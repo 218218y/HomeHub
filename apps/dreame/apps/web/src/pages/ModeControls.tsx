@@ -29,7 +29,8 @@ export function ModeControls({ dashboard }: Props) {
                 disabled={plan.levelsDisabled}
                 aria-pressed={!geniusActive && snapshot.mode === value}
                 onClick={() => {
-                  if (geniusActive || snapshot.mode !== value) work.requestChange({ kind: 'mode', value });
+                  if (geniusActive || snapshot.mode !== value)
+                    work.requestChange({ kind: 'mode', value, thoroughRoute: true });
                 }}
               >
                 <Icon size={15} aria-hidden="true" />
@@ -61,7 +62,7 @@ function SavedDefaults({ dashboard }: Props) {
   async function apply() {
     if (blocked || !defaults) return;
     if (mode && (mode !== snapshot.mode || robot.geniusActive)) {
-      const receipt = await command({ kind: 'mode', value: mode });
+      const receipt = await command({ kind: 'mode', value: mode, thoroughRoute: true });
       if (receipt?.status !== 'verified' || !robotView.isCurrent()) return;
     }
     draft.applyPasses({

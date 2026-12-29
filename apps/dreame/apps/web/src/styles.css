@@ -275,6 +275,7 @@ select { color: inherit; }
 .room-label svg { stroke: currentColor; }
 .room-label circle { fill: #2b5b84; }
 .room-label circle + text { fill: white; font-size: var(--text-2xs); }
+.room-label .chosen-room svg { stroke: white; }
 .dock-marker rect { fill: #647d71; stroke: #f5fff9; stroke-width: 1.4; }
 .dock-marker path { fill: none; stroke: white; }
 .robot-marker circle:first-child { fill: #fcfffc; stroke: #41715a; stroke-width: 1.6; }

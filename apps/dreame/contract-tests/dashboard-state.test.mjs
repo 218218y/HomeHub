@@ -162,6 +162,7 @@ test('each accepted, submitted and verified command has its own text', () => {
   assert.equal(at({ kind: 'coordinatedPause' }, 'verified'), 'coordinatedControlConfirmed');
   assert.equal(at({ kind: 'editMap' }, 'verified'), 'editSaved');
   assert.equal(at({ kind: 'mode' }, 'verified'), 'verified');
+  assert.equal(at({ kind: 'rooms' }, 'roomOrderUnconfirmed'), 'roomOrderUnconfirmed');
 });
 
 test('a refusal keeps the reason of the service, or names the command that was refused', () => {
@@ -169,5 +170,6 @@ test('a refusal keeps the reason of the service, or names the command that was r
   assert.equal(refusalNotice(split, { status: 409, message: 'conflict' }), 'conflict');
   assert.equal(refusalNotice(split, { status: 400, message: 'commandError' }), 'splitRoomRejected');
   assert.equal(refusalNotice({ kind: 'zone' }, { status: 400, message: 'commandError' }), 'zoneRejected');
+  assert.equal(refusalNotice({ kind: 'resume' }, { status: 400, message: 'commandError' }), 'resumeRejected');
   assert.equal(refusalNotice({ kind: 'dock' }, { status: 400, message: 'commandError' }), 'commandError');
 });

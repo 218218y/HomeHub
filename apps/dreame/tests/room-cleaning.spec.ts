@@ -190,7 +190,7 @@ for (const waterControl of ['numeric', 'preset'] as const) {
     expect(sent).toEqual([
       { kind: 'cleanGenius', value: 'routine' },
       { kind: 'cleanGenius', value: 'deep' },
-      { kind: 'mode', value: 'both' },
+      { kind: 'mode', value: 'both', thoroughRoute: true },
     ]);
   });
 }

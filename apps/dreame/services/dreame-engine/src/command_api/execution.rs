@@ -382,7 +382,12 @@ fn record(
         if entry.dispatched == Some(false)
             || matches!(
                 entry.outcome,
-                Some(Outcome::Accepted | Outcome::Verified | Outcome::SettingsChanged)
+                Some(
+                    Outcome::Accepted
+                        | Outcome::Verified
+                        | Outcome::SettingsChanged
+                        | Outcome::RoomOrderUnconfirmed
+                )
             )
         {
             permit.mark_settled();

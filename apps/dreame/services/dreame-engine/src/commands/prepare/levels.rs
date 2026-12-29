@@ -94,6 +94,30 @@ pub(super) fn route(status: Status, value: &str, expected_mode: Option<&PlanMode
     ))
 }
 
+/// The routes from the most thorough to the quickest.
+const BY_THOROUGHNESS: [&str; 4] = ["slow", "intensive", "standard", "quick"];
+
+/// The route that a newly chosen mode starts with: the most thorough one that the robot offers when it mops.
+/// A mode without mopping keeps its route, unless the robot does not offer that route there. `None`: the
+/// robot already has it, or has no routes.
+pub(in crate::commands) fn thorough_route(status: Status) -> Option<(Command, Verify)> {
+    let route = route_options(&status)?;
+    let offered = route.options.iter().any(|(_, code)| *code == route.current);
+    if mode(&status)? == CleaningMode::Sweeping && offered {
+        return None;
+    }
+    let (key, target) = BY_THOROUGHNESS
+        .iter()
+        .find_map(|key| route.options.iter().find(|(name, _)| name == key))
+        .map(|(_, code)| (route.property_key, *code))?;
+    (target != route.current).then(|| {
+        (
+            Command::write(ROUTE, AutoSwitchSettings::encode_single(key, target)),
+            Verify::Route(key, target, status),
+        )
+    })
+}
+
 pub(super) fn suction(robot: &Robot, status: Status, value: &str) -> Prepared {
     if value == "maximum" {
         return maximum_suction(robot, status);

@@ -50,6 +50,10 @@
 
 פעולות `rooms` ו־`zone` כוללות מזהה קומה ו־`revision` מהגאומטריה המוצגת. חדרים נשלחים כמזהים מסודרים. קואורדינטות של אזור הן `[minX,minY,maxX,maxY]` במילימטרים, בצירי העולם של הרובוט. קואורדינטות התצוגה מומרות בעזרת הטרנספורמציה ההפוכה לפני השליחה.
 
+סדר החדרים: שואב ששומר סדר במפה (`cleanareaorder`) מנקה לפיו, גם אם הפקודה מונה סדר אחר. לכן `rooms` כותבת תחילה את הסדר שנבחר (6:2), קוראת אותו חזרה ואז מתחילה. החדרים שנבחרו מתחלפים רק ביניהם, ושאר החדרים נשארים במקומם. כשהסדר כבר מתאים לא נכתב דבר. סדר שהשואב לא אישר אינו מונע את הניקיון, והתשובה היא `roomOrderUnconfirmed`. במפה בלי סדר שמור השואב בוחר את הסדר בעצמו: לא נכתב דבר, `rooms[].order` חסר, והדף מסמן את החדרים שנבחרו בלי מספרים. `revision` של המפה אינו תלוי בסדר.
+
+`resume` ממשיכה רק עבודה שהשואב מדווח עליה כמושהית: ניקיון של כל הבית, חדרים או אזור (עם אימות שאותו סוג ניקיון ממשיך), חזרה לשטיפת המגבים, ריקון או עגינה. כשאין עבודה כזאת הפקודה נדחית ולא משודר דבר, כי פקודת ההתחלה הייתה פותחת ניקיון של כל הבית.
+
 בפקודת `zone` אפשר לשלוח מלבן יחיד בפורמט הוותיק `zone: [x0,y0,x1,y1]`, או `zones: [[x0,y0,x1,y1], ...]` עם 1–4 מלבנים. אין לשלוח את שני השדות יחד. המגבלה 4 היא מגבלת יישום שמרנית ולא מגבלת קושחה מאומתת. כל המלבנים נבדקים מול אותה מפה פעילה, לרבות ממדים, רצפה, גבולות וכפילויות לאחר עיגול למילימטרים. פקודה עם אזור לא תקין נדחית בשלמותה לפני שידור פקודת הניקוי. המנוע בונה פקודת אזורים אחת באמצעות `dreame_model::commands::clean_zones`; ההגדרות ומספר המעברים זהים לכל המלבנים. קבלת `verified` מאמתת מצב ניקיון, לא כיסוי פיזי של כל המלבנים. אין לפרש קבלה כהוכחה לסיום העבודה.
 
 לעדכון יש לבנות מחדש את הממשק ואת DreameBridge יחד. ממשק חדש ממשיך לשלוח `zone` יחיד בפורמט הקודם כאשר נבחר רק מלבן אחד; ריבוי אזורים דורש גשר מעודכן.
@@ -81,6 +85,8 @@
 `roomProfile` בתוך `editMap` מקבלת `roomId`, `profileRevision` ו־`values` עם `suction`, `water`, `passes` ו־`route` כשנתמך. גרסה עדכנית של המפה ושל הפרופילים נבדקת שוב לפני כתיבה. `mergeRooms` מקבלת `roomId` ו־`otherRoomId`. `splitRoom` מקבלת `roomId` וקו במילימטרים ב־`points`. השואב חייב להיות פנוי.
 
 `cleanGenius` מקבלת `off`, `routine` או `deep`. `cleanGeniusMode` מקבלת `both` או `sweepThenMop` כשהמאפיין מדווח. ניקיון חדרים או אזור דורש ש־CleanGenius יהיה כבוי.
+
+פקודת `mode` עם `thoroughRoute: true` (כך הדף שולח אותה) מוסיפה אחרי אימות המצב כתיבה של המסלול היסודי ביותר שהשואב מציע במצב ששוטף: `slow` בשטיפה ובשטיפה אחרי שאיבה, ו־`standard` בשאיבה ושטיפה יחד. בשאיבה בלבד המסלול נשמר. מסלול שלא אומת מחזיר `partial`, והמצב עצמו כבר שמור. בלי השדה המסלול אינו משתנה.
 
 פקודת `mode` שבוחרת מצב ניקיון רגיל מכבה תחילה CleanGenius אם הוא פעיל. כתיבת המצב הרגיל תלויה בקריאה חוזרת שמאשרת את הכיבוי. כשהמצב הרגיל המבוקש כבר שמור, מספיק לאמת את הכיבוי.
 
@@ -237,8 +243,9 @@
 
 ### Cleaning program and progress (2026-12-23)
 
-- `cleaningProgress` is optional/nullable, 0–100 integer from push-only 4:63. It is the progress of the current robot task, never of a whole program. Observed on `dreame.vacuum.r2253w` (4.3.6_1639): a native mop-after-vacuum program is two robot tasks. The first counts to 100 while the map holds only vacuum strokes, the robot returns and washes its pads with task status 0, and a second task restarts the count for mopping.
+- `cleaningProgress` is optional/nullable, 0–100 integer from 4:63, which the robot sends in notifications only. It is the progress of the current robot task, never of a whole program. Observed on `dreame.vacuum.r2253w` (4.3.6_1639): a native mop-after-vacuum program is two robot tasks. The first counts to 100 while the map holds only vacuum strokes, the robot returns and washes its pads with task status 0, and a second task restarts the count for mopping.
 - The robot sends 4:63 only when the number changes, so a held value is current for as long as its task runs. It is dropped when the task ends or restarts, when MQTT notifications have been lost for 90 seconds, or when the task status itself is stale.
+- Notifications do not reach every network, so the percentage that the cloud keeps is used too. It counts only when the cloud keeps the same running task status and received the percentage after it, and it never replaces a newer notification or crosses into the next activity of the task. While the cloud goes on confirming it, lost notifications do not drop the percentage. That the cloud keeps 4:63 for these robots has not been measured.
 - `cleaningTask` is optional: `{program,activity,stage,stages,stageDone,stageActivities}`. `program` is the selected mode or `shortcut`, `schedule`, `cleanGenius`, `customized`. `activity` (`sweep`, `mop`, `both`) and `stage` are null when the robot's state and the live map do not establish them; a client must then not name a stage. For a shortcut, `stages` comes from the shortcut's own definition, read once in every task of it, and `stage` from the reported mode or, where stages share a mode, from the tasks that were counted. `stageActivities` is sent for such a shortcut only: one activity for every stage, or null when the rooms of a stage differ. After the first stage ends, the program is kept for up to 300 seconds while waiting for the second task.
 - `localRun` `{stage,total,program}` describes a multi-stage run owned by the local engine. `sharedRun.program` is the optional program of a coordinated run; an older engine rejects the unknown field, and the coordinator then repeats the projection without it.
 - The whole-program percentage in the web client is an estimate that gives every stage equal weight, and is labelled so. The robot does not report one.

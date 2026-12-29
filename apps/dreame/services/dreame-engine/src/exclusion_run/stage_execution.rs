@@ -857,6 +857,7 @@ pub(super) fn stage_settings(
     use commands::Request;
     let mut requests = vec![Request::Mode {
         value: StageMode::from(mode).key().into(),
+        thorough_route: false,
     }];
     if mode == PlanMode::Sweep {
         if let Some(value) = &settings.suction {

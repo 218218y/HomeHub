@@ -533,6 +533,63 @@ pub async fn prepare_edit(
     ))
 }
 
+fn visible_order(map: &Map) -> Vec<u32> {
+    let mut order = map.cleaning_order();
+    order.retain(|id| map.rooms.get(id).is_some_and(|room| !room.hidden));
+    order
+}
+
+/// The saved order of the map in which the chosen rooms follow one another as they were chosen. They trade
+/// places among themselves only. `None`: the map already has them in this order, or the robot keeps no order.
+fn order_for(map: &Map, chosen: &[u32]) -> Option<Vec<u32>> {
+    let saved = visible_order(map);
+    if saved.is_empty()
+        || chosen.len() < 2
+        || saved
+            .iter()
+            .filter(|id| chosen.contains(id))
+            .eq(chosen.iter())
+    {
+        return None;
+    }
+    let unlisted = map
+        .rooms
+        .values()
+        .filter(|room| !room.hidden && !saved.contains(&room.id))
+        .map(|room| room.id);
+    let mut next = chosen.iter().copied();
+    saved
+        .iter()
+        .copied()
+        .chain(unlisted)
+        .map(|id| {
+            if chosen.contains(&id) {
+                next.next()
+            } else {
+                Some(id)
+            }
+        })
+        .collect()
+}
+
+/// The write that makes the robot clean the chosen rooms in the order in which they were chosen.
+/// A robot with a saved room order follows that order, whatever order a cleaning command lists. A map
+/// without one belongs to a robot that chooses the order by itself, and nothing is written to it.
+pub fn room_order(map: &Map, chosen: &[u32]) -> anyhow::Result<Option<(Command, VerifyEdit)>> {
+    let Some(order) = order_for(map, chosen) else {
+        return Ok(None);
+    };
+    let edit = Edit::CleaningOrder(order);
+    let payload = mapedit::build(map, &edit)?;
+    Ok(Some((
+        Command::Action {
+            id: ActionId::new(6, 2),
+            input: vec![payload.action_in()],
+        },
+        VerifyEdit::Applied(edit),
+    )))
+}
+
 fn edit_is_present(map: &Map, edit: &Edit) -> bool {
     let rect_matches =
         |areas: &[Rect], target: &Rect| areas.iter().any(|rect| rect.to_quad() == target.to_quad());
@@ -549,6 +606,7 @@ fn edit_is_present(map: &Map, edit: &Edit) -> bool {
                 quad == [x0, y0, x1, y1] || quad == [x1, y1, x0, y0]
             })
         }
+        Edit::CleaningOrder(order) => visible_order(map) == *order,
         _ => false,
     }
 }
@@ -613,6 +671,64 @@ mod tests {
         Trailer,
         header::{FrameType, Header, Pose},
     };
+
+    fn map_with_order(order: &serde_json::Value, hidden: &[u32]) -> Map {
+        let rooms: serde_json::Map<_, _> = (1..=4)
+            .map(|id| (id.to_string(), json!({"type": 0})))
+            .collect();
+        Map::from_frame(
+            &Frame {
+                header: Header {
+                    map_id: 1,
+                    frame_id: 0,
+                    frame_type: FrameType::I,
+                    robot: Pose::new(0, 0, 0),
+                    charger: Pose::new(0, 0, 0),
+                    grid_size: 50,
+                    width: 4,
+                    height: 1,
+                    left: 25,
+                    top: 25,
+                },
+                pixels: vec![1, 2, 3, 4],
+                aes: None,
+                trailer: Trailer::from_value(
+                    json!({"seg_inf": rooms, "cleanareaorder": order, "delsr": hidden}),
+                )
+                .unwrap(),
+            },
+            2,
+            true,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn chosen_rooms_trade_only_the_places_that_they_already_have() {
+        let map = map_with_order(&json!([{"4":1},{"2":2},{"1":3},{"3":4}]), &[]);
+        assert_eq!(order_for(&map, &[1, 4]), Some(vec![1, 2, 4, 3]));
+        assert_eq!(order_for(&map, &[3, 1, 2, 4]), Some(vec![3, 1, 2, 4]));
+        assert_eq!(order_for(&map, &[4, 1]), None);
+        assert_eq!(order_for(&map, &[1]), None);
+        // A room that the robot has not placed yet comes last, and a hidden one has no place.
+        let map = map_with_order(&json!([{"4":1},{"2":2},{"1":3}]), &[2]);
+        assert_eq!(order_for(&map, &[1, 4]), Some(vec![1, 4, 3]));
+        assert_eq!(order_for(&map, &[3, 4]), Some(vec![3, 1, 4]));
+        // A robot without a saved order is not given one.
+        assert_eq!(order_for(&map_with_order(&json!([]), &[]), &[2, 1]), None);
+    }
+
+    #[test]
+    fn the_order_of_the_rooms_is_read_back_and_is_not_a_change_of_the_map() {
+        let before = map_with_order(&json!([{"4":1},{"2":2},{"1":3},{"3":4}]), &[]);
+        let (_, VerifyEdit::Applied(edit)) = room_order(&before, &[1, 4]).unwrap().unwrap() else {
+            panic!("an order is an edit that can be read back");
+        };
+        let after = map_with_order(&json!([{"1":1},{"2":2},{"4":3},{"3":4}]), &[]);
+        assert!(!edit_is_present(&before, &edit));
+        assert!(edit_is_present(&after, &edit));
+        assert_eq!(map_revision(&before), map_revision(&after));
+    }
 
     #[test]
     fn restrictions_preserve_existing_vendor_fields_and_change_the_revision() {

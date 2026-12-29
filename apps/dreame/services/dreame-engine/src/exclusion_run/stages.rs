@@ -125,6 +125,7 @@ async fn stage(
         ExecutionPlan::Exclusion(plan) => stage_settings(exclusion_mode(mode)?, &plan.settings),
         ExecutionPlan::Regular(_) => vec![commands::Request::Mode {
             value: mode.key().into(),
+            thorough_route: false,
         }],
         ExecutionPlan::MapHold(_) => anyhow::bail!("map hold cannot change cleaning settings"),
     };
@@ -177,7 +178,9 @@ async fn stage(
     anyhow::ensure!(
         matches!(
             result,
-            commands::Outcome::Verified | commands::Outcome::Accepted
+            commands::Outcome::Verified
+                | commands::Outcome::Accepted
+                | commands::Outcome::RoomOrderUnconfirmed
         ),
         "cleaning start not confirmed"
     );

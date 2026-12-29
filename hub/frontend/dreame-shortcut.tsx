@@ -20,6 +20,7 @@ import {
   dreameShortcutActions,
   type DreameIntent,
   type DreameKind,
+  type DreameShortcutSnapshot,
 } from './dreame-shortcut-contract.mts';
 
 const label: Record<DreameKind, string> = {
@@ -41,6 +42,23 @@ const phaseLabel = {
   unknown: 'מצב לא ידוע',
 };
 const scopeLabel = { all: 'כל הבית', rooms: 'ניקיון חדרים', zone: 'ניקיון אזור' };
+
+/** The large number: how far the cleaning got, or else the battery. The first fact under it says which. */
+function shownReading({ phase, battery, cleaningProgress, cleaningTask, cleaningScope }: DreameShortcutSnapshot) {
+  const scope = cleaningScope ? [scopeLabel[cleaningScope]] : [];
+  if ((phase !== 'cleaning' && phase !== 'paused') || cleaningProgress === undefined)
+    return { name: 'סוללה', percent: battery, facts: battery === undefined ? scope : ['סוללה', ...scope] };
+  const name =
+    cleaningTask && cleaningTask.stages > 1
+      ? `התקדמות שלב ${cleaningTask.stage} מתוך ${cleaningTask.stages}`
+      : 'התקדמות';
+  return {
+    name,
+    percent: cleaningProgress,
+    facts: [name, ...scope, ...(battery === undefined ? [] : [`סוללה ${battery}%`])],
+  };
+}
+
 const unknown = 'תוצאת הפעולה אינה ידועה. בדקו את מצב השואב לפני ניסיון נוסף.';
 
 class RejectedRequest extends Error {}
@@ -175,6 +193,7 @@ export function DreameShortcut({
     return <ShortcutUnavailable frame={frame}>{message}</ShortcutUnavailable>;
   }
   const online = observation.shown === 'current' && snapshot.connection === 'online';
+  const reading = shownReading(snapshot);
   return (
     <>
       <ShortcutHeading
@@ -195,13 +214,13 @@ export function DreameShortcut({
         <ShortcutReading
           art="vacuum"
           label={phaseLabel[snapshot.phase]}
-          value={snapshot.battery ?? '—'}
-          unit={snapshot.battery === undefined ? undefined : '%'}
-          facts={snapshot.cleaningScope ? [scopeLabel[snapshot.cleaningScope]] : []}
+          value={reading.percent ?? '—'}
+          unit={reading.percent === undefined ? undefined : '%'}
+          facts={reading.facts}
           notice={notice}
         >
-          {snapshot.battery !== undefined && (
-            <meter className="shortcut-battery" min={0} max={100} value={snapshot.battery} aria-label="סוללה" />
+          {reading.percent !== undefined && (
+            <meter className="shortcut-battery" min={0} max={100} value={reading.percent} aria-label={reading.name} />
           )}
         </ShortcutReading>
         {control && snapshot.coordinationArmed && !snapshot.sharedRun && !snapshot.workActive && (

@@ -107,6 +107,9 @@ pub enum Request {
     },
     Mode {
         value: String,
+        /// Also choose the most thorough route of the new mode, so that it can be started as it is.
+        #[serde(default)]
+        thorough_route: bool,
     },
     Route {
         value: String,
@@ -211,7 +214,8 @@ impl Request {
     pub fn ttl(&self) -> Duration {
         Duration::from_secs(match self {
             Self::Stop => 32,
-            Self::Start | Self::Rooms { .. } | Self::Zone { .. } | Self::Resume => 15,
+            // Rooms may first need their order written to the map and read back.
+            Self::Start | Self::Zone { .. } | Self::Resume => 15,
             _ => 25,
         })
     }

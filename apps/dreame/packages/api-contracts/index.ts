@@ -26,6 +26,7 @@ export type Room = {
   type?: number;
   nameIndex?: number;
   center: Point;
+  /** Place in the cleaning order that the robot keeps. Absent when it chooses the order by itself. */
   order?: number;
   neighbours?: number[];
 };
@@ -533,7 +534,7 @@ export type Command =
       passes?: number;
       expectedMode?: Mode;
     } & ({ zones: Bounds[]; zone?: never } | { zone: Bounds; zones?: never }))
-  | { kind: 'mode'; value: Mode }
+  | { kind: 'mode'; value: Mode; thoroughRoute?: true }
   | { kind: 'route'; value: Route }
   | { kind: 'suction'; value: Level | 'maximum' }
   | { kind: 'water'; value: Water }
@@ -553,6 +554,7 @@ export const receiptStatuses = [
   'stopUnconfirmed',
   'runChanged',
   'partial',
+  'roomOrderUnconfirmed',
 ] as const;
 export type Receipt = { id: string; status: (typeof receiptStatuses)[number] };
 export const receiptRecordStatuses = [...receiptStatuses, 'preparing', 'pending', 'notDispatched', 'rejected'] as const;

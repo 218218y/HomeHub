@@ -2,12 +2,13 @@
 mod areas;
 mod levels;
 mod native;
+mod resume;
 mod settings;
 mod station;
 
 use super::status::{
-    ACTIVITY, CUSTOMIZED_CLEANING, GENIUS_MODE, MODE, ROUTE, STATION_READINESS, SUCTION, WATER,
-    WETNESS, active_work, free_for_work, phase,
+    ACTIVITY, AUTO_EMPTY_STATUS, CUSTOMIZED_CLEANING, GENIUS_MODE, MODE, ROUTE, STATION_READINESS,
+    SUCTION, WATER, WETNESS, active_work, free_for_work, phase,
 };
 use super::{
     Request, fresh,
@@ -20,6 +21,7 @@ use dreame_model::{Command, commands as wire};
 
 use areas::{Floor, Passes, ZoneTarget, independent_mode_guard};
 pub(crate) use areas::{MAX_CLEANING_ZONES, build_zone_command};
+pub(super) use levels::thorough_route;
 pub(super) use station::station_command;
 
 /// The commands that read what they need by themselves.
@@ -92,6 +94,7 @@ fn extra_properties<'a>(request: &Request, setting_properties: &'a [PropId]) -> 
         Water { .. } => &[MODE, ROUTE, WATER, WETNESS],
         Wetness { .. } => &[WETNESS],
         Wash | Empty => STATION_READINESS,
+        Resume => &[AUTO_EMPTY_STATUS],
         _ => &[],
     }
 }
@@ -137,14 +140,15 @@ pub(super) async fn prepare(
         "action unavailable in current phase"
     );
     match request {
-        Start | Resume => Ok((wire::start(), Verify::State("cleaning"))),
+        Start => Ok((wire::start(), Verify::State("cleaning"))),
+        Resume => resume::resume(robot, &status),
         Pause => Ok((wire::pause(), Verify::State("paused"))),
         Dock => Ok((wire::dock(), Verify::State("returning"))),
         Locate { .. } => settings::locate(&status),
         Setting { setting } => settings::write(robot, status, setting),
         CleanGenius { value } => levels::clean_genius(status, value),
         CleanGeniusMode { value } => levels::clean_genius_mode(&status, value),
-        Mode { value } => levels::cleaning_mode(robot, status, value),
+        Mode { value, .. } => levels::cleaning_mode(robot, status, value),
         Route {
             value,
             expected_mode,
