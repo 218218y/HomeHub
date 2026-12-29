@@ -73,17 +73,21 @@ function Metrics({ values }: { values: Values }) {
         ['מסנן', signs.filter, measure(values, 'filterRemaining', '%')],
       ].map(([title, sign, value]) => (
         <div key={title}>
-          <Sign path={sign!} />
-          <dd dir="ltr">{value}</dd>
-          <dt>{title}</dt>
-          {sign === signs.filter && num(filterRemaining) && (
-            <progress
-              aria-label="חיי המסנן"
-              title={num(filterDays) ? `${filterDays} ימים לפי המטהר` : undefined}
-              value={filterRemaining}
-              max={100}
-            />
-          )}
+          <dt>
+            <Sign path={sign!} />
+            {title}
+          </dt>
+          <dd dir="ltr">
+            {value}
+            {sign === signs.filter && num(filterRemaining) && (
+              <progress
+                aria-label="חיי המסנן"
+                title={num(filterDays) ? `${filterDays} ימים לפי המטהר` : undefined}
+                value={filterRemaining}
+                max={100}
+              />
+            )}
+          </dd>
         </div>
       ))}
     </dl>
