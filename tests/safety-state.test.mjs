@@ -352,6 +352,7 @@ test('every data entry a component names is classified against the storage contr
         'default-device-cloud.json',
         'command-receipts',
         'map-views',
+        'route-choices',
         'room-shortcuts',
         'living-kitchen',
         'voice-attempts',
