@@ -9,8 +9,10 @@ export type CleaningView = {
   activity?: FloorActivity;
   stage?: number;
   stages?: number;
-  /** Percent of the current stage, exactly as the robot reported it. */
+  /** Percent of the current stage, as the robot reported it or as the map shows it. */
   percent?: number;
+  /** The robot reported no percentage, and this one is the part of the floor that it covered. */
+  estimated: boolean;
   /** Every stage weighs the same here, so this is an estimate. */
   overall?: number;
   steps: Step[];
@@ -57,7 +59,9 @@ export function cleaningView(snapshot: Snapshot, coordinatedFresh: boolean): Cle
   const stage = run ? (runKnown ? run.stage + 1 : undefined) : online ? (task?.stage ?? undefined) : undefined;
   const stages = run?.total ?? (online ? task?.stages : undefined) ?? undefined;
   const program = run ? run.program : online ? task?.program : undefined;
-  const percent = done ? 100 : live ? (snapshot.cleaningProgress ?? undefined) : undefined;
+  const reported = done ? 100 : live ? (snapshot.cleaningProgress ?? undefined) : undefined;
+  const percent = reported ?? (live ? (snapshot.cleaningEstimate ?? undefined) : undefined);
+  const estimated = percent !== undefined && reported === undefined;
   const activity = live ? (task?.activity ?? undefined) : undefined;
   const staged = stage !== undefined && stages !== undefined && stages > 1;
   const pair: FloorActivity[] | undefined = program === 'sweepThenMop' && stages === 2 ? ['sweep', 'mop'] : undefined;
@@ -74,7 +78,9 @@ export function cleaningView(snapshot: Snapshot, coordinatedFresh: boolean): Cle
               ? 'cleaningStageEnding'
               : percent === undefined
                 ? 'cleaningPercentPending'
-                : undefined));
+                : estimated
+                  ? 'cleaningPercentEstimated'
+                  : undefined));
   return {
     title: program ? titles[program] : 'cleaningProgramUnknown',
     tone:
@@ -87,6 +93,7 @@ export function cleaningView(snapshot: Snapshot, coordinatedFresh: boolean): Cle
     stage,
     stages,
     percent,
+    estimated,
     activity: done ? undefined : activity,
     overall: staged && percent !== undefined ? Math.floor(((stage - 1) * 100 + percent) / stages) : undefined,
     steps: staged

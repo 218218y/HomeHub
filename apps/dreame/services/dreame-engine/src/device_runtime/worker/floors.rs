@@ -1,6 +1,7 @@
 //! The floors of the home, and the live map of the floor that the robot is on.
-use super::super::project_dock;
+use super::super::{project_dock, update_freshness};
 use super::{ScopedJob, Worker, idle};
+use crate::bridge::Live;
 use crate::fault::Intact;
 use crate::{maps, timestamp};
 use serde_json::{Value, json};
@@ -274,7 +275,11 @@ impl Worker<'_> {
         if applied {
             self.last_frame = Some(Instant::now());
         }
-        let current = self.active_id.and_then(|id| self.tracker.view(id));
+        self.room_floor = floors
+            .entries
+            .iter()
+            .find(|floor| Some(floor.id) == self.active_id)
+            .map(|floor| maps::RoomFloor::new(&floor.map));
         let (geometry, new_dock_floor) = self.geometry(floors.entries, &listing, confirmed);
         let changed_dock_context = changed_floor || new_dock_floor;
         if changed_dock_context && !changed_floor {
@@ -286,7 +291,7 @@ impl Worker<'_> {
             live.snapshot["maps"] = json!(listing);
             live.snapshot["freshness"]["geometryAt"] = json!(timestamp());
             if changed_floor || applied {
-                live.snapshot["live"] = json!(current);
+                self.show_drawing(live);
                 live.snapshot["freshness"]["progressAt"] = if applied {
                     json!(timestamp())
                 } else {
@@ -304,6 +309,16 @@ impl Worker<'_> {
                 project_dock(live, floor, at, dock);
             }
         })
+    }
+
+    /// Publishes what the live frames of the followed floor show.
+    fn show_drawing(&self, live: &mut Live) {
+        live.snapshot["live"] = json!(self.active_id.and_then(|id| self.tracker.view(id)));
+        live.covered = self
+            .room_floor
+            .as_ref()
+            .and_then(|floor| self.tracker.covered(floor, self.job_scope.as_deref()));
+        update_freshness(live);
     }
 
     /// The drawing of each floor; one that did not change is kept. Also says whether the floor of the
@@ -364,7 +379,7 @@ impl Worker<'_> {
         }
         self.app.update(self.epoch, |live| {
             if applied {
-                live.snapshot["live"] = json!(self.tracker.view(floor));
+                self.show_drawing(live);
                 live.snapshot["freshness"]["progressAt"] = json!(timestamp());
             }
             if let Some((at, dock)) = dock {
@@ -406,7 +421,7 @@ impl Worker<'_> {
         {
             self.last_frame = Some(Instant::now());
             self.app.update(self.epoch, |live| {
-                live.snapshot["live"] = json!(self.tracker.view(id));
+                self.show_drawing(live);
                 live.snapshot["freshness"]["progressAt"] = json!(timestamp());
                 if let Some(dock) = dock {
                     project_dock(live, id, Instant::now(), dock);
@@ -429,6 +444,7 @@ impl Worker<'_> {
             live.snapshot["live"] = Value::Null;
             live.snapshot["liveDock"] = Value::Null;
             live.dock_observed_at = None;
+            live.covered = None;
             live.snapshot["freshness"]["progressAt"] = Value::Null;
         });
     }

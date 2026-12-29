@@ -10,7 +10,7 @@ pub(crate) fn pose(p: WorldPose) -> Value {
     json!({ "x": p.x, "y": p.y, "angle": p.angle })
 }
 
-fn coordinates(rect: Rect) -> [f64; 4] {
+pub(super) fn coordinates(rect: Rect) -> [f64; 4] {
     [rect.x0, rect.y0, rect.x1, rect.y1]
 }
 
@@ -148,12 +148,14 @@ pub fn coverage(path: &Path) -> Coverage {
 }
 
 /// The type of the newest stroke the robot drew.
+pub(super) fn newest_mode(path: &Path) -> Option<PathMode> {
+    let strokes = path.strokes();
+    let stroke = strokes.iter().rfind(|stroke| stroke.len() >= 2)?;
+    Some(stroke[0].mode)
+}
+
 pub fn activity(path: &Path) -> Option<&'static str> {
-    let stroke = path
-        .strokes()
-        .into_iter()
-        .rfind(|stroke| stroke.len() >= 2)?;
-    Some(match stroke[0].mode {
+    Some(match newest_mode(path)? {
         PathMode::Sweep => "sweep",
         PathMode::Mop => "mop",
         PathMode::SweepAndMop => "both",

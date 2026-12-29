@@ -38,6 +38,8 @@ export type DreameShortcutSnapshot = {
   battery?: number;
   /** Percent of the current stage of the cleaning, once the robot reported it. */
   cleaningProgress?: number;
+  /** Percent of the floor that the map shows as cleaned, while the robot reported none. */
+  cleaningEstimate?: number;
   cleaningTask?: { stage: number; stages: number };
   cleaningScope?: 'all' | 'rooms' | 'zone';
   canCancel: boolean;
@@ -94,6 +96,7 @@ export function decodeDreameShortcut(id: string, payload: unknown): DreameShortc
   if (generation != null && !dreameIdentity(generation)) return invalid();
   const battery = percent(snapshot.battery);
   const cleaningProgress = percent(snapshot.cleaningProgress);
+  const cleaningEstimate = percent(snapshot.cleaningEstimate);
   const task = object(snapshot.cleaningTask) ? snapshot.cleaningTask : {};
   const { stage, stages } = task;
   const cleaningTask =
@@ -139,6 +142,7 @@ export function decodeDreameShortcut(id: string, payload: unknown): DreameShortc
     ...(typeof generation === 'string' && { runtimeGeneration: generation }),
     ...(battery !== undefined && { battery }),
     ...(cleaningProgress !== undefined && { cleaningProgress }),
+    ...(cleaningEstimate !== undefined && { cleaningEstimate }),
     ...(cleaningTask && { cleaningTask }),
     ...(cleaningScope && { cleaningScope }),
     ...(coordinationArmed && { coordinationArmed }),

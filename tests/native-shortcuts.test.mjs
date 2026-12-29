@@ -603,6 +603,8 @@ test('Dreame shortcut binds robot identity and limits controls to the observed p
     [51, 42, { stage: 1, stages: 2 }],
   );
   assert.deepEqual(decodeDreameShortcut(dreameId, { snapshot: measured }), measured);
+  const estimated = decodeDreameShortcut(dreameId, { snapshot: { ...dreameSession.snapshot, cleaningEstimate: 40 } });
+  assert.deepEqual([estimated.cleaningProgress, estimated.cleaningEstimate], [undefined, 40]);
   const silent = { ...dreameSession.snapshot, cleaningProgress: null, cleaningTask: { stage: null, stages: 2 } };
   assert.deepEqual(decodeDreameShortcut(dreameId, { snapshot: silent }), selected);
   assert.throws(() => decodeDreameShortcut(dreameId, { snapshot: { ...silent, cleaningProgress: 101 } }));

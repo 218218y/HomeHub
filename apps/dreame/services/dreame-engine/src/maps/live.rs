@@ -1,3 +1,4 @@
+use super::covered::{Cleaned, RoomFloor};
 use super::projection::{activity, coverage, path_svg, pose};
 use dreame_map::Frame;
 use dreame_map::header::{FrameType, Pose};
@@ -139,6 +140,17 @@ impl LiveMap {
             }
             _ => false,
         }
+    }
+
+    /// Percent of the floor of the running task that the drawn path covers. `None`: nothing is drawn, or the
+    /// frame does not say what the task cleans.
+    pub fn covered(&self, floor: &RoomFloor, scope: Option<&str>) -> Option<u8> {
+        let task = match scope {
+            Some("all") => Cleaned::WholeHome,
+            Some("zone") => Cleaned::Zones(&self.zones),
+            _ => Cleaned::Rooms(&self.rooms),
+        };
+        floor.covered(self.merged.path(), &task)
     }
 
     pub fn view(&self, floor: i64) -> Option<Value> {

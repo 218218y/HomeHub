@@ -280,4 +280,7 @@ test('separate passes show the verified stage of the run', async ({ page }) => {
   await expect(card.getByRole('progressbar')).toHaveCount(0);
   await expect(card.getByText('The percentage appears with the robot’s next report')).toBeVisible();
   await expect(card.locator('.cleaning-progress-stage')).toHaveText('Stage 2 of 3 · Mop');
+  await pushSnapshot(page, { ...snapshot, cleaningProgress: null, cleaningEstimate: 40 });
+  await expect(card.locator('.cleaning-ring')).toHaveText('~40%');
+  await expect(card.getByText('An estimate from the floor already covered on the map')).toBeVisible();
 });

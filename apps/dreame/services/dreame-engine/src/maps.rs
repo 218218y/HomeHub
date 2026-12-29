@@ -1,7 +1,9 @@
+mod covered;
 mod edits;
 mod live;
 mod projection;
 
+pub use covered::RoomFloor;
 pub use edits::{
     CheckEdit, MapEdit, VerifyEdit, prepare_edit, room_order, room_profiles, verify_edit,
 };

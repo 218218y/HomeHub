@@ -1077,6 +1077,7 @@ export const en: Record<keyof typeof he, string> = {
   cleaningStageEnding: 'Finishing the stage',
   cleaningNextStage: 'Waiting for the next stage',
   cleaningPercentPending: 'The percentage appears with the robot’s next report',
+  cleaningPercentEstimated: 'An estimate from the floor already covered on the map',
   cleaningProgressUnavailable: 'Waiting for a current progress report',
   nativeAliasSave: 'Save nickname',
   nativeAliasRemove: 'Remove nickname',
