@@ -8,7 +8,7 @@ from local_home.supervision import Worker, service_health
 
 from .controller import Controller
 from .group_service import Groups
-from .models import Display
+from .models import Display, Timers
 from .schedule_service import Schedules
 from .store import Store
 
@@ -36,6 +36,9 @@ class Services:
             raise HTTPException(404, "המזגן לא נמצא", NOT_DISPATCHED)
         return entry
 
+    def timers(self) -> Timers:
+        return Timers(**(self.store.get("settings", "timers") or {}))
+
     def health(self) -> Json:
         return service_health(self.store, self.workers)
 
@@ -45,6 +48,7 @@ class Services:
             "schedules": self.schedules.list(),
             "groups": self.groups.list(),
             "display": self.store.get("settings", "display") or Display().model_dump(),
+            "timers": self.timers().minutes,
             "discovery": self.controller.last_scan,
             "health": self.health(),
             "history": [item for item in self.store.receipts() if "schedule" in item],

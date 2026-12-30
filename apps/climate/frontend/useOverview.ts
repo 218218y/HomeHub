@@ -18,6 +18,7 @@ const empty: Overview = {
   schedules: [],
   groups: [],
   display: defaultDisplay,
+  timers: [],
   discovery: null,
   health: null,
   history: [],

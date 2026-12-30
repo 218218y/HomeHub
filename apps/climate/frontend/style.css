@@ -161,6 +161,8 @@ nav a:hover, nav a[aria-current] { color: var(--accent); background: var(--accen
 .schedule-link { color: var(--card-soft); text-align: start; }
 .schedule-label { min-width: 0; overflow-wrap: anywhere; }
 .detail-link:hover, .schedule-link:hover { background: var(--card-key); }
+.timer-link { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 5px; min-width: 44px; min-height: 44px; padding: 6px 9px; border: 0; border-radius: var(--radius-xl); background: transparent; color: var(--climate-ink); font-size: var(--text-sm); font-weight: var(--weight-bold); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.timer-link:not(:disabled):hover, .timer-link[data-active="true"] { background: var(--card-key); }
 .count { flex: none; color: var(--climate-ink); background: var(--card-key); padding: 0 6px; border-radius: var(--radius-sm); font-variant-numeric: tabular-nums; }
 @container (max-width: 310px) {
   .device-top { padding-inline: 10px; gap: 2px; }
@@ -222,6 +224,27 @@ nav a:hover, nav a[aria-current] { color: var(--accent); background: var(--accen
 .history-list strong[data-status="verified"] { color: var(--accent); }
 .report-note { margin: 12px 0 0; color: var(--warn); }
 .batch { margin-top: 13px; }
+.unit-timer, .unit-timer section, .unit-timer form { display: grid; gap: 12px; }
+.unit-timer { gap: 16px; }
+.unit-timer h3 { margin: 0; font-size: var(--text-lg); }
+.unit-timer-now { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 11px 14px; border-radius: var(--radius-2xl); background: var(--accent-soft); }
+.unit-timer-now > svg { flex: none; color: var(--accent); }
+.unit-timer-now > span { display: grid; flex: 1 1 130px; }
+.unit-timer-now strong { font-size: var(--text-lg); }
+.unit-timer-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.icon-text { display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 4px 8px; border: 0; border-radius: var(--radius-md); background: transparent; color: var(--muted); font-size: var(--text-md); }
+.icon-text:hover, .icon-text[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.unit-timer-times { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 118px), 1fr)); gap: 8px; }
+.unit-timer-times p { grid-column: 1 / -1; margin: 0; }
+.unit-timer-times button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 54px; padding: 6px; border: 1px solid var(--edge); border-radius: var(--radius-2xl); background: var(--raised); font-size: var(--text-lg); font-weight: var(--weight-bold); }
+.unit-timer-times button:not(:disabled):hover { border-color: var(--accent); color: var(--accent); }
+.unit-timer-length { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.unit-timer-length input { min-height: 44px; }
+.unit-timer .unit-timer-always { padding: 14px; border: 1px solid var(--edge); border-radius: var(--radius-2xl); }
+.unit-timer label.unit-timer-switch { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.unit-timer-switch input { flex: none; width: 20px; height: 20px; }
+.unit-timer-switch span { display: grid; }
+.unit-timer-always > .primary { justify-self: start; }
 dialog { padding: 21px; border: 1px solid var(--edge); border-radius: var(--radius-4xl); width: min(calc(100% - 26px), 590px); max-height: 88dvh; overflow-y: auto; background: var(--surface); color: var(--text); box-shadow: 0 20px 70px #071b1a55; }
 dialog::backdrop { background: #071b1bb0; }
 .modal-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }

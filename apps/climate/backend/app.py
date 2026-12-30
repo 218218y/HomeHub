@@ -57,6 +57,7 @@ def service_lifespan(data: Path, services: Services, *, preflight: bool) -> Life
                 workers.append(Worker("scheduler", engine.run, 5, services.controller.changed))
                 workers.append(Worker("discovery", services.controller.discovery_loop, 90, services.controller.changed))
                 workers.append(Worker("polling", services.controller.poll_loop, 45, services.controller.changed))
+                workers.append(Worker("timers", services.controller.timer_loop, 45, services.controller.changed))
             yield
         finally:
             try:

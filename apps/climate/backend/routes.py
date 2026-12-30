@@ -12,7 +12,7 @@ from local_home.refusals import NOT_DISPATCHED
 from . import lan
 from .backup_service import Backup, export_backup, restore_backup
 from .boundary import Access
-from .models import Action, DeviceDetails, Display, Group, Mac, Schedule, validate_action
+from .models import Action, DeviceDetails, Display, Group, Mac, Schedule, Timer, Timers, validate_action
 from .services import Services
 
 
@@ -88,6 +88,16 @@ def register_device_routes(app: FastAPI, services: Services) -> None:
     async def set_state(id: Mac, action: Action):
         services.device(id)
         return await services.controller.manual(id, _checked(action))
+
+    @app.patch("/api/devices/{id}/timer")
+    async def set_timer(id: Mac, timer: Timer):
+        services.device(id)
+        return await services.controller.manual_timer(id, timer.minutes)
+
+    @app.put("/api/devices/{id}/auto-off")
+    async def set_auto_off(id: Mac, timer: Timer):
+        services.save("devices", id, {**services.saved(id), "auto_off": timer.minutes})
+        return services.device(id)
 
     @app.post("/api/discovery")
     async def discover(body: dict[str, str]):
@@ -168,6 +178,11 @@ def register_settings_routes(app: FastAPI, services: Services, *, preflight: boo
         services.save("settings", "display", model.model_dump())
         return {"ok": True}
 
+    @app.put("/api/timers")
+    async def update_timers(model: Timers):
+        services.save("settings", "timers", {"minutes": sorted(set(model.minutes))})
+        return {"ok": True}
+
     @app.get("/api/diagnostics")
     async def diagnostics():
         return {
@@ -193,7 +208,13 @@ def register_settings_routes(app: FastAPI, services: Services, *, preflight: boo
     @app.get("/api/backup")
     async def backup():
         return JSONResponse(
-            export_backup(services.controller, services.schedules, services.groups, services.snapshot()["display"]),
+            export_backup(
+                services.controller,
+                services.schedules,
+                services.groups,
+                services.snapshot()["display"],
+                services.timers(),
+            ),
             headers={"Content-Disposition": 'attachment; filename="climate-backup.json"'},
         )
 

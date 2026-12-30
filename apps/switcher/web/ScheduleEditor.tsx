@@ -3,7 +3,7 @@ import { EditorHead } from '../../../shared/ui/react/device-screens.tsx';
 import { WeekdayPicker } from '../../../shared/ui/react/WeekdayPicker.tsx';
 import type { Device, Plan } from './contracts.ts';
 import { heading } from './format.ts';
-import { lengthText } from './words.ts';
+import { lengthText } from '../../../shared/ui/react/length-text.ts';
 import { Icon } from './icons.tsx';
 import { dayPresets, daysText, lengthOf, overlaps, sameDays, type Draft } from './schedule-plan.ts';
 import { ScheduleWeek } from './ScheduleWeek.tsx';

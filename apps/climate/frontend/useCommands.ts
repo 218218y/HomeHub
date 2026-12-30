@@ -25,7 +25,9 @@ export function useCommands({
   const [commandWarnings, setCommandWarnings] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [report, setReport] = useState<Report | null>(null);
   const pendingIds = useRef(new Set<string>());
-  async function command(id: string, action: Action) {
+  const command = (id: string, action: Action) => send(id, 'state', action);
+  const setTimer = (id: string, minutes: number) => send(id, 'timer', { minutes });
+  async function send(id: string, subject: 'state' | 'timer', body: Record<string, number>) {
     if (pendingIds.current.has(id)) return;
     pendingIds.current.add(id);
     setPending([...pendingIds.current]);
@@ -33,7 +35,7 @@ export function useCommands({
     // Keep an unresolved command warning while a new command is in flight.
     // A verified result can resolve only the warning belonging to this device.
     try {
-      const result = await api(`/devices/${id}/state`, decodeResult(id), 'PATCH', action);
+      const result = await api(`/devices/${id}/${subject}`, decodeResult(id), 'PATCH', body);
       if (result.status === 'verified') {
         setCommandWarnings(previous => updateCommandWarning(previous, id));
         setMessage(status.verified);
@@ -41,7 +43,7 @@ export function useCommands({
         setCommandWarnings(previous => updateCommandWarning(previous, id, status[result.status] || 'הפקודה לא הושלמה'));
       }
       // Another temperature step needs the setpoint from readback, even if the socket update is delayed.
-      if (action.temperature !== undefined) await refresh().catch(fail);
+      if (body.temperature !== undefined) await refresh().catch(fail);
     } catch (error) {
       const warning = refusedRequest(error) ? (error as Error).message : unknownCommand;
       setCommandWarnings(previous => updateCommandWarning(previous, id, warning));
@@ -100,5 +102,14 @@ export function useCommands({
   function dismissWarning(id: string, warning: string) {
     setCommandWarnings(previous => (previous.get(id) === warning ? updateCommandWarning(previous, id) : previous));
   }
-  return { pending, commandWarnings, dismissWarning, report, closeReport: () => setReport(null), command, execute };
+  return {
+    pending,
+    commandWarnings,
+    dismissWarning,
+    report,
+    closeReport: () => setReport(null),
+    command,
+    setTimer,
+    execute,
+  };
 }

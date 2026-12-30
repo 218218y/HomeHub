@@ -254,6 +254,150 @@ class Execution(unittest.IsolatedAsyncioTestCase):
                 fake.write.assert_awaited_once_with({"AutoClean": 1})
 
 
+class FakeUnit:
+    """An air conditioner that keeps what is written to it."""
+
+    version = 2
+
+    def __init__(self, **fields):
+        self.fields = {"Pow": 0, "Mod": 1, "SetTem": 24, **fields}
+        self.writes = []
+        self.accepts = True
+
+    async def read(self):
+        return dict(self.fields)
+
+    async def write(self, desired):
+        self.writes.append(desired)
+        if self.accepts:
+            self.fields.update(desired)
+
+
+class UnitTimerTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.store = Store(Path(directory) / "store.db")
+        self.addCleanup(self.store.db.close)
+        self.unit = FakeUnit()
+        self.enterContext(patch.object(lan.Session, "connect", AsyncMock(side_effect=lambda *_: self.unit)))
+        self.controller = Controller(self.store)
+        self.save({"name": "סלון", "area": "", "favorite": False, "ip": "192.168.1.20", "version": 2, "firmware": ""})
+
+    def save(self, patch):
+        with self.store.transaction():
+            self.store.put("devices", DEVICE, {**(self.store.get("devices", DEVICE) or {}), **patch})
+
+    async def seen(self, **fields):
+        """The unit changed by itself or from its remote, and the service read it."""
+        self.unit.fields.update(fields)
+        self.controller.poll_after[DEVICE] = 0
+        await self.controller.poll(DEVICE)
+
+    def off_at(self):
+        return self.controller.device(DEVICE)["off_at"]
+
+    def minutes_left(self):
+        return round((self.off_at() - time()) / 60)
+
+    async def test_a_timer_turns_on_a_unit_that_is_off_and_ends_its_run(self):
+        result = await self.controller.manual_timer(DEVICE, 45)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(self.unit.writes, [{"Pow": 1}])
+        self.assertEqual(self.minutes_left(), 45)
+        self.assertEqual(self.store.receipts()[0]["action"], {"timer": 45})
+        # A restart does not forget it.
+        self.controller = Controller(self.store)
+        self.save({"off_at": time() - 1})
+        await self.controller.end_run(DEVICE, self.off_at())
+        self.assertEqual(self.unit.fields["Pow"], 0)
+        self.assertIsNone(self.off_at())
+        receipt = max(self.store.receipts(), key=lambda kept: kept["time"])
+        self.assertEqual((receipt["name"], receipt["status"]), ("טיימר כיבוי", "verified"))
+
+    async def test_only_a_timer_whose_time_came_turns_off_its_unit(self):
+        self.unit.fields["Pow"] = 1
+        self.assertEqual(await self.controller.set_timer(DEVICE, 30), "verified")
+        with patch.object(self.controller, "end_run", AsyncMock()) as end:
+
+            async def turns(count):
+                left = iter(range(count))
+
+                async def pause(_):
+                    if next(left, None) is None:
+                        raise asyncio.CancelledError
+
+                with patch("backend.controller.asyncio.sleep", pause), self.assertRaises(asyncio.CancelledError):
+                    await self.controller.timer_loop()
+
+            await turns(2)
+            end.assert_not_awaited()
+            self.save({"off_at": time() - 1})
+            await turns(0)
+            end.assert_awaited_once()
+            self.save({"hidden": True})
+            await turns(0)
+            end.assert_awaited_once()
+
+    async def test_a_canceled_timer_leaves_its_unit_on(self):
+        self.unit.fields["Pow"] = 1
+        await self.controller.set_timer(DEVICE, 30)
+        planned = self.off_at()
+        self.assertEqual(await self.controller.set_timer(DEVICE, 0), "verified")
+        await self.controller.end_run(DEVICE, planned)
+        self.assertEqual(self.unit.writes, [])
+
+    async def test_a_unit_that_was_turned_off_and_on_again_is_not_ended_by_the_old_timer(self):
+        self.unit.fields["Pow"] = 1
+        await self.controller.set_timer(DEVICE, 30)
+        planned = self.off_at()
+        await self.seen(Pow=0)
+        self.assertIsNone(self.off_at())
+        await self.seen(Pow=1)
+        await self.controller.end_run(DEVICE, planned)
+        self.assertEqual(self.unit.writes, [])
+
+    async def test_a_unit_that_does_not_answer_gets_no_timer(self):
+        with patch.object(FakeUnit, "read", AsyncMock(side_effect=TimeoutError)):
+            self.assertEqual(await self.controller.set_timer(DEVICE, 30), "offline")
+        self.assertIsNone(self.off_at())
+
+    async def test_every_turn_on_gets_the_kept_time_whoever_turned_it_on(self):
+        self.save({"auto_off": 60})
+        await self.seen()
+        self.assertIsNone(self.off_at())
+        await self.seen(Pow=1)
+        self.assertEqual(self.minutes_left(), 60)
+        # Whoever cancels it or chooses another time is not overruled by a later reading.
+        await self.controller.set_timer(DEVICE, 0)
+        await self.seen(SetTem=22)
+        self.assertIsNone(self.off_at())
+        await self.controller.set_timer(DEVICE, 20)
+        await self.seen(SetTem=23)
+        self.assertEqual(self.minutes_left(), 20)
+        # The next run starts again with the kept time, also from the page itself.
+        await self.seen(Pow=0)
+        await self.controller.command(DEVICE, {"power": 1})
+        self.assertEqual(self.minutes_left(), 60)
+
+    async def test_a_refused_turn_off_is_tried_again_and_told_after_an_hour(self):
+        self.unit.fields["Pow"] = 1
+        await self.controller.set_timer(DEVICE, 30)
+        self.unit.accepts = False
+        self.save({"off_at": time() - 60})
+        await self.controller.end_run(DEVICE, self.off_at())
+        self.assertIsNotNone(self.off_at())
+        self.assertGreater(self.controller.timer_after[DEVICE], 0)
+        self.assertFalse(self.controller.device(DEVICE)["timer_failed"])
+        self.save({"off_at": time() - 61 * 60})
+        with self.assertLogs("backend.controller", "WARNING"):
+            await self.controller.end_run(DEVICE, self.off_at())
+        self.assertIsNone(self.off_at())
+        self.assertTrue(self.controller.device(DEVICE)["timer_failed"])
+        # The next time the unit is off, the warning has nothing more to tell.
+        await self.seen(Pow=0)
+        self.assertFalse(self.controller.device(DEVICE)["timer_failed"])
+
+
 class ApiTests(unittest.TestCase):
     def test_no_page_may_frame_the_application(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict("os.environ", {"HOMEHUB_HOME_PORT": "38888"}):
@@ -452,6 +596,17 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(client.post("/api/backup", json=backup, headers=HEADERS).status_code, 200)
                 self.assertEqual(client.get("/api/schedules").json()[0]["source"], "local")
                 self.assertTrue(client.get("/api/backup").json()["schedules"])
+                timers = {"minutes": [90, 20, 20]}
+                self.assertEqual(client.put("/api/timers", json=timers, headers=HEADERS).status_code, 200)
+                self.assertEqual(client.get("/api/overview").json()["timers"], [20, 90])
+                kept = client.get("/api/backup").json()
+                kept["devices"][DEVICE]["auto_off"] = 60
+                self.assertEqual(client.post("/api/backup", json=kept, headers=HEADERS).status_code, 200)
+                self.assertEqual(client.get("/api/backup").json(), kept)
+                always = client.put(f"/api/devices/{DEVICE}/auto-off", json={"minutes": 30}, headers=HEADERS)
+                self.assertEqual((always.json()["auto_off"], always.json()["off_at"]), (30, None))
+                late = client.patch(f"/api/devices/{DEVICE}/timer", json={"minutes": 1441}, headers=HEADERS)
+                self.assertEqual(late.status_code, 422)
                 with client.websocket_connect("ws://127.0.0.1:38733/api/events", headers=HEADERS) as websocket:
                     self.assertEqual(websocket.receive_json()["schedules"][0]["name"], "משרד")
                 conflict = rule(action={"power": 0})

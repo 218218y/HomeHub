@@ -104,6 +104,9 @@ const climateDevice: Item = {
     display: 1,
     energy: 0,
   },
+  auto_off: 0,
+  off_at: null,
+  timer_failed: false,
 };
 const phaseAfter = { start: 'cleaning', pause: 'paused', resume: 'cleaning', dock: 'docked', stop: 'idle' } as const;
 export const dreameShortcutFixtureId = '00000000-0000-4000-8000-000000000001';
@@ -179,6 +182,7 @@ export function createFixtures(
     schedules: [] as Item[],
     groups: [] as Item[],
     display: { theme: 'system', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
+    timers: [30, 45, 60, 120],
     discovery: null,
     health: { running: true, components: {} },
     history: [],
@@ -395,12 +399,26 @@ export function createFixtures(
       Object.assign(climate.display, body);
       return reply(climate.display);
     }
+    if (p[0] === 'timers' && method === 'PUT') {
+      climate.timers = (body.minutes as number[]).toSorted((a, b) => a - b);
+      return reply({});
+    }
     if (p[0] === 'devices' && p[1] === climateDevice.id) {
       const d = climate.devices[0];
       if (!d) return missing();
       if (p[2] === 'state' && method === 'PATCH') {
         Object.assign(d.state, body);
         return reply({ device: d.id, ...success() });
+      }
+      if (p[2] === 'timer' && method === 'PATCH') {
+        const minutes = Number(body.minutes);
+        if (minutes) Object.assign(d.state, { power: 1 });
+        d.off_at = minutes ? now() + minutes * 60 : null;
+        return reply({ device: d.id, ...success() });
+      }
+      if (p[2] === 'auto-off' && method === 'PUT') {
+        d.auto_off = body.minutes;
+        return reply(d);
       }
       if (p.length === 2 && method === 'PATCH') {
         for (const key of ['name', 'area', 'favorite']) if (Object.hasOwn(body, key)) d[key] = body[key];

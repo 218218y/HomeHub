@@ -61,6 +61,7 @@ export function Devices({
   powerAll,
   open,
   showSchedules,
+  openTimer,
   addByAddress,
 }: {
   data: Overview;
@@ -75,6 +76,7 @@ export function Devices({
   powerAll: (power: number) => void;
   open: (id: string) => void;
   showSchedules: (id: string) => void;
+  openTimer: (id: string) => void;
   addByAddress: () => void;
 }) {
   const [proposedOrder, setProposedOrder] = useState<string[]>();
@@ -206,6 +208,7 @@ export function Devices({
               }
               show={() => open(d.id)}
               showSchedules={() => showSchedules(d.id)}
+              openTimer={() => openTimer(d.id)}
               scheduling={data.schedules.filter(s => s.devices.includes(d.id))}
               move={
                 connected && visible.length > 1

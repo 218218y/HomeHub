@@ -173,6 +173,9 @@ const routes = {
     ],
     control: [
       'PATCH /api/devices/{id}/state',
+      'PATCH /api/devices/{id}/timer',
+      'PUT /api/devices/{id}/auto-off',
+      'PUT /api/timers',
       'POST /api/power',
       'POST /api/groups/{id}/execute',
       'POST /api/schedules',

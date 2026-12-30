@@ -3,7 +3,8 @@ import { DeviceDialog } from '../../../shared/ui/react/device-ui.tsx';
 import { decode, num, object } from '../../../shared/ui/react/device-client.ts';
 import { api, type Device } from './contracts.ts';
 import { heading } from './format.ts';
-import { lengthText, wattsText } from './words.ts';
+import { lengthText } from '../../../shared/ui/react/length-text.ts';
+import { wattsText } from './words.ts';
 
 type Period = 'day' | 'week';
 type Bar = { at: number; kwh: number | null; seconds: number; peak: number | null };

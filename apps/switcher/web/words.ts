@@ -1,15 +1,8 @@
 // Quantities as they are said in the house. No browser globals.
+import { lengthText } from '../../../shared/ui/react/length-text.ts';
+
 const watts = new Intl.NumberFormat('en-US');
 export const wattsText = (value: number) => watts.format(value) + ' W';
-
-/** A length of time as it is said: 45 minutes, an hour, an hour and a half, 2 hours and 15 minutes. */
-export function lengthText(minutes: number) {
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  if (!hours) return rest + ' דק׳';
-  const whole = hours === 1 ? 'שעה' : hours === 2 ? 'שעתיים' : hours + ' שעות';
-  return whole + (rest === 30 ? ' וחצי' : rest ? ` ו־${rest} דק׳` : '');
-}
 
 /** What is left of a timer that the device reports as hours, minutes and seconds, or nothing. */
 export function remainingText(clock: string | null) {

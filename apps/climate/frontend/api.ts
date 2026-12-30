@@ -24,6 +24,12 @@ export type Device = {
   firmware: string;
   last_seen: number | null;
   capabilities: string[];
+  /** When the service turns it off, or null when no timer runs. */
+  off_at: number | null;
+  /** The last timer did not turn it off. */
+  timer_failed: boolean;
+  /** Minutes until it is turned off, each time it is turned on. Zero is never. */
+  auto_off: number;
   state: Record<string, number | string | boolean | undefined>;
 };
 export type Rule = {
@@ -66,6 +72,8 @@ export type Overview = {
   schedules: Schedule[];
   groups: Group[];
   display: Display;
+  /** The lengths, in minutes, that the timer offers in one press. */
+  timers: number[];
   discovery: { count: number; time: number } | null;
   health: Health | null;
   history: Receipt[];
@@ -110,6 +118,9 @@ const device = (x: unknown): x is Device =>
   str(x.firmware) &&
   nullable(x.last_seen, num) &&
   array(x.capabilities, str) &&
+  (x.off_at === null || num(x.off_at)) &&
+  bool(x.timer_failed) &&
+  num(x.auto_off) &&
   object(x.state) &&
   Object.values(x.state).every(reading);
 const schedule = (x: unknown): x is Schedule =>
@@ -171,6 +182,7 @@ export const decodeOverview = (x: unknown): Overview =>
       array(x.schedules, schedule) &&
       array(x.groups, group) &&
       display(x.display) &&
+      array(x.timers, num) &&
       array(x.history, receipt) &&
       nullable(x.health, health) &&
       (x.discovery === null || (object(x.discovery) && num(x.discovery.count) && num(x.discovery.time))),

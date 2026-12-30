@@ -22,6 +22,9 @@ test('Manual command warnings resolve independently of other devices', () => {
   assert.equal(updateCommandWarning(resolved, 'bedroom').size, 0);
 });
 
+/** What the service reports about a unit that no timer turns off. */
+const withoutTimer = { auto_off: 0, off_at: null, timer_failed: false };
+
 const web = fileURLToPath(new URL('../dist/web/', import.meta.url));
 
 test(
@@ -41,6 +44,7 @@ test(
       version: 1,
       firmware: 'fixture',
       last_seen: 1700000000,
+      ...withoutTimer,
       capabilities: ['power', 'mode', 'temperature', 'fan', 'vertical', 'horizontal', 'sleep', 'quiet'],
       state: { power: 0, mode: 1, temperature: 23 },
     };
@@ -49,6 +53,7 @@ test(
       schedules: [],
       groups: [],
       history: [],
+      timers: [30, 45, 60, 120],
       discovery: null,
       health: null,
       display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
@@ -129,6 +134,7 @@ test('Every remote device keeps its own climate display', { timeout: 30_000 }, a
     version: 1,
     firmware: 'fixture',
     last_seen: 1700000000,
+    ...withoutTimer,
     capabilities: ['power', 'mode', 'temperature', 'fan'],
     state: { power: 0, mode: 1, temperature: 23 },
   };
@@ -137,6 +143,7 @@ test('Every remote device keeps its own climate display', { timeout: 30_000 }, a
     schedules: [],
     groups: [],
     history: [],
+    timers: [30, 45, 60, 120],
     discovery: null,
     health: null,
     display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
@@ -229,6 +236,7 @@ test('Climate cards show live operating states and step the reported setpoint', 
     version: 1,
     firmware: 'fixture',
     last_seen: 1700000000,
+    ...withoutTimer,
     capabilities: ['power', 'mode', 'temperature'],
     state,
     ...options,
@@ -300,6 +308,7 @@ test('Climate cards show live operating states and step the reported setpoint', 
     discovery: null,
     health: null,
     history: [],
+    timers: [30, 45, 60, 120],
   };
   // Hold both initial data paths to expose the loading-to-inventory transition.
   const initialInventory = Promise.withResolvers();
@@ -806,6 +815,7 @@ test(
       discovery: null,
       health: null,
       history: [],
+      timers: [30, 45, 60, 120],
       display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
       groups: [{ id: 'evening', name: 'ערב', actions: { '000000000001': { power: 1 } }, revision: 'shown' }],
     };
@@ -875,6 +885,7 @@ test(
           version: 1,
           firmware: 'fixture',
           last_seen: 1700000000,
+          ...withoutTimer,
           capabilities: ['power'],
           state: { power: 1 },
         },
@@ -884,6 +895,7 @@ test(
       discovery: null,
       health: null,
       history: [],
+      timers: [30, 45, 60, 120],
       display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
     };
     const writes = [];
@@ -938,6 +950,7 @@ test('Climate never offers to resend a command whose result is unknown', { timeo
     version: 1,
     firmware: 'fixture',
     last_seen: 1700000000,
+    ...withoutTimer,
     capabilities: ['power'],
     state: { power: 0 },
   }));
@@ -948,6 +961,7 @@ test('Climate never offers to resend a command whose result is unknown', { timeo
     discovery: null,
     health: null,
     history: [],
+    timers: [30, 45, 60, 120],
     display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
     groups: [{ id: 'evening', name: 'ערב', actions, revision: 'shown' }],
   };
@@ -1045,6 +1059,7 @@ test('The target is pulled along the arc of a card and of the full control, with
       version: 1,
       firmware: 'fixture',
       last_seen: 1700000000,
+      ...withoutTimer,
       capabilities: ['power', 'mode', 'temperature'],
       state: { power: 1, mode: 1, temperature: 22 },
     }));
@@ -1053,6 +1068,7 @@ test('The target is pulled along the arc of a card and of the full control, with
       schedules: [],
       groups: [],
       history: [],
+      timers: [30, 45, 60, 120],
       discovery: null,
       health: null,
       display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
@@ -1170,4 +1186,120 @@ test('The target is pulled along the arc of a card and of the full control, with
     assert.match(await target(first), /^18/);
     assert.equal(writes.length, 1);
   });
+});
+
+test('A unit gets its timer in one press, keeps shortcuts, and can end every run', async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH).href);
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const unit = (id, name, state, options) => ({
+    ...{ id, name, area: 'קומה ראשונה', favorite: false, online: true, ip: '192.168.1.2', version: 1 },
+    ...{ firmware: 'fixture', last_seen: 1700000000, capabilities: ['power', 'mode', 'temperature'], state },
+    ...{ ...withoutTimer, ...options },
+  });
+  const salon = unit('000000000001', 'סלון', { power: 0, mode: 1, temperature: 23 });
+  const kitchen = unit('000000000002', 'מטבח', { power: 1, mode: 1, temperature: 23 });
+  const overview = {
+    ...{
+      devices: [salon, kitchen],
+      schedules: [],
+      groups: [],
+      history: [],
+      timers: [30, 45],
+      discovery: null,
+      health: null,
+    },
+    display: { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null },
+  };
+  const writes = [];
+  let events;
+  await page.route('http://climate.test/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/overview') return route.fulfill({ json: overview });
+    if (!path.startsWith('/api/')) return route.fulfill({ path: join(web, path === '/' ? 'index.html' : path) });
+    const body = request.postDataJSON();
+    writes.push([request.method(), path, body]);
+    if (path === '/api/timers') overview.timers = body.minutes.toSorted((a, b) => a - b);
+    if (path.endsWith('/auto-off')) salon.auto_off = body.minutes;
+    if (path.endsWith('/timer')) {
+      if (body.minutes) salon.state.power = 1;
+      salon.off_at = body.minutes ? Date.now() / 1000 + body.minutes * 60 : null;
+    }
+    events.send(JSON.stringify(overview));
+    return route.fulfill({ json: path.endsWith('/timer') ? { device: salon.id, status: 'verified' } : {} });
+  });
+  await page.routeWebSocket('**/api/events', socket => {
+    events = socket;
+    socket.send(JSON.stringify(overview));
+  });
+  await page.goto('http://climate.test/');
+  const button = page.getByRole('button', { name: /סלון$/ }).and(page.locator('.timer-link'));
+  await button.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('heading', { name: 'הפעלה, וכיבוי אחרי' }).waitFor();
+
+  // A length of its own is started, and can be kept for the next time.
+  await dialog.getByLabel('שעות', { exact: true }).first().fill('1');
+  await dialog.getByLabel('דקות', { exact: true }).first().fill('15');
+  await dialog.getByRole('button', { name: 'שמירה כקיצור' }).click();
+  await dialog.getByRole('button', { name: 'שעה ו־15 דק׳' }).waitFor();
+  assert.deepEqual(writes, [['PUT', '/api/timers', { minutes: [30, 45, 75] }]]);
+  await dialog.getByRole('button', { name: 'עריכת הזמנים' }).click();
+  await dialog.getByRole('button', { name: 'הסרת 30 דק׳' }).click();
+  await dialog.getByRole('button', { name: 'הסרת 30 דק׳' }).waitFor({ state: 'detached' });
+  await dialog.getByRole('button', { name: 'סיום עריכה' }).click();
+  assert.deepEqual(writes.at(-1), ['PUT', '/api/timers', { minutes: [45, 75] }]);
+
+  // The end after every turn on is a setting, and starts nothing now.
+  await dialog.getByRole('checkbox').check();
+  await dialog.getByRole('button', { name: 'שמירה', exact: true }).click();
+  await dialog.getByText('כרגע: שעה אחרי כל הדלקה').waitFor();
+  assert.deepEqual(writes.at(-1), ['PUT', `/api/devices/${salon.id}/auto-off`, { minutes: 60 }]);
+  assert.equal(salon.state.power, 0);
+  const directory = process.env.HOMEHUB_TIMER_SCREENSHOTS;
+  if (directory) await page.screenshot({ path: join(directory, 'timer-off.png') });
+
+  // One press starts, and the card tells what is left.
+  await dialog.getByRole('button', { name: '45 דק׳' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(writes.at(-1), ['PATCH', `/api/devices/${salon.id}/timer`, { minutes: 45 }]);
+  await button.getByText('45 דק׳').waitFor();
+  assert.equal(await button.getAttribute('aria-label'), 'כיבוי בעוד 45 דק׳ · סלון');
+  await page.waitForFunction(() => !document.querySelector('.timer-link').disabled);
+  if (directory) {
+    for (const [width, height] of [
+      [390, 844],
+      [1200, 800],
+    ])
+      for (const theme of ['light', 'dark']) {
+        await page.setViewportSize({ width, height });
+        await page.evaluate(theme => (document.documentElement.dataset.theme = theme), theme);
+        await page.screenshot({ path: join(directory, `cards-${width}-${theme}.png`) });
+        await button.click();
+        await page.screenshot({ path: join(directory, `timer-${width}-${theme}.png`) });
+        await dialog.getByRole('button', { name: 'סגירה' }).click();
+      }
+    await page.setViewportSize({ width: 390, height: 844 });
+  }
+  // The page counts without a message from the service.
+  salon.off_at = Date.now() / 1000 + 44 * 60 + 2;
+  events.send(JSON.stringify(overview));
+  await button.getByText('45 דק׳').waitFor();
+  await button.getByText('44 דק׳').waitFor({ timeout: 9000 });
+  salon.timer_failed = true;
+  events.send(JSON.stringify(overview));
+  await button.click();
+  await dialog.getByText('ייכבה בעוד 44 דק׳').waitFor();
+  await dialog.getByRole('alert').waitFor();
+  assert.equal(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  await dialog.getByRole('button', { name: 'ביטול הטיימר' }).click();
+  await page.getByRole('button', { name: 'טיימר כיבוי · סלון' }).waitFor();
+  assert.deepEqual(writes.at(-1)[2], { minutes: 0 });
+  assert.equal(salon.state.power, 1, 'a cancelled timer leaves the unit on');
+  assert.deepEqual(errors, []);
 });

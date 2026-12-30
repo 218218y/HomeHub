@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from time import monotonic, time
 from uuid import uuid4
 
@@ -14,6 +14,10 @@ from .store import Store
 
 LOG = logging.getLogger(__name__)
 CLEAN_CONFIRM_DELAY = 3
+# A timer that found its unit unreachable, or the computer asleep, still ends the run within this time.
+# Later than that the run may be a new one, so the page tells that the timer did not end it.
+TIMER_PATIENCE = 60 * 60
+TIMER_RETRY = 20
 
 
 class Controller:
@@ -25,6 +29,7 @@ class Controller:
         self.generations: dict[str, int] = {}
         self.last_override: dict[str, float] = {}
         self.poll_after: dict[str, float] = {}
+        self.timer_after: dict[str, float] = {}
         self.failures: defaultdict[str, int] = defaultdict(int)
         self.events: set[asyncio.Event] = set()
         self.io = asyncio.Semaphore(12)
@@ -47,6 +52,9 @@ class Controller:
         state: Json = live["state"] if "state" in live else last
         return {
             "id": id,
+            "auto_off": 0,
+            "off_at": None,
+            "timer_failed": False,
             **entry,
             "online": False,
             "state": state,
@@ -121,8 +129,14 @@ class Controller:
         if saved is None:
             raise ValueError("המזגן אינו רשום")
         if state != saved.get("last_state") or last_seen - (saved.get("last_seen") or 0) >= 60:
+            entry = {**saved, "last_seen": last_seen, "last_state": state}
+            if state["power"] != 1:
+                entry |= {"off_at": None, "timer_failed": False}
+            elif saved.get("auto_off") and saved.get("last_state", {}).get("power") == 0:
+                # Kept with the reading, so that a restart does not forget a unit that was just turned on.
+                entry["off_at"] = last_seen + saved["auto_off"] * 60
             with self.store.transaction():
-                self.store.put("devices", id, {**saved, "last_seen": last_seen, "last_state": state})
+                self.store.put("devices", id, entry)
         previous_state = prior.get("state") or saved.get("last_state") or {}
         if external and any(
             key in state and key in previous_state and state[key] != previous_state[key]
@@ -168,6 +182,96 @@ class Controller:
             beat()
             await asyncio.sleep(25 if any(d["online"] is False for d in self.devices()) else 45)
 
+    async def connected_locked(self, id: str, *, fresh: bool, external: bool) -> bool:
+        """Whether the unit answers now. Reads it when asked to, or when it was not reachable before."""
+        try:
+            if fresh or not self.sessions.get(id) or not self.current.get(id, {}).get("online"):
+                await self.read_locked(id, external=external)
+        except lan.ERRORS:
+            self.offline(id)
+            return False
+        return True
+
+    async def write_locked(self, id: str, fields: Json) -> CommandAttempt:
+        attempt = CommandAttempt()
+        try:
+            await attempt.send(lambda: self.sessions[id].write(fields))
+        except lan.ERRORS:
+            # A lost acknowledgement does not establish whether the write reached the device.
+            pass
+        return attempt
+
+    def keep_timer(self, id: str, off_at: float | None, *, failed: bool = False) -> None:
+        with self.store.transaction():
+            self.store.put(
+                "devices", id, {**(self.store.get("devices", id) or {}), "off_at": off_at, "timer_failed": failed}
+            )
+        self.changed()
+
+    async def set_timer(self, id: str, minutes: int) -> str:
+        """Ends the present run after these minutes, and first turns on a unit that is off. Zero cancels the timer."""
+        if not self.device(id):
+            return "unsupported"
+        result = "verified"
+        if minutes:
+            async with self.locks[id], self.io:
+                if not await self.connected_locked(id, fresh=True, external=True):
+                    return "offline"
+                running = self.current[id]["state"]["power"] == 1
+            if not running:
+                result = await self.command(id, {"power": 1})
+                if result in ("canceled", "unsupported", "offline"):
+                    return result
+        # After an unknown result the timer is kept too: a reading of a unit that stayed off removes it.
+        self.keep_timer(id, time() + minutes * 60 if minutes else None)
+        return result
+
+    async def timer_loop(self, beat: Callable[[], None] = no_beat) -> None:
+        while True:
+            now, clock = time(), monotonic()
+            await asyncio.gather(
+                *(
+                    self.end_run(id, entry["off_at"])
+                    for id, entry in self.store.all("devices").items()
+                    if not entry.get("hidden")
+                    and (entry.get("off_at") or now + 1) <= now
+                    and self.timer_after.get(id, 0) <= clock
+                )
+            )
+            beat()
+            await asyncio.sleep(1)
+
+    async def end_run(self, id: str, off_at: float) -> None:
+        """Turns off a unit whose time has come, unless it was turned off or its timer was changed meanwhile."""
+
+        def due() -> bool:
+            return (self.store.get("devices", id) or {}).get("off_at") == off_at
+
+        result = await self.command(id, {"power": 0}, due)
+        if result != "verified":
+            if not due():
+                return
+            if time() - off_at < TIMER_PATIENCE:
+                self.timer_after[id] = monotonic() + TIMER_RETRY
+                return
+            LOG.warning("A timer did not turn off its unit")
+            self.keep_timer(id, None, failed=True)
+        self.timer_after.pop(id, None)
+        receipt = str(uuid4())
+        with self.store.transaction():
+            self.store.record(
+                receipt,
+                {
+                    "id": receipt,
+                    "device": id,
+                    "time": time(),
+                    "action": {"power": 0},
+                    "name": "טיימר כיבוי",
+                    "status": result,
+                },
+            )
+        self.changed()
+
     async def command(
         self, id: str, action: Action, guard: Guard | None = None, *, report: Report | None = None
     ) -> str:
@@ -182,12 +286,8 @@ class Controller:
                 return "canceled"
             if not self.device(id):
                 return "unsupported"
-            try:
-                # Verify the identity before a command if the session needs to be rebound.
-                if scheduled or not self.sessions.get(id) or not self.current.get(id, {}).get("online"):
-                    await self.read_locked(id, external=scheduled)
-            except lan.ERRORS:
-                self.offline(id)
+            # Verify the identity before a command if the session needs to be rebound.
+            if not await self.connected_locked(id, fresh=scheduled, external=scheduled):
                 return "offline"
             device = self.device(id)
             if not device or not action.keys() <= set(device["capabilities"]):
@@ -199,12 +299,7 @@ class Controller:
                 fields["SlpMod"] = fields["SwhSlp"]
             if "SetTem" in fields and "fraction" in device["state"]:
                 fields["TemRec"] = 0
-            attempt = CommandAttempt()
-            try:
-                await attempt.send(lambda: self.sessions[id].write(fields))
-            except lan.ERRORS:
-                # A lost acknowledgement does not establish whether the write reached the device.
-                pass
+            attempt = await self.write_locked(id, fields)
 
             def matches_all(reading: Json) -> bool:
                 return all(reading.get(key) == value for key, value in fields.items())
@@ -243,6 +338,13 @@ class Controller:
     async def manual(self, id: str, action: Action) -> Json:
         # A refusal from here on would claim that nothing was sent, so validate first.
         validate_action(action)
+        return await self.recorded(id, action, self.command(id, action))
+
+    async def manual_timer(self, id: str, minutes: int) -> Json:
+        return await self.recorded(id, {"timer": minutes}, self.set_timer(id, minutes))
+
+    async def recorded(self, id: str, action: Action, sending: Awaitable[str]) -> Json:
+        """Keeps a receipt of a manual command from before it is sent until its result is known."""
         receipt_id = str(uuid4())
         receipt = {
             "id": receipt_id,
@@ -255,7 +357,7 @@ class Controller:
         with self.store.transaction():
             self.store.record(receipt_id, receipt)
         try:
-            result = await self.command(id, action)
+            result = await sending
         except Exception:
             # The write may already have left. An error response would read as a refusal.
             LOG.exception("A device command ended without a result")

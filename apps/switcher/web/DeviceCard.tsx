@@ -2,7 +2,8 @@ import { nearTime } from '../../../shared/ui/react/near-time.ts';
 import { labels, type Device } from './contracts.ts';
 import { DevicePicture, PowerMeter } from './DevicePicture.tsx';
 import { heading, showState } from './format.ts';
-import { lengthText, remainingText, wattsText } from './words.ts';
+import { lengthText } from '../../../shared/ui/react/length-text.ts';
+import { remainingText, wattsText } from './words.ts';
 import { Icon, type IconName } from './icons.tsx';
 
 type Open = (kind: 'timer' | 'auto' | 'energy' | 'schedules' | 'settings' | 'log') => void;

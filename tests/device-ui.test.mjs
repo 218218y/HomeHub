@@ -19,7 +19,8 @@ import {
   valueAt,
 } from '../apps/lighting/web/light.ts';
 import { scheduleLight } from '../apps/lighting/web/schedule-action.ts';
-import { lengthText, remainingText } from '../apps/switcher/web/words.ts';
+import { lengthText } from '../shared/ui/react/length-text.ts';
+import { remainingText } from '../apps/switcher/web/words.ts';
 import { daysText, houseTime, inLines, lengthOf, overlaps, partsOf } from '../apps/switcher/web/schedule-plan.ts';
 import { nearTime } from '../shared/ui/react/near-time.ts';
 import { withoutManifest } from '../platform/gateway-proxy.mts';

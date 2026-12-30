@@ -5,7 +5,7 @@ import { nearTime } from '../../../shared/ui/react/near-time.ts';
 import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
 import type { Device, Slot } from './contracts.ts';
 import { heading } from './format.ts';
-import { lengthText } from './words.ts';
+import { lengthText } from '../../../shared/ui/react/length-text.ts';
 import { Icon } from './icons.tsx';
 import { emptyDraft, ScheduleEditor, type Editing } from './ScheduleEditor.tsx';
 import { lengthOf, overlaps } from './schedule-plan.ts';

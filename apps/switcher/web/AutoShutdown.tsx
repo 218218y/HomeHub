@@ -3,7 +3,7 @@ import type { useOperation } from '../../../shared/ui/react/device-ui.tsx';
 import type { Ask } from '../../../shared/ui/react/useConfirmation.tsx';
 import { api, setting, type Device } from './contracts.ts';
 import { endpoint, resultText } from './format.ts';
-import { lengthText } from './words.ts';
+import { lengthText } from '../../../shared/ui/react/length-text.ts';
 
 const said = (seconds: number | null) =>
   seconds === null

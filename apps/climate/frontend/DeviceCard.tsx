@@ -4,6 +4,7 @@ import { ArrowUpLeft, CircleGauge, Clock3, Droplet, Fan, Power, Snowflake, Star,
 import { actionLabel, clock, fans, modes, type Action, type Device, type Schedule } from './api';
 import { viewOnlyPage } from '../../../shared/ui/react/device-client';
 import { TemperatureDial } from './TemperatureDial';
+import { TimerButton } from './UnitTimer';
 import { climateModes, climateTone } from '../../../shared/ui/react/climate-mode.mts';
 
 export const modeIcons = [CircleGauge, Snowflake, Droplet, Fan, Sun];
@@ -159,13 +160,19 @@ function ModeRail({
 }
 
 function CardBottom({
+  device,
+  disabled,
   scheduling,
   show,
   showSchedules,
+  openTimer,
 }: {
+  device: Device;
+  disabled: boolean;
   scheduling: Schedule[];
   show: () => void;
   showSchedules: () => void;
+  openTimer: () => void;
 }) {
   const next = scheduling.filter(s => s.next).sort((a, b) => Number(a.next) - Number(b.next))[0];
   return (
@@ -177,6 +184,7 @@ function CardBottom({
         </span>
         <span className="count">{scheduling.filter(s => s.enabled && s.next).length}</span>
       </button>
+      <TimerButton device={device} disabled={disabled} open={openTimer} />
       <button type="button" className="detail-link" onClick={show}>
         שליטה מלאה <ArrowUpLeft size={17} aria-hidden="true" />
       </button>
@@ -192,6 +200,7 @@ export function DeviceCard({
   control,
   show,
   showSchedules,
+  openTimer,
   favorite,
   scheduling,
   move,
@@ -203,6 +212,7 @@ export function DeviceCard({
   control: (action: Action) => void;
   show: () => void;
   showSchedules: () => void;
+  openTimer: () => void;
   favorite?: (() => void) | undefined;
   scheduling: Schedule[];
   move?: ((direction: number) => void) | undefined;
@@ -269,7 +279,14 @@ export function DeviceCard({
         )}
       </ReadingDetails>
       <ModeRail device={d} disabled={disabled} control={control} />
-      <CardBottom scheduling={scheduling} show={show} showSchedules={showSchedules} />
+      <CardBottom
+        device={d}
+        disabled={disabled}
+        scheduling={scheduling}
+        show={show}
+        showSchedules={showSchedules}
+        openTimer={openTimer}
+      />
     </article>
   );
 }

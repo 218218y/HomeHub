@@ -10,7 +10,7 @@ from local_home.errors import Invalid
 from . import scheduler
 from .controller import Controller
 from .group_service import Groups
-from .models import DeviceDetails, Display, Group, Mac, Schedule, validate_action
+from .models import Display, Group, Mac, SavedDevice, Schedule, Timers, validate_action
 from .schedule_service import Schedules
 from .store import Store
 
@@ -18,17 +18,19 @@ from .store import Store
 class Backup(BaseModel):
     version: int
     display: Display
-    devices: dict[Mac, DeviceDetails] = Field(max_length=200)
+    timers: Timers = Field(default_factory=Timers)
+    devices: dict[Mac, SavedDevice] = Field(max_length=200)
     schedules: list[Schedule] = Field(max_length=500)
     groups: list[Group] = Field(max_length=250)
 
 
-def export_backup(controller: Controller, schedules: Schedules, groups: Groups, display: Json) -> Json:
+def export_backup(controller: Controller, schedules: Schedules, groups: Groups, display: Json, timers: Timers) -> Json:
     derived = {"id", "source", "next", "next_action", "skipping"}
     return {
         "version": 1,
         "display": display,
-        "devices": {d["id"]: {k: d[k] for k in ("name", "area", "favorite")} for d in controller.devices()},
+        "timers": timers.model_dump(),
+        "devices": {d["id"]: {k: d[k] for k in SavedDevice.model_fields} for d in controller.devices()},
         "schedules": [{k: v for k, v in s.items() if k not in derived} for s in schedules.list()],
         "groups": [{k: v for k, v in g.items() if k not in {"id", "revision"}} for g in groups.list()],
     }
@@ -55,4 +57,5 @@ def restore_backup(store: Store, controller: Controller, schedules: Schedules, b
         for group in backup.groups:
             store.put("groups", str(uuid4()), group.model_dump())
         store.put("settings", "display", backup.display.model_dump())
+        store.put("settings", "timers", backup.timers.model_dump())
     controller.changed()

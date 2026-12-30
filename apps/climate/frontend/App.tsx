@@ -11,6 +11,7 @@ import {
   mount,
   status,
   type Action,
+  type Device,
   type Display,
   type Group,
   type Overview,
@@ -27,6 +28,7 @@ import { GroupEditor, Groups } from './Groups';
 import { ScheduleEditor, Schedules } from './Schedules';
 import { Settings } from './Settings';
 import { useCommands, type Report } from './useCommands';
+import { TimerDialog } from './UnitTimer';
 import { useOverview } from './useOverview';
 import '../../../shared/ui/floating-notice.css';
 import './style.css';
@@ -81,6 +83,7 @@ function runsToReview(history: NonNullable<Overview['history']>) {
 export function App() {
   usePageRole();
   const [activeDevice, setActiveDevice] = useState<string | null>(null);
+  const [timerDevice, setTimerDevice] = useState<string | null>(null);
   const [scheduleDevice, setScheduleDevice] = useState('');
   const [editor, setEditor] = useState<Partial<Schedule> | null>(null);
   const [groupEditor, setGroupEditor] = useState<Partial<Group> | null>(null);
@@ -94,7 +97,7 @@ export function App() {
     setFailure(error instanceof Error ? error.message : 'הפעולה לא הושלמה');
   }
   const { data, snapshot, theme, connected, connectedNow, freshness, refresh, changeDisplay } = useOverview(fail);
-  const { pending, commandWarnings, dismissWarning, report, closeReport, command, execute } = useCommands({
+  const { pending, commandWarnings, dismissWarning, report, closeReport, command, setTimer, execute } = useCommands({
     connectedNow,
     refresh,
     fail,
@@ -112,6 +115,11 @@ export function App() {
       throw error;
     }
   }
+  /** Saves a new item or the changes of an existing one. A failure is told by the editor that asked. */
+  async function keep(path: string, id: string | undefined, body: unknown) {
+    await api(id ? `${path}/${id}` : path, jsonObject, id ? 'PATCH' : 'POST', body);
+    await refresh();
+  }
   async function scan(ip?: string) {
     setScanning(true);
     try {
@@ -125,6 +133,7 @@ export function App() {
     }
   }
   const selected = data.devices.find(d => d.id === activeDevice);
+  const timed = data.devices.find(d => d.id === timerDevice);
   function powerAll(power: number) {
     const actions = Object.fromEntries(data.devices.map(d => [d.id, { power }]));
     setConfirm({
@@ -159,6 +168,7 @@ export function App() {
               setScheduleDevice(id);
               navigate('schedules');
             }}
+            openTimer={setTimerDevice}
             addByAddress={() => navigate('settings')}
           />
         )}
@@ -224,23 +234,18 @@ export function App() {
           />
         )}
       </main>
-      {selected && (
-        <DeviceControl
-          key={selected.id}
-          d={connected ? selected : { ...selected, online: false }}
-          pending={pending.includes(selected.id)}
-          close={() => setActiveDevice(null)}
-          control={action => void command(selected.id, action)}
-          save={
-            viewOnlyPage()
-              ? undefined
-              : details =>
-                  mutate(`/devices/${selected.id}`, 'PATCH', details)
-                    .then(() => setMessage('פרטי המזגן נשמרו'))
-                    .catch(() => undefined)
-          }
-        />
-      )}
+      <DeviceDialogs
+        selected={selected}
+        timed={timed}
+        close={() => {
+          setActiveDevice(null);
+          setTimerDevice(null);
+        }}
+        shortcuts={data.timers}
+        connected={connected}
+        pending={pending}
+        {...{ command, setTimer, mutate, setMessage }}
+      />
       {editor && (
         <ScheduleEditor
           devices={data.devices}
@@ -248,13 +253,7 @@ export function App() {
           preset={scheduleDevice}
           close={() => setEditor(null)}
           save={async rule => {
-            await api(
-              editor.id ? `/schedules/${editor.id}` : '/schedules',
-              jsonObject,
-              editor.id ? 'PATCH' : 'POST',
-              rule,
-            );
-            await refresh();
+            await keep('/schedules', editor.id, rule);
             setEditor(null);
             setMessage('התזמון נשמר');
           }}
@@ -266,13 +265,7 @@ export function App() {
           devices={data.devices}
           close={() => setGroupEditor(null)}
           save={async group => {
-            await api(
-              groupEditor.id ? `/groups/${groupEditor.id}` : '/groups',
-              jsonObject,
-              groupEditor.id ? 'PATCH' : 'POST',
-              group,
-            );
-            await refresh();
+            await keep('/groups', groupEditor.id, group);
             setGroupEditor(null);
           }}
         />
@@ -289,7 +282,7 @@ export function App() {
         />
       )}
       <Notices
-        dialog={Boolean(selected || editor || groupEditor || confirm || report)}
+        dialog={Boolean(selected || timed || editor || groupEditor || confirm || report)}
         sending={Boolean(selected && pending.includes(selected.id))}
         freshness={freshness}
         connected={connected}
@@ -306,6 +299,59 @@ export function App() {
         dismissWarning={dismissWarning}
       />
     </>
+  );
+}
+
+/** The full control of one unit, or its timer. */
+function DeviceDialogs({
+  selected,
+  timed,
+  close,
+  shortcuts,
+  connected,
+  pending,
+  command,
+  setTimer,
+  mutate,
+  setMessage,
+}: {
+  selected: Device | undefined;
+  timed: Device | undefined;
+  close: () => void;
+  shortcuts: number[];
+  connected: boolean;
+  pending: string[];
+  command: (id: string, action: Action) => Promise<void>;
+  setTimer: (id: string, minutes: number) => Promise<void>;
+  mutate: (path: string, method: string, body?: unknown) => Promise<unknown>;
+  setMessage: (text: string) => void;
+}) {
+  if (selected)
+    return (
+      <DeviceControl
+        key={selected.id}
+        d={connected ? selected : { ...selected, online: false }}
+        pending={pending.includes(selected.id)}
+        close={close}
+        control={action => void command(selected.id, action)}
+        save={
+          viewOnlyPage()
+            ? undefined
+            : details =>
+                mutate(`/devices/${selected.id}`, 'PATCH', details)
+                  .then(() => setMessage('פרטי המזגן נשמרו'))
+                  .catch(() => undefined)
+        }
+      />
+    );
+  if (!timed) return null;
+  return (
+    <TimerDialog
+      key={timed.id}
+      device={timed}
+      disabled={!connected || !timed.online || pending.includes(timed.id)}
+      {...{ shortcuts, close, setTimer, mutate, setMessage }}
+    />
   );
 }
 

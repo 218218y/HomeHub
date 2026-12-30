@@ -43,6 +43,10 @@ test('Lighting, climate, and Switcher update their event snapshots', () => {
   const c = createFixtures('climate');
   assert.equal(request(c, 'PATCH', '/api/devices/demo-climate/state', { temperature: 23 }).body.status, 'verified');
   assert.equal(c.eventSnapshot().devices[0].state.temperature, 23);
+  assert.equal(request(c, 'PATCH', '/api/devices/demo-climate/timer', { minutes: 45 }).body.status, 'verified');
+  assert.ok(c.eventSnapshot().devices[0].off_at > Date.now() / 1000 + 44 * 60);
+  assert.equal(request(c, 'PUT', '/api/timers', { minutes: [60, 20] }).status, 200);
+  assert.deepEqual(c.eventSnapshot().timers, [20, 60]);
   const s = createFixtures('switcher');
   const id = s.eventSnapshot().devices[0].id;
   assert.equal(request(s, 'POST', `/api/devices/${id}/power`, { on: true }).status, 200);

@@ -17,6 +17,8 @@ def normalize_power(value: object) -> object:
     return value
 
 
+# Minutes until a unit turns itself off, up to a whole day. Zero is no timer.
+Minutes = Annotated[StrictInt, Field(ge=0, le=1440)]
 Action = Annotated[dict[str, StrictInt], BeforeValidator(normalize_power)]
 
 
@@ -28,6 +30,20 @@ class DeviceDetails(Model):
     name: Name
     area: Area = ""
     favorite: StrictBool = False
+
+
+class SavedDevice(DeviceDetails):
+    auto_off: Minutes = 0
+
+
+class Timer(Model):
+    minutes: Minutes
+
+
+class Timers(Model):
+    """The lengths that the page offers in one press."""
+
+    minutes: list[Annotated[StrictInt, Field(ge=1, le=1440)]] = Field(default=[30, 45, 60, 120], max_length=8)
 
 
 class Display(Model):
