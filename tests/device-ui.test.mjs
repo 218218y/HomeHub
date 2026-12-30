@@ -1595,6 +1595,7 @@ test(
         move: index !== 2,
         locate: true,
         power: index === 0,
+        settings: index === 0,
         group: [1, 2].includes(index) ? 'fixture-dual' : 'fixture-' + camera.id,
       },
     }));
