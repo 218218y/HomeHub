@@ -1562,8 +1562,9 @@ async function exerciseRecordingControl(browser, mount = '') {
         if (change.setting === 'surveillanceWindow') {
           assert.deepEqual(change.expected, { start: surveillanceStart, end: surveillanceEnd });
           surveillanceChanges.push(change.value);
-          surveillanceStart = change.value.start + ':00';
-          surveillanceEnd = change.value.end + ':00';
+          const reported = time => (time.length === 5 ? time + ':00' : time);
+          surveillanceStart = reported(change.value.start);
+          surveillanceEnd = reported(change.value.end);
           return route.fulfill({
             json: { values: {}, writable: [], observations: { surveillanceStart, surveillanceEnd } },
           });
@@ -1883,7 +1884,21 @@ async function exerciseRecordingControl(browser, mount = '') {
     await report.getByLabel('עד שעה').fill('07:15');
     await report.getByRole('button', { name: 'שמירת שעות' }).click();
     await report.getByText('21:30–07:15', { exact: true }).waitFor();
-    assert.deepEqual(surveillanceChanges, [{ start: '21:30', end: '07:15' }]);
+    await report.getByRole('button', { name: 'עריכת שעות ניטור' }).click();
+    await report.getByRole('switch', { name: 'כל היממה' }).check();
+    await report.getByRole('button', { name: 'שמירת שעות' }).click();
+    await report.getByRole('button', { name: 'עריכת שעות ניטור' }).click();
+    assert.equal(await report.getByRole('switch', { name: 'כל היממה' }).isChecked(), true);
+    assert.equal(await report.getByRole('button', { name: 'שמירת שעות' }).isDisabled(), true);
+    await report.getByRole('switch', { name: 'כל היממה' }).uncheck();
+    await report.getByLabel('עד שעה').fill('22:00');
+    await report.getByRole('button', { name: 'שמירת שעות' }).click();
+    await report.getByText('00:00–22:00', { exact: true }).waitFor();
+    assert.deepEqual(surveillanceChanges, [
+      { start: '21:30', end: '07:15' },
+      { start: '00:00', end: '23:59:59' },
+      { start: '00:00:00', end: '22:00' },
+    ]);
     assert.equal(
       await deviceSettings.getByRole('region', { name: 'מצב הניטור' }).getByText('זיהוי קול', { exact: true }).count(),
       0,

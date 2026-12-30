@@ -248,9 +248,9 @@ input[type="checkbox"].switch { appearance: none; width: 50px; height: 30px; min
 .energy-summary > div { background: var(--raised); border-radius: var(--radius-3xl); padding: 12px; font-size: var(--text-sm); }
 .energy-summary strong { display: block; font-size: var(--text-lg); margin-block-start: 5px; font-variant-numeric: tabular-nums; }
 .energy-chart { display: flex; gap: 3px; height: 96px; }
-.energy-chart > div { flex: 1; display: flex; align-items: flex-end; background: var(--raised); border-radius: 4px; }
+.energy-chart > div { flex: 1; display: flex; align-items: flex-end; background: var(--raised); border-radius: var(--radius-xs); }
 .energy-chart > div[data-missing=true] { background: transparent; border-bottom: 2px dashed var(--muted); }
-.energy-chart span { width: 100%; background: var(--accent); border-radius: 4px; min-height: 3px; }
+.energy-chart span { width: 100%; background: var(--accent); border-radius: var(--radius-xs); min-height: 3px; }
 .energy-range { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--text-xs); }
 .energy-panel summary { cursor: pointer; }
 .energy-panel table { width: 100%; text-align: start; font-size: var(--text-sm); border-spacing: 5px; }

@@ -150,7 +150,7 @@ export function ManualDrive({
               })}
           </div>
           <div className="drive-console">
-            <DriveMessages drive={drive} />
+            <DriveMessages drive={drive} video={view === 'video'} />
             <DrivePad drive={drive} />
           </div>
         </Modal>

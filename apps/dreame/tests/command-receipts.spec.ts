@@ -444,7 +444,7 @@ test('history displays reported lifetime counters even with no available job rec
   await page.getByRole('button', { name: 'Cleaning history' }).click();
   const totals = page.getByRole('region', { name: 'Lifetime cleaning totals' });
   await expect(totals.getByText('0', { exact: true })).toBeVisible();
-  await expect(totals.getByText('315', { exact: true })).toBeVisible();
+  await expect(totals.getByText('5', { exact: true })).toBeVisible();
   await expect(totals.getByText('Total area')).toHaveCount(0);
   await expect(page.getByText('No cleaning history is available')).toBeVisible();
 });

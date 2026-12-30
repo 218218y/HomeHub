@@ -116,8 +116,9 @@ pub(in crate::commands) fn is_docked_for_drive_recovery(status: &Status) -> bool
             == Some(SelfWashBaseStatus::Idle)
 }
 
-/// The robot calls its state `Monitoring` on a patrol and on the way to a point, and may do so while
-/// somebody only looks through its camera. Without a task it stands, and the arrows may move it.
+/// The robot calls its state `Monitoring` on a patrol and on the way to a point. The L20 keeps its
+/// ordinary states while somebody looks through its camera; another firmware may report this one.
+/// Without a task it stands, and the arrows may move it.
 pub(super) fn only_watched(status: &Status) -> bool {
     status.state.and_then(|state| state.known()) == Some(State::Monitoring)
         && status.task_status.and_then(|task| task.known()) == Some(TaskStatus::Completed)

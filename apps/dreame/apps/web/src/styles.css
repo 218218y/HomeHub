@@ -1193,16 +1193,16 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
   padding: 5px 10px;
   min-block-size: 32px;
   border: 1px solid currentColor;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
   font: inherit;
   cursor: pointer;
 }
 .map-furniture-toggle[aria-pressed="true"] {
-  color: #246351;
-  background: #e0f2ea;
-  border-color: #a5cbbd;
+  color: var(--green-dark);
+  background: var(--accent-soft);
+  border-color: var(--selected-line);
 }
 .map-furniture-toggle:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .map-layers-legend {

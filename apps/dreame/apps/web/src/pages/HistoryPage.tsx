@@ -14,10 +14,11 @@ const loadDemoHistoryMap = async (id: string) => demoHistoryMaps[id as keyof typ
 
 function LifetimeTotals({ totals, lang, t }: { totals: CleaningTotals; lang: Language; t: (key: TextKey) => string }) {
   const number = new Intl.NumberFormat(lang);
+  const hours = totals.minutes === undefined ? undefined : Math.round(totals.minutes / 60);
   const rows = [
     { label: 'lifetimeJobs', value: totals.jobs, Icon: ListChecks },
     { label: 'lifetimeArea', value: totals.area, unit: 'sqm', Icon: ScanLine },
-    { label: 'lifetimeTime', value: totals.minutes, unit: 'mins', Icon: Clock3 },
+    { label: 'lifetimeTime', value: hours, unit: 'dryingHours', Icon: Clock3 },
   ] as const;
   if (rows.every(row => row.value === undefined)) return null;
   return (

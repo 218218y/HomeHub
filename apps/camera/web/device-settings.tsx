@@ -12,7 +12,7 @@ import {
 } from '../device-observations.mts';
 import { followFormat, type FormatOutcome } from '../card-format.mts';
 import { StorageControls, type StorageChange } from './storage-controls.tsx';
-import { SurveillanceEditor, type WindowChange } from './surveillance-window.tsx';
+import { SurveillanceHours, type WindowChange } from './surveillance-window.tsx';
 import { ObservationCards } from './camera-observations.tsx';
 import { CameraRestart } from './camera-restart.tsx';
 import { mountView } from './mounted-view.tsx';
@@ -373,7 +373,6 @@ function DeviceSettings({
   const { storageTicket: ticket, storageActions = [], recordingModes = [] } = storage;
   const cardActions = storageActions.filter(action => action !== 'restart');
   const { surveillanceStart, surveillanceEnd } = observations;
-  const timeLabel = (time: string) => (time.length === 8 && time.endsWith(':00') ? time.slice(0, 5) : time);
   return (
     <dialog
       ref={dialog}
@@ -399,38 +398,15 @@ function DeviceSettings({
           />
         )}
         {power && <PowerSwitch on={power.on} busy={busy} change={actions.switchPower} />}
-        {surveillanceStart && surveillanceEnd ? (
-          <section className="camera-observation camera-surveillance" aria-label="שעות ניטור ביתי">
-            <div className="camera-surveillance-summary">
-              <h3>
-                <Icon name="calendar" />
-                שעות ניטור ביתי
-              </h3>
-              <bdi dir="ltr">
-                {timeLabel(surveillanceStart)}–{timeLabel(surveillanceEnd)}
-              </bdi>
-              {!canEditWindow && <small>קריאה בלבד במצלמה זו</small>}
-            </div>
-            {canEditWindow && (
-              <SurveillanceEditor
-                key={JSON.stringify([name, surveillanceStart, surveillanceEnd])}
-                window={{ start: surveillanceStart, end: surveillanceEnd }}
-                disabled={busy}
-                save={actions.surveillance}
-              />
-            )}
-          </section>
-        ) : !busy && (fields.length > 0 || Object.keys(observations).length > 0) ? (
-          <section className="camera-observation camera-surveillance" aria-label="שעות ניטור ביתי">
-            <div className="camera-surveillance-summary">
-              <h3>
-                <Icon name="calendar" />
-                שעות ניטור ביתי
-              </h3>
-              <small>המצלמה לא דיווחה על שעת התחלה וסיום. אפשר לנסות רענון.</small>
-            </div>
-          </section>
-        ) : null}
+        {surveillanceStart && surveillanceEnd && (
+          <SurveillanceHours
+            key={JSON.stringify([name, surveillanceStart, surveillanceEnd])}
+            window={{ start: surveillanceStart, end: surveillanceEnd }}
+            writable={canEditWindow}
+            disabled={busy}
+            save={actions.surveillance}
+          />
+        )}
         <ObservationCards report={observations} modeControl={cardActions.includes('recordingMode')}>
           {ticket && cardActions.length > 0 && (
             <StorageControls

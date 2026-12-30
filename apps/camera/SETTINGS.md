@@ -62,10 +62,15 @@ readback is authoritative if firmware rejects or normalizes a choice.
 
 ### Surveillance hours
 
-C301 and C500 Pro offer an editor when both times (5.4 and 5.5) are
-reported. The editor accepts overnight windows and leaves the surveillance
-switch alone. It does not interpret equal times as a request for all-day
-coverage. The bridge compares both existing times before sending changed
+046c04, 061a03, C301, C500 Dual and MOC006 offer an editor when both times
+(5.4 and 5.5) are reported; their MIoT profiles declare both as writable.
+AW200 reports the times read-only, and HLC7 reports none, so its dialog shows
+no hours. On the installed cameras a whole day reads as 00:00:00–23:59:59, or
+00:00:00–23:59:00 on two of them. The dialog calls both "all day" and writes
+the first form. The editor accepts overnight windows and leaves the
+surveillance switch alone. It does not interpret equal times as a request for
+all-day coverage. C500 Dual and MOC006 also declare repeat days (5.6), which
+HomeHub neither reads nor changes. The bridge compares both existing times before sending changed
 properties as one request and confirms both reported times on readback.
 This path has been tested with a simulated camera, including a partial
 update and a lost reply. Firmware write validation is still pending.

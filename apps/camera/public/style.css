@@ -593,7 +593,7 @@ html[data-home-shortcut][data-presentation]:not(:has(:fullscreen)) { scrollbar-g
 }
 .camera-surveillance-summary { display: grid; gap: .2rem; margin-inline-end: auto; }
 .camera-surveillance-summary h3 { margin: 0; }
-.camera-surveillance-summary bdi { font-size: var(--text-lg); font-variant-numeric: tabular-nums; justify-self: start; }
+.camera-surveillance-summary strong { font-size: var(--text-lg); font-variant-numeric: tabular-nums; justify-self: start; }
 .camera-surveillance-summary small { color: var(--muted); }
 .camera-surveillance .surveillance-edit { color: var(--accent); border-color: var(--accent); }
 .camera-surveillance .surveillance-editor { flex: 1 0 min(100%, 270px); min-inline-size: 0; }

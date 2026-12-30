@@ -53,9 +53,12 @@ test('the drive window switches between map, video and photos with one code', as
   const map = await dialog.locator('.drive-map svg').first().elementHandle();
   const button = dialog.getByRole('button', { name: 'Live video' });
   await button.click();
+  const noSuction = dialog.getByText('The robot does not vacuum on a drive while the video is open.');
+  await expect(noSuction).toBeVisible();
   await enterCode(page);
   await expect(view).toHaveAttribute('data-outdated', 'false');
   await dialog.getByRole('button', { name: 'Camera photos' }).click();
+  await expect(noSuction).toHaveCount(0);
   await expect.poll(() => robot.viewers.size).toBe(0);
   await expect(video).toHaveCount(0);
   const photos = () => robot.sent.filter(({ action }) => action === 'open');

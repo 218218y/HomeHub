@@ -26,6 +26,10 @@ export function validSurveillanceWindow(value: unknown): value is SurveillanceWi
 
 export const clockWithSeconds = (value: string) => (value.length === 5 ? value + ':00' : value);
 
+/** The cameras report a whole day as midnight to 23:59:59, and some as midnight to 23:59:00. */
+export const isWholeDay = ({ start, end }: SurveillanceWindow) =>
+  clockWithSeconds(start) === '00:00:00' && end.startsWith('23:59');
+
 export type CameraObservations = {
   recordingMode?: RecordingMode;
   sdStatus?: (typeof cardStatuses)[number];

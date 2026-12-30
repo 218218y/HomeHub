@@ -191,7 +191,7 @@ export function RecoveryDialog({ drive }: { drive: Drive }) {
 
 const quietTasks: ReadonlySet<TaskNotice> = new Set(['settling', 'locating', 'dryingStop']);
 
-export function DriveMessages({ drive }: { drive: Drive }) {
+export function DriveMessages({ drive, video }: { drive: Drive; video: boolean }) {
   const {
     messages,
     steeringBlocked,
@@ -211,6 +211,7 @@ export function DriveMessages({ drive }: { drive: Drive }) {
   return (
     <div className="drive-console-copy">
       <p className="drive-instructions">{messages.instructions}</p>
+      {video && <p className="drive-instructions">{messages.videoWithoutSuction}</p>}
       {steeringBlocked && <p className="drive-instructions">{messages.steeringBlocked}</p>}
       {!steeringBlocked && !reverseAvailable && <p className="drive-instructions">{messages.reverseUnavailable}</p>}
       {dockNotice && (
