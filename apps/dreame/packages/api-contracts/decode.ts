@@ -307,6 +307,7 @@ export const decodeDevice: Decoder<Device> = shape({
   model: string,
   firmware: string,
   camera: optional(boolean),
+  video: optional(boolean),
 });
 export const decodeDevices = unique(list(decodeDevice), device => device.id);
 const room = shape({
@@ -689,7 +690,17 @@ export const decodePhotos: Decoder<ObstaclePhoto[]> = list(shape({ id: nonempty,
 const amount = checked(integer, n => n >= 0);
 export const decodeCameraAccess: Decoder<CameraAccess> = checked(
   shape({
-    state: choice('open', 'codeNeeded', 'codeRefused', 'locked', 'noCode', 'full'),
+    state: choice(
+      'open',
+      'codeNeeded',
+      'codeRefused',
+      'locked',
+      'noCode',
+      'full',
+      'keyNeeded',
+      'keyRefused',
+      'keySaved',
+    ),
     session: optional(nonempty),
     triesLeft: optional(amount),
   }),

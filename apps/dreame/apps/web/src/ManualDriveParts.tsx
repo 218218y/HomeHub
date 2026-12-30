@@ -1,5 +1,17 @@
 // The parts of the manual drive window. The decisions and the commands are in useManualDrive.ts.
-import { ArrowDown, ArrowUp, Camera, House, LogOut, MapPin, RotateCcw, RotateCw, ScanLine, Square } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Camera,
+  House,
+  LogOut,
+  MapPin,
+  RotateCcw,
+  RotateCw,
+  ScanLine,
+  Square,
+  Video,
+} from 'lucide-react';
 import { Modal } from './Modal';
 import { driveKeys, type Direction, type Drive, type TaskNotice } from './useManualDrive';
 
@@ -10,7 +22,13 @@ const directions = [
   ['reverse', ArrowDown],
 ] as const satisfies readonly (readonly [Direction, unknown])[];
 
-type CameraSwitch = { shown: boolean; toggle: () => void };
+export type CameraView = 'video' | 'photos';
+type CameraSwitch = {
+  views: readonly CameraView[];
+  view: CameraView | undefined;
+  setView: (view: CameraView | undefined) => void;
+};
+const cameraButtons = { video: ['robotVideo', Video], photos: ['robotPhotos', Camera] } as const;
 
 export function TargetTools({ drive, camera }: { drive: Drive; camera?: CameraSwitch }) {
   const {
@@ -29,18 +47,23 @@ export function TargetTools({ drive, camera }: { drive: Drive; camera?: CameraSw
   } = drive;
   return (
     <div className="drive-target-tools">
-      {camera && (
-        <button
-          type="button"
-          className="icon-button"
-          aria-label={drive.t('robotCamera')}
-          title={drive.t('robotCamera')}
-          aria-pressed={camera.shown}
-          onClick={camera.toggle}
-        >
-          <Camera size={19} aria-hidden="true" />
-        </button>
-      )}
+      {camera?.views.map(view => {
+        const [label, Icon] = cameraButtons[view];
+        const shown = camera.view === view;
+        return (
+          <button
+            key={view}
+            type="button"
+            className="icon-button"
+            aria-label={drive.t(label)}
+            title={drive.t(label)}
+            aria-pressed={shown}
+            onClick={() => camera.setView(shown ? undefined : view)}
+          >
+            <Icon size={19} aria-hidden="true" />
+          </button>
+        );
+      })}
       <button
         type="button"
         className="icon-button"

@@ -314,6 +314,7 @@ test('every data entry a component names is classified against the storage contr
         'voice-attempts',
         'shortcut-alias-sync',
         'attention',
+        'video-key.dpapi',
       ],
       // Recreated by the running process; meaningless in another generation.
       runtime: ['bridge.lock', 'supervisor-heartbeat'],

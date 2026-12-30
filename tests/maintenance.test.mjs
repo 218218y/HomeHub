@@ -849,8 +849,8 @@ test('device transfer pauses both scheduler schemas and removes historical comma
   );
   const dreame = join(root, 'dreame');
   await fs.mkdir(dreame);
-  for (const file of ['session.dpapi', 'session.dpapi.revoked', 'device', 'command-receipts', 'room-shortcuts'])
-    await fs.writeFile(join(dreame, file), 'fixture');
+  const notMoved = ['session.dpapi', 'session.dpapi.revoked', 'video-key.dpapi', 'command-receipts'];
+  for (const file of [...notMoved, 'device', 'room-shortcuts']) await fs.writeFile(join(dreame, file), 'fixture');
   await prepareTransferData('dreame', dreame);
   assert.deepEqual((await fs.readdir(dreame)).sort(), ['device', 'room-shortcuts']);
   const camera = join(root, 'camera');

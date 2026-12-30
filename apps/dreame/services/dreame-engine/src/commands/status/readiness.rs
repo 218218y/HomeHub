@@ -1,6 +1,7 @@
 //! Whether the robot may be driven, sent to a point or taken off its dock.
 
 use super::*;
+use crate::activity::{self, Level};
 
 pub(crate) fn motion_readiness_properties() -> Vec<PropId> {
     let mut properties = ACTIVITY.to_vec();
@@ -52,7 +53,13 @@ pub(crate) async fn drive_qualification_status(
     may_resume: bool,
 ) -> anyhow::Result<Option<Status>> {
     let status = fresh(robot, &motion_readiness_properties()).await?;
-    Ok(drive_status_safe(robot, &status, may_resume).then_some(status))
+    let safe = drive_status_safe(robot, &status, may_resume);
+    if !safe {
+        // The page tells only that the robot is not free. The state tells what it was doing.
+        let state = status.state.map_or(-1, |state| state.code());
+        activity::record(Level::Warn, "drive-refused", &format!("state{state}"), None);
+    }
+    Ok(safe.then_some(status))
 }
 
 // Gate of the supervised dock-exit experiment only: an idle, charging robot with no work, no
@@ -109,6 +116,16 @@ pub(in crate::commands) fn is_docked_for_drive_recovery(status: &Status) -> bool
             == Some(SelfWashBaseStatus::Idle)
 }
 
+/// The robot calls its state `Monitoring` on a patrol and on the way to a point, and may do so while
+/// somebody only looks through its camera. Without a task it stands, and the arrows may move it.
+pub(super) fn only_watched(status: &Status) -> bool {
+    status.state.and_then(|state| state.known()) == Some(State::Monitoring)
+        && status.task_status.and_then(|task| task.known()) == Some(TaskStatus::Completed)
+        && status.charging.and_then(|value| value.known()) == Some(ChargingStatus::NotCharging)
+        && station_state(status) == Some(SelfWashBaseStatus::Idle)
+        && !cleaning_paused(status)
+}
+
 pub(super) fn drive_phase_ready(status: &Status, may_resume: bool) -> bool {
     !matches!(
         status.charging.and_then(|value| value.known()),
@@ -123,8 +140,7 @@ pub(super) fn drive_phase_ready(status: &Status, may_resume: bool) -> bool {
 }
 
 pub(crate) fn drive_status_safe(robot: &Robot, status: &Status, may_resume: bool) -> bool {
-    drive_phase_ready(status, may_resume)
-        && !active_work(status)
+    (drive_phase_ready(status, may_resume) && !active_work(status) || only_watched(status))
         && status.battery.is_some_and(|value| value >= 20)
         && visible_faults(status, &robot.cloud_link().device.model, true).is_empty()
 }

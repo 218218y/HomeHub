@@ -225,3 +225,11 @@ async fn a_robot_that_was_sent_to_a_point_can_be_driven_as_soon_as_it_stands() {
     assert_eq!(bench.status().await["navigation"], "arrived");
     assert!(arm().await.is_ok());
 }
+
+#[tokio::test]
+async fn a_robot_whose_camera_is_watched_can_be_driven() {
+    let bench = Bench::new().await;
+    *bench.fake.work.lock().unwrap() = (Work::Monitoring, TaskStatus::Completed);
+    let armed = bench.ask(json!({ "action": "arm", "device": bench.device }));
+    assert!(armed.await.is_ok());
+}

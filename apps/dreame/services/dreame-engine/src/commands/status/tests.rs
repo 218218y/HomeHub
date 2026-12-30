@@ -413,6 +413,36 @@ fn drive_can_resume_before_remote_control_mode_expires() {
 }
 
 #[test]
+fn a_robot_that_is_only_watched_can_be_driven() {
+    let watched = |changed: Option<(PropId, i64)>| {
+        let mut status = Status::default();
+        for (id, value) in [
+            (STATE, State::Monitoring.code()),
+            (CHARGING, ChargingStatus::NotCharging.code()),
+            (TASK, TaskStatus::Completed.code()),
+            (STATION, SelfWashBaseStatus::Idle.code()),
+            (CLEANING_PAUSED, 0),
+        ] {
+            status.update(id, &RawValue::Int(value));
+        }
+        if let Some((id, value)) = changed {
+            status.update(id, &RawValue::Int(value));
+        }
+        only_watched(&status)
+    };
+    assert!(watched(None));
+    for busy in [
+        (STATE, State::Sweeping.code()),
+        (CHARGING, ChargingStatus::Charging.code()),
+        (TASK, TaskStatus::CruisingPoint.code()),
+        (STATION, SelfWashBaseStatus::Washing.code()),
+        (CLEANING_PAUSED, 1),
+    ] {
+        assert!(!watched(Some(busy)), "{busy:?}");
+    }
+}
+
+#[test]
 fn native_navigation_allows_idle_dock_but_not_busy_or_unknown_dock() {
     let model = "dreame.vacuum.r2253w";
     let mut status = Status::default();

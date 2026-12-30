@@ -1,8 +1,10 @@
-//! The robot's own camera: single photos on request, behind the code that its owner set in Dreamehome.
+//! The robot's own camera, behind the code that its owner set in Dreamehome: photos on request here,
+//! live video in `video.rs`.
 //!
 //! The robot sends every photo to its account in the Dreame cloud, encrypted. The album is that
 //! list, so it is the same on every computer. Nothing is stored here and nothing is deleted there.
 mod cloud;
+pub(super) mod video;
 
 use crate::activity::{self, Level};
 use crate::command_api::IssueError;
@@ -14,6 +16,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use cloud::Access;
 pub(super) use cloud::Photo;
+use dreame::CloudRobot;
 use dreame_cloud::DeviceInfo;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -43,12 +46,17 @@ pub(super) struct Camera {
     session: tokio::sync::Mutex<Option<Session>>,
     /// The newest photo, which the page asks for right after it was taken.
     newest: Mutex<Option<(Uuid, Vec<u8>)>>,
+    pub(super) video: video::Video,
 }
 
 impl Camera {
     pub(super) fn poisoned(&self) -> bool {
-        let Self { session: _, newest } = self;
-        newest.is_poisoned()
+        let Self {
+            session: _,
+            newest,
+            video,
+        } = self;
+        newest.is_poisoned() || video.poisoned()
     }
 }
 
@@ -64,6 +72,8 @@ struct Session {
 pub(super) enum Request {
     Open { code: Option<String> },
     Photo { session: Uuid },
+    Video { code: Option<String> },
+    VideoKey { key: String },
 }
 
 fn refused(status: StatusCode, reason: &'static str) -> IssueError {
@@ -88,31 +98,25 @@ pub(super) async fn command(
                 .ok_or_else(|| refused(StatusCode::CONFLICT, "cameraClosed"))?;
             photo(&app, current).await
         }
+        Request::Video { code } => video::start(&app, code.as_deref()).await,
+        Request::VideoKey { key } => video::save_key(&app, &key).await,
     }
 }
 
-async fn open(
-    app: &Bridge,
-    session: &mut Option<Session>,
+fn closed(state: &'static str) -> Json<Value> {
+    activity::record(Level::Info, "camera-open", state, None);
+    Json(json!({ "state": state }))
+}
+
+/// Opens the camera for one session. The answer tells the page why it stayed closed.
+async fn unlock(
+    link: &CloudRobot,
+    id: Uuid,
     code: Option<&str>,
-) -> Result<Json<Value>, IssueError> {
+) -> Result<Option<Json<Value>>, IssueError> {
     if code.is_some_and(|code| code.len() != 4 || !code.bytes().all(|b| b.is_ascii_digit())) {
         return Err(StatusCode::BAD_REQUEST.into());
     }
-    let (robot, epoch) = robot_context(app)?;
-    let link = robot.cloud_link();
-    if !supported(&link.device) {
-        return Err(StatusCode::NOT_FOUND.into());
-    }
-    let state = |state: &str| {
-        activity::record(Level::Info, "camera-open", state, None);
-        Ok(Json(json!({ "state": state })))
-    };
-    let storage = cloud::storage(link).await;
-    if storage.is_some_and(|(used, total)| total.saturating_sub(used) < SPACE_NEEDED) {
-        return state("full");
-    }
-    let id = Uuid::new_v4();
     // The robot locks its camera after a few wrong codes, so each code is sent once.
     let mut access = cloud::access(link, id)
         .await
@@ -122,17 +126,35 @@ async fn open(
             .await
             .map_err(|_| StatusCode::BAD_GATEWAY)?;
     }
-    match access {
-        Access::Open => {}
-        Access::Locked => return state("locked"),
-        Access::NoCode => return state("noCode"),
-        Access::CodeNeeded { .. } if code.is_none() => return state("codeNeeded"),
+    Ok(Some(match access {
+        Access::Open => return Ok(None),
+        Access::Locked => closed("locked"),
+        Access::NoCode => closed("noCode"),
+        Access::CodeNeeded { .. } if code.is_none() => closed("codeNeeded"),
         Access::CodeNeeded { tries_left } => {
             activity::record(Level::Warn, "camera-open", "codeRefused", None);
-            return Ok(Json(
-                json!({ "state": "codeRefused", "triesLeft": tries_left }),
-            ));
+            Json(json!({ "state": "codeRefused", "triesLeft": tries_left }))
         }
+    }))
+}
+
+async fn open(
+    app: &Bridge,
+    session: &mut Option<Session>,
+    code: Option<&str>,
+) -> Result<Json<Value>, IssueError> {
+    let (robot, epoch) = robot_context(app)?;
+    let link = robot.cloud_link();
+    if !supported(&link.device) {
+        return Err(StatusCode::NOT_FOUND.into());
+    }
+    let storage = cloud::storage(link).await;
+    if storage.is_some_and(|(used, total)| total.saturating_sub(used) < SPACE_NEEDED) {
+        return Ok(closed("full"));
+    }
+    let id = Uuid::new_v4();
+    if let Some(answer) = unlock(link, id, code).await? {
+        return Ok(answer);
     }
     let photos = cloud::photos(link, cloud::WHOLE_LIST)
         .await

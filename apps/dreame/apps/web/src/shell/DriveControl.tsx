@@ -9,6 +9,7 @@ import { timeFormat } from '../robot/timeFormats';
 import type { Dashboard } from '../robot/useDashboard';
 
 const CameraPanel = lazyComponent(async () => (await import('../camera/CameraPanel')).CameraPanel);
+const VideoPanel = lazyComponent(async () => (await import('../camera/VideoPanel')).VideoPanel);
 
 /** Driving by hand and going to a point. Stays mounted while pages change, so a drive is never left behind. */
 export function DriveControl(props: {
@@ -58,11 +59,22 @@ export function DriveControl(props: {
       }}
       camera={
         snapshot.device?.camera
-          ? options => (
-              <LazySection t={t}>
-                <CameraPanel {...options} scopedPath={scopedPath} csrf={controlled.csrf} t={t} lang={lang} />
-              </LazySection>
-            )
+          ? {
+              views: snapshot.device.video ? ['video', 'photos'] : ['photos'],
+              available: access.canControl && !session.streamLost,
+              show: ({ view, moving, ...options }) => {
+                const shared = { ...options, scopedPath, csrf: controlled.csrf, t };
+                return (
+                  <LazySection t={t} key={view}>
+                    {view === 'video' ? (
+                      <VideoPanel {...shared} />
+                    ) : (
+                      <CameraPanel {...shared} moving={moving} lang={lang} />
+                    )}
+                  </LazySection>
+                );
+              },
+            }
           : undefined
       }
       map={({ headerAction, targetSelection }) => (

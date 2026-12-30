@@ -59,6 +59,7 @@ impl Account {
         }
         for runtime in &runtimes {
             runtime.drive.drain().await;
+            runtime.camera.video.drain().await;
         }
         self.stop_workers().await;
     }
@@ -106,7 +107,7 @@ fn vault(app: &App) -> Arc<Vault> {
 pub(super) fn device(id: Uuid, d: &DeviceInfo) -> Value {
     json!({
         "id": id, "name": d.name, "model": d.model, "firmware": d.firmware,
-        "camera": camera::supported(d),
+        "camera": camera::supported(d), "video": camera::supported(d),
     })
 }
 

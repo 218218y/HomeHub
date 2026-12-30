@@ -1,38 +1,36 @@
 // The camera of the robot in the drive window: opening it with the owner's code, and its photos.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { CameraPhoto } from '../../../../packages/api-contracts';
 import type { TextKey } from '../../../../packages/i18n';
 import { ApiError } from '../api';
 import type { CameraLink } from './cameraLink';
+import { refusalText, useCameraAccess } from './useCameraAccess';
 
 // Every photo stays in the account, so watching ends by itself.
 const watchMs = 5 * 60_000;
-
-const accessNotices = {
-  open: undefined,
-  codeNeeded: undefined,
-  codeRefused: 'cameraCodeRefused',
-  locked: 'cameraLocked',
-  noCode: 'cameraNoCode',
-  full: 'cameraFull',
-} as const satisfies Record<string, TextKey | undefined>;
 
 // The robot closes its camera about a minute after the code, also between photos.
 const reopens: ReadonlySet<string> = new Set(['photoRefused', 'cameraClosed'] satisfies TextKey[]);
 
 /** `moving`: the robot is driven by hand now. Photos wait until it stands. */
-export function useRobotCamera({ link, moving, opened }: { link: CameraLink; moving: boolean; opened: () => void }) {
-  // Closed: the camera cannot be opened here now, and the notice tells why.
-  const [phase, setPhase] = useState<'opening' | 'code' | 'open' | 'closed'>('opening');
-  const [notice, setNotice] = useState<TextKey>();
-  const [triesLeft, setTriesLeft] = useState<number>();
+export function useRobotCamera({
+  link,
+  code,
+  moving,
+  opened,
+}: {
+  link: CameraLink;
+  code: RefObject<string | undefined>;
+  moving: boolean;
+  opened: () => void;
+}) {
+  const access = useCameraAccess(code);
+  const { phase, setPhase, setNotice, answered, close } = access;
   const [photo, setPhoto] = useState<CameraPhoto>();
   const [taking, setTaking] = useState(false);
   const [watching, setWatching] = useState(false);
   const [outdated, setOutdated] = useState(false);
   const session = useRef('');
-  // Only while the window is open: the robot asks for the code again about every minute.
-  const code = useRef<string>(undefined);
   const movedSince = useRef(false);
   const page = useRef<AbortController>(undefined);
   const whenOpened = useRef(opened);
@@ -41,17 +39,12 @@ export function useRobotCamera({ link, moving, opened }: { link: CameraLink; mov
   /** Asks the robot to open its camera. Tells whether it did. */
   const enter = useCallback(
     async (entered: string | undefined, signal: AbortSignal) => {
-      const access = await link.open(entered, signal);
+      const answer = await link.open(entered, signal);
       if (signal.aborted) return false;
-      const isOpen = access.state === 'open' && !!access.session;
-      code.current = isOpen ? entered : undefined;
-      session.current = access.session ?? '';
-      setTriesLeft(access.triesLeft);
-      setNotice(accessNotices[access.state]);
-      setPhase(isOpen ? 'open' : access.state === 'codeNeeded' || access.state === 'codeRefused' ? 'code' : 'closed');
-      return isOpen;
+      session.current = answered(answer, entered) ?? '';
+      return session.current !== '';
     },
-    [link],
+    [link, answered],
   );
 
   const take = useCallback(async () => {
@@ -82,13 +75,13 @@ export function useRobotCamera({ link, moving, opened }: { link: CameraLink; mov
     } catch (error) {
       if (signal.aborted) return;
       setWatching(false);
-      const reason = error instanceof ApiError ? (error.message as TextKey) : 'unavailable';
+      const reason = refusalText(error);
       if (reason === 'cameraClosed') setPhase('code');
       setNotice(reason);
     } finally {
       if (!signal.aborted) setTaking(false);
     }
-  }, [link, enter]);
+  }, [link, enter, code, setNotice, setPhase]);
 
   const open = useCallback(
     async (entered?: string) => {
@@ -102,19 +95,18 @@ export function useRobotCamera({ link, moving, opened }: { link: CameraLink; mov
         void take();
       } catch (error) {
         if (signal.aborted) return;
-        setPhase('closed');
-        setNotice(error instanceof ApiError ? (error.message as TextKey) : 'unavailable');
+        close(refusalText(error));
       }
     },
-    [enter, take],
+    [enter, take, close, setNotice, setPhase],
   );
 
   useEffect(() => {
     const controller = new AbortController();
     page.current = controller;
-    void open();
+    void open(code.current);
     return () => controller.abort();
-  }, [open]);
+  }, [open, code]);
 
   useEffect(() => {
     if (!moving) return;
@@ -140,7 +132,7 @@ export function useRobotCamera({ link, moving, opened }: { link: CameraLink; mov
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', hide);
     };
-  }, [watching]);
+  }, [watching, setNotice]);
 
-  return { phase, notice, triesLeft, photo, taking, watching, setWatching, outdated: outdated && !!photo, open, take };
+  return { ...access, photo, taking, watching, setWatching, outdated: outdated && !!photo, open, take };
 }

@@ -1,16 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState, type RefObject } from 'react';
 import { Camera, RefreshCw } from 'lucide-react';
 import type { Language, TextKey } from '../../../../packages/i18n';
 import { timeFormat } from '../robot/timeFormats';
+import { CameraNotice, CodeForm } from './CameraForms';
 import { cameraLink } from './cameraLink';
 import { useRobotCamera } from './useRobotCamera';
 
 type Texts = { t: (key: TextKey) => string; lang: Language };
 
-/** What the robot sees, beside the map of the drive window. */
+/** Photos of what the robot sees, beside the map of the drive window. */
 export function CameraPanel({
   scopedPath,
   csrf,
+  code,
   moving,
   backToDriving,
   t,
@@ -18,13 +20,14 @@ export function CameraPanel({
 }: Texts & {
   scopedPath: (path: string) => string;
   csrf: string;
+  code: RefObject<string | undefined>;
   moving: boolean;
   /** Gives the arrow keys back to the robot. */
   backToDriving: () => void;
 }) {
   const link = useMemo(() => cameraLink(scopedPath, csrf), [scopedPath, csrf]);
-  const camera = useRobotCamera({ link, moving, opened: backToDriving });
-  const { phase, notice, photo, taking, watching } = camera;
+  const camera = useRobotCamera({ link, code, moving, opened: backToDriving });
+  const { phase, photo, taking, watching } = camera;
   const status = taking
     ? t('photoTaking')
     : watching && moving
@@ -33,7 +36,7 @@ export function CameraPanel({
         ? t('cameraMoved')
         : undefined;
   return (
-    <section className="robot-camera" aria-label={t('robotCamera')}>
+    <section className="robot-camera" aria-label={t('robotPhotos')}>
       <div className="robot-camera-view" data-outdated={camera.outdated}>
         {photo ? (
           <img src={link.picture(photo.id)} alt={t('cameraPhoto')} />
@@ -47,20 +50,7 @@ export function CameraPanel({
         {photo && <PhotoAge takenAt={photo.takenAt} lang={lang} />}
       </div>
       {photo && phase === 'code' && <CodeForm t={t} open={code => void camera.open(code)} />}
-      {notice && (
-        <p className="robot-camera-notice" role={notice === 'cameraWatchEnded' ? 'status' : 'alert'}>
-          {t(notice)}
-          {notice === 'cameraCodeRefused' &&
-            typeof camera.triesLeft === 'number' &&
-            ' ' + t('cameraTriesLeft').replace('{count}', String(camera.triesLeft))}
-        </p>
-      )}
-      {phase === 'closed' && (
-        <button type="button" className="secondary-button" onClick={() => void camera.open()}>
-          <RefreshCw size={15} aria-hidden="true" />
-          {t('retry')}
-        </button>
-      )}
+      <CameraNotice camera={camera} retry={() => void camera.open()} t={t} />
       {phase === 'open' && (
         <div className="robot-camera-actions">
           <button
@@ -92,43 +82,6 @@ export function CameraPanel({
         </div>
       )}
     </section>
-  );
-}
-
-function CodeForm({ t, open }: { t: Texts['t']; open: (code: string) => void }) {
-  const [code, setCode] = useState('');
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => input.current?.focus({ preventScroll: true }), []);
-  return (
-    <form
-      className="robot-camera-code"
-      onSubmit={event => {
-        event.preventDefault();
-        setCode('');
-        open(code);
-      }}
-    >
-      <label>
-        {t('cameraCode')}
-        {/* A password field would make the browser offer to keep the code. */}
-        <input
-          ref={input}
-          type="text"
-          inputMode="numeric"
-          autoComplete="off"
-          dir="ltr"
-          pattern="[0-9]{4}"
-          maxLength={4}
-          required
-          value={code}
-          onChange={event => setCode(event.target.value.replace(/[^0-9]/g, ''))}
-        />
-      </label>
-      <button type="submit" className="primary-button" disabled={code.length !== 4}>
-        {t('cameraUnlock')}
-      </button>
-      <p>{t('cameraCodeHint')}</p>
-    </form>
   );
 }
 

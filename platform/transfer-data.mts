@@ -199,7 +199,13 @@ export async function prepareTransferData(id: string, directory: string) {
     return;
   }
   if (id === 'dreame') {
-    for (const name of ['command-receipts', 'voice-attempts', 'session.dpapi', 'session.dpapi.revoked'])
+    for (const name of [
+      'command-receipts',
+      'voice-attempts',
+      'session.dpapi',
+      'session.dpapi.revoked',
+      'video-key.dpapi',
+    ])
       await fs.rm(join(directory, name), { recursive: true, force: true });
     return;
   }

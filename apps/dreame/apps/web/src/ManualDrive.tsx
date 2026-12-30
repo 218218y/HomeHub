@@ -1,9 +1,10 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Gamepad2 } from 'lucide-react';
+import { Gamepad2, Video } from 'lucide-react';
 import { Modal } from './Modal';
 import type { DriveTarget } from './MapView';
 import {
+  type CameraView,
   TargetTools,
   DockActions,
   RecoveryDialog,
@@ -12,10 +13,22 @@ import {
   RecoveryButton,
   RecoveryStatus,
 } from './ManualDriveParts';
-import { useManualDrive, type Drive } from './useManualDrive';
+import { useManualDrive } from './useManualDrive';
 
 type DriveMap = (options: { headerAction: ReactNode; targetSelection: DriveTarget }) => ReactNode;
-type DriveCamera = (options: { moving: boolean; backToDriving: () => void }) => ReactNode;
+type DriveCamera = {
+  /** What this robot can show. */
+  views: readonly CameraView[];
+  /** The person may look now, also while the robot works and cannot be driven. */
+  available: boolean;
+  show: (options: {
+    view: CameraView;
+    moving: boolean;
+    /** The code of the camera, for as long as the window is open. */
+    code: RefObject<string | undefined>;
+    backToDriving: () => void;
+  }) => ReactNode;
+};
 
 export function ManualDrive({
   map,
@@ -48,6 +61,14 @@ export function ManualDrive({
     pad,
     navigation,
   } = drive;
+  const [view, setView] = useState<CameraView>();
+  const code = useRef<string>(undefined);
+  // The next window begins with the map, and the robot asks for its code again.
+  useEffect(() => {
+    if (open) return;
+    setView(undefined);
+    code.current = undefined;
+  }, [open]);
   return (
     <>
       {stationHost && !open && createPortal(<DockActions drive={drive} />, stationHost)}
@@ -64,6 +85,20 @@ export function ManualDrive({
               >
                 <Gamepad2 size={20} aria-hidden="true" />
                 <span>{messages.title}</span>
+              </button>
+            )}
+            {camera?.views.includes('video') && (
+              <button
+                type="button"
+                className="drive-launcher"
+                disabled={!camera.available}
+                onClick={() => {
+                  setView('video');
+                  setOpen(true);
+                }}
+              >
+                <Video size={20} aria-hidden="true" />
+                <span>{t('robotVideo')}</span>
               </button>
             )}
             {!open && (state === 'uncertain' || navBlocked) && (
@@ -96,10 +131,24 @@ export function ManualDrive({
           title={messages.title}
           closeLabel={messages.close}
           close={close}
-          className="drive-modal"
+          className={view === 'video' ? 'drive-modal drive-video' : 'drive-modal'}
           initialFocusRef={pad}
         >
-          <DriveStage drive={drive} map={map} camera={camera} />
+          <div className="drive-stage" data-view={view}>
+            <div className="drive-map">
+              {map({
+                headerAction: <TargetTools drive={drive} camera={camera && { views: camera.views, view, setView }} />,
+                targetSelection: navigation.selection,
+              })}
+            </div>
+            {view &&
+              camera?.show({
+                view,
+                moving: drive.moving,
+                code,
+                backToDriving: () => pad.current?.focus({ preventScroll: true }),
+              })}
+          </div>
           <div className="drive-console">
             <DriveMessages drive={drive} />
             <DrivePad drive={drive} />
@@ -107,23 +156,5 @@ export function ManualDrive({
         </Modal>
       )}
     </>
-  );
-}
-
-/** The map, and beside it what the robot sees. The camera closes together with the window. */
-function DriveStage({ drive, map, camera }: { drive: Drive; map: DriveMap; camera?: DriveCamera }) {
-  const { navigation, moving, pad } = drive;
-  const [shown, setShown] = useState(false);
-  const toggle = camera && { shown, toggle: () => setShown(value => !value) };
-  return (
-    <div className="drive-stage" data-camera={!!camera && shown}>
-      <div className="drive-map">
-        {map({
-          headerAction: <TargetTools drive={drive} camera={toggle} />,
-          targetSelection: navigation.selection,
-        })}
-      </div>
-      {shown && camera?.({ moving, backToDriving: () => pad.current?.focus({ preventScroll: true }) })}
-    </div>
   );
 }

@@ -47,8 +47,8 @@ async function mockCamera(page: Page, options: { hold?: boolean; snapshot?: Part
 async function openCamera(page: Page, code?: string) {
   await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Manual drive' });
-  await dialog.getByRole('button', { name: 'Robot camera' }).click();
-  const camera = dialog.getByRole('region', { name: 'Robot camera' });
+  await dialog.getByRole('button', { name: 'Camera photos' }).click();
+  const camera = dialog.getByRole('region', { name: 'Camera photos' });
   if (code) {
     await camera.getByLabel('Camera code').fill(code);
     await camera.getByRole('button', { name: 'Open the camera' }).click();
@@ -172,7 +172,7 @@ test('a robot without this camera offers neither the camera nor its album', asyn
   await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Manual drive' });
   await expect(dialog.getByRole('button', { name: 'Send to point' }).or(dialog.locator('.drive-map'))).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Robot camera' })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Camera photos' })).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Photos', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Obstacle photos' })).toBeVisible();

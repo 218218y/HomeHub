@@ -117,6 +117,7 @@ fn device_routes(app: App) -> Router {
         .route("/api/v1/obstacles/{id}/photo", get(get_obstacle_photo))
         .route("/api/v1/camera", post(camera::command))
         .route("/api/v1/camera/photos", get(camera::album))
+        .route("/api/v1/camera/video/{id}", get(camera::video::watch))
         .route("/api/v1/camera/photos/{id}", get(camera::picture))
         .route("/api/v1/diagnostics", get(diagnostics))
         .route("/api/v1/diagnostics/camera", get(camera_diagnostics))
@@ -438,6 +439,7 @@ async fn serve(
         .with_graceful_shutdown(shutdown)
         .await;
     app.drive.drain().await;
+    app.camera.video.drain().await;
     restore.abort();
     maintenance.abort();
     let _ = tokio::join!(restore, maintenance);

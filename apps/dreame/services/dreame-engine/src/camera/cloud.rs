@@ -11,8 +11,9 @@ use std::time::Duration;
 use uuid::Uuid;
 
 const CAMERA: u32 = 10001;
-const OPERATE: ActionId = ActionId::new(CAMERA, 1);
+pub(super) const OPERATE: ActionId = ActionId::new(CAMERA, 1);
 const ACCESS_CODE: ActionId = ActionId::new(CAMERA, 4);
+pub(super) const PREPARE: ActionId = ActionId::new(CAMERA, 7);
 const TAKE_PHOTO: u32 = 5;
 const READ_CODE_STATE: u32 = 1100;
 const VERIFY_CODE: u32 = 1102;
@@ -56,7 +57,12 @@ impl Access {
     }
 }
 
-async fn ask(link: &CloudRobot, action: ActionId, input: u32, value: Value) -> Result<Value> {
+pub(super) async fn ask(
+    link: &CloudRobot,
+    action: ActionId,
+    input: u32,
+    value: Value,
+) -> Result<Value> {
     let input = vec![json!({ "piid": input, "value": value.to_string() })];
     let reply = link.client.action(&link.device, action, input);
     tokio::time::timeout(REPLY_WITHIN, reply)

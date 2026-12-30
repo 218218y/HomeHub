@@ -119,25 +119,7 @@ impl Vault {
     }
 
     fn persist(&self, session: &StoredSession) -> anyhow::Result<()> {
-        use std::io::Write;
-        let data = protect(&serde_json::to_vec(session)?, true)?;
-        let parent = self
-            .path
-            .parent()
-            .ok_or_else(|| anyhow::anyhow!("vault path"))?;
-        std::fs::create_dir_all(parent)?;
-        let draft = parent.join(format!("{}.pending", uuid::Uuid::new_v4()));
-        let result = (|| {
-            let mut file = std::fs::File::create_new(&draft)?;
-            file.write_all(&data)?;
-            file.sync_all()?;
-            drop(file);
-            std::fs::rename(&draft, &self.path)
-        })();
-        if result.is_err() {
-            let _ = std::fs::remove_file(draft);
-        }
-        Ok(result?)
+        write_protected(&self.path, &serde_json::to_vec(session)?)
     }
 
     pub fn promote(&self) -> Result<(), VaultIssue> {
@@ -191,6 +173,31 @@ impl TokenStore for Vault {
         }
         *access = Access::Suspended;
     }
+}
+
+/// Replaces a file whole, readable only by this Windows account.
+pub fn write_protected(path: &std::path::Path, clear: &[u8]) -> anyhow::Result<()> {
+    use std::io::Write;
+    let data = protect(clear, true)?;
+    let parent = path.parent().ok_or_else(|| anyhow::anyhow!("vault path"))?;
+    std::fs::create_dir_all(parent)?;
+    let draft = parent.join(format!("{}.pending", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut file = std::fs::File::create_new(&draft)?;
+        file.write_all(&data)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&draft, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(draft);
+    }
+    Ok(result?)
+}
+
+/// Reads a small file of `write_protected`.
+pub fn read_protected(path: &std::path::Path) -> anyhow::Result<Vec<u8>> {
+    protect(&std::fs::read(path)?, false)
 }
 
 #[cfg(windows)]

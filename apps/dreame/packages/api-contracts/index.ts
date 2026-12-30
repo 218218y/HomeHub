@@ -193,8 +193,8 @@ export type Water = 'low' | 'medium' | 'high';
 export type StationAction = 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry';
 export type StationMaintenanceAction = 'drainRobotWater' | 'cleanStation';
 export type StationMaintenance = { kind: StationMaintenanceAction; available: boolean };
-/** `camera`: the engine can take photos with the robot's own camera. */
-export type Device = { id: string; name: string; model: string; firmware: string; camera?: boolean };
+/** The engine can take photos with the robot's own camera (`camera`) and show its live video (`video`). */
+export type Device = { id: string; name: string; model: string; firmware: string; camera?: boolean; video?: boolean };
 export type FaultAlert = { code: number; meaning: number };
 export type ScheduleRoomSettings = { room: number; passes: number; suction: number; mode: number; wetness: number };
 export type Schedule = {
@@ -235,7 +235,7 @@ export type ScheduleChange =
   | { kind: 'delete'; id: number };
 export type ObstaclePhoto = { id: string; pet: boolean };
 export type CameraAccess = {
-  state: 'open' | 'codeNeeded' | 'codeRefused' | 'locked' | 'noCode' | 'full';
+  state: 'open' | 'codeNeeded' | 'codeRefused' | 'locked' | 'noCode' | 'full' | 'keyNeeded' | 'keyRefused' | 'keySaved';
   session?: string;
   triesLeft?: number;
 };
