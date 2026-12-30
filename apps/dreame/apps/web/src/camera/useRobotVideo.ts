@@ -30,8 +30,8 @@ export function useRobotVideo({
   const [live, setLive] = useState(false);
   /** The video on the screen, until it ends. */
   const [session, setSession] = useState<string>();
-  const [soundState, setSoundState] = useState<'here' | 'unsupported'>();
-  const [sound] = useState(() => soundPlayer(setSoundState));
+  const [soundPlayable, setSoundPlayable] = useState(true);
+  const [sound] = useState(() => soundPlayer(setSoundPlayable));
   const run = useRef<AbortController>(undefined);
   const whenOpened = useRef(opened);
   whenOpened.current = opened;
@@ -136,5 +136,5 @@ export function useRobotVideo({
     };
   }, [code, start, stop]);
 
-  return { ...access, canvas, drawn, live, session, sound, soundState, start, saveKey };
+  return { ...access, canvas, drawn, live, session, sound, soundPlayable, start, saveKey };
 }

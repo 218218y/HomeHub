@@ -164,13 +164,10 @@ impl Sounds {
         self.form.is_some().then_some(tag.content)
     }
 
-    /// Why the page heard nothing, for the activity log.
-    pub(super) fn missing(&self) -> Option<String> {
-        match (&self.form, self.first) {
-            (Some(_), _) => None,
-            (None, Some(first)) => Some(format!("soundUnknown.{first:02x}")),
-            (None, None) => Some("soundAbsent".into()),
-        }
+    /// Sound that came and could not be read, for the activity log.
+    pub(super) fn unknown(&self) -> Option<String> {
+        let first = self.first.filter(|_| self.form.is_none())?;
+        Some(format!("soundUnknown.{first:02x}"))
     }
 }
 
@@ -207,7 +204,7 @@ pub(super) mod tests {
             }
             assert_eq!(sounds.form, Some(Form::plain("alaw", rate)), "{way:?}");
             assert!(heard > 20, "{heard}");
-            assert_eq!(sounds.missing(), None);
+            assert_eq!(sounds.unknown(), None);
         }
         // A tag of one byte, as in the FLV format itself.
         let mut sounds = Sounds::new(Some(KEY));
@@ -241,10 +238,10 @@ pub(super) mod tests {
     #[test]
     fn what_is_no_known_sound_is_named_and_not_played() {
         let mut sounds = Sounds::new(None);
-        assert_eq!(sounds.missing().as_deref(), Some("soundAbsent"));
+        assert_eq!(sounds.unknown(), None);
         for n in 0..20 {
             assert!(sounds.read(n * 40, &[0x2a; 90]).is_none());
         }
-        assert_eq!(sounds.missing().as_deref(), Some("soundUnknown.2a"));
+        assert_eq!(sounds.unknown().as_deref(), Some("soundUnknown.2a"));
     }
 }

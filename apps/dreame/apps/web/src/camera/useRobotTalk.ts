@@ -19,7 +19,7 @@ export const canTalk = () =>
 type Talk = { state: 'closed' | 'opening' | 'open'; message: string; warning: boolean };
 const closed: Talk = { state: 'closed', message: '', warning: false };
 
-/** `session`: the video on the screen. A conversation ends with it. `listen` switches its sound on and back. */
+/** `session`: the video on the screen. A conversation ends with it. `listen` switches its sound on and off. */
 export function useRobotTalk(options: {
   link: CameraLink;
   session: string | undefined;

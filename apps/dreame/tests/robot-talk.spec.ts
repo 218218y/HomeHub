@@ -30,56 +30,49 @@ function controls(page: Page | Frame) {
   const { video } = videoWindow(page);
   return {
     video,
-    sound: video.getByRole('button', { name: 'Sound' }),
     talk: video.getByRole('button', { name: /^(Talk|Stop talking)$/ }),
-    status: video.locator('.robot-video-sound > p'),
+    status: video.locator('.robot-video-talk > p'),
   };
 }
 
 for (const [place, openPage] of Object.entries(sites))
   test(`the person hears the room and talks into it ${place}`, async ({ page }) => {
     await listenToThePage(page);
-    const robot = await mockVideo(page, { sound: true });
+    const robot = await mockVideo(page);
     const frame = await openPage(page);
     await launcher(frame).click();
     await enterCode(frame);
-    const { sound, talk, status } = controls(frame);
-    // Silent until it is asked for.
-    await expect(sound).toBeEnabled();
-    await expect(sound).toHaveAttribute('aria-pressed', 'false');
+    const { video, talk, status } = controls(frame);
+    // One button for the whole conversation, and silence before it.
+    await expect(talk).toHaveText('Talk');
+    await expect(video.locator('.robot-video-talk button')).toHaveCount(1);
     expect(await played(frame)).toEqual({ parts: 0, loud: 0 });
-    await sound.click();
-    await expect.poll(async () => (await played(frame)).loud).toBeGreaterThan(3);
-    // The arrows still drive.
-    await expect(videoWindow(frame).dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
-    await sound.click();
-    const before = (await played(frame)).parts;
-    await page.waitForTimeout(400);
-    expect((await played(frame)).parts).toBe(before);
 
     await talk.click();
     await expect(status).toHaveText('You can talk now');
     await expect(talk).toHaveText('Stop talking');
+    // The arrows still drive.
+    await expect(videoWindow(frame).dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
     // Whole frames of 40 milliseconds, and not only silence.
     await expect.poll(() => robot.heard.length).toBeGreaterThan(8);
     expect(robot.heard.every(part => part.length >= 1280 && part.length % 640 === 0)).toBe(true);
     expect(robot.heard.some(part => new Set(part).size > 20)).toBe(true);
-    // The room is heard during the conversation.
-    await expect(sound).toHaveAttribute('aria-pressed', 'true');
-    await expect.poll(async () => (await played(frame)).parts).toBeGreaterThan(before + 3);
+    // The room is heard with it, without another button.
+    await expect.poll(async () => (await played(frame)).loud).toBeGreaterThan(3);
 
     await talk.click();
     await expect(status).toHaveCount(0);
-    await expect(sound).toHaveAttribute('aria-pressed', 'false');
     await expect.poll(() => robot.sent.at(-1)).toEqual({ action: 'talkEnd', session: 'video-1' });
+    const before = (await played(frame)).parts;
     const heard = robot.heard.length;
     await page.waitForTimeout(400);
     expect(robot.heard.length).toBe(heard);
+    expect((await played(frame)).parts).toBe(before);
     robot.close();
   });
 
 test('a conversation ends with its video, and says why it did not open', async ({ page }) => {
-  const robot = await mockVideo(page, { sound: true });
+  const robot = await mockVideo(page);
   await page.goto('/');
   await launcher(page).click();
   await enterCode(page);
@@ -101,13 +94,17 @@ test('a conversation ends with its video, and says why it did not open', async (
   robot.close();
 });
 
-test('a robot that sends no sound offers none, and the video goes on', async ({ page }) => {
+test('a browser that cannot play the room says so, and the conversation goes on', async ({ page }) => {
+  await page.addInitScript(() => Reflect.deleteProperty(window, 'AudioDecoder'));
   const robot = await mockVideo(page);
   await page.goto('/');
   await launcher(page).click();
   await enterCode(page);
-  const { sound, talk } = controls(page);
-  await expect(talk).toBeEnabled();
-  await expect(sound).toBeDisabled();
+  const { talk, status } = controls(page);
+  await talk.click();
+  await expect(status).toContainText('This browser cannot play the sound of the robot');
+  await expect.poll(() => robot.heard.length).toBeGreaterThan(3);
+  await talk.click();
+  await expect(status).toHaveCount(0);
   robot.close();
 });

@@ -568,8 +568,8 @@ impl SoundQueue {
 
 impl Drop for SoundQueue {
     fn drop(&mut self) {
-        if let Some(missing) = self.sounds.missing() {
-            activity::record(Level::Warn, "camera-video", &missing, None);
+        if let Some(unknown) = self.sounds.unknown() {
+            activity::record(Level::Warn, "camera-video", &unknown, None);
         }
     }
 }

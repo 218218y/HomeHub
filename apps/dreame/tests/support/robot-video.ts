@@ -46,16 +46,18 @@ const encoded = (page: Page) =>
 const tone = Buffer.from(Array.from({ length: 1056 }, (_, at) => (at % 32 < 16 ? 0x25 : 0xa5)));
 const soundForm = { codec: 'alaw', sampleRate: 16_000, numberOfChannels: 1, description: null };
 
-type Options = { key?: string; snapshot?: Partial<Snapshot>; sound?: boolean };
+type Options = { key?: string; snapshot?: Partial<Snapshot> };
 
 /** A robot whose code is 4821, its video on a real connection, and its drive. */
-export async function mockVideo(page: Page, { key = '1:abc', snapshot, sound = false }: Options = {}) {
+export async function mockVideo(page: Page, { key = '1:abc', snapshot }: Options = {}) {
   await mockBridge(page, { phase: 'idle', device: withVideo, ...snapshot });
   const sent: { action: string; code?: string; key?: string; session?: string }[] = [];
   // What the robot hears, one entry for each request, and why it does not come into a conversation.
   const heard: Buffer[] = [];
   let refusal: string | undefined;
   let listens = true;
+  // The robot sends the sound of its room only during a conversation.
+  let talking = false;
   const drives: string[] = [];
   const viewers = new Set<ServerResponse>();
   let parts: Awaited<ReturnType<typeof encoded>> = [];
@@ -66,12 +68,16 @@ export async function mockVideo(page: Page, { key = '1:abc', snapshot, sound = f
     response.writeHead(200, { 'Content-Type': 'application/octet-stream' });
     viewers.add(response);
     let count = 0;
+    let described = false;
     const timer = setInterval(() => {
       if (!sending || !parts.length) return;
       const part = parts[count % parts.length]!;
       const time = count++ * 66;
-      if (sound && count === 1) response.write(framed(kinds.soundForm, 0, Buffer.from(JSON.stringify(soundForm))));
-      if (sound) response.write(framed(kinds.sound, time, tone));
+      if (talking) {
+        if (!described) response.write(framed(kinds.soundForm, time, Buffer.from(JSON.stringify(soundForm))));
+        described = true;
+        response.write(framed(kinds.sound, time, tone));
+      }
       if (part.whole) response.write(framed(kinds.codec, time, Buffer.from('vp8')));
       response.write(framed(part.whole ? kinds.whole : kinds.picture, time, Uint8Array.from(part.data)));
     }, 66);
@@ -92,6 +98,7 @@ export async function mockVideo(page: Page, { key = '1:abc', snapshot, sound = f
     sent.push(request);
     if (request.action === 'talk' && refusal)
       return route.fulfill({ status: 502, json: { reason: refusal, notSent: false } });
+    if (request.action.startsWith('talk')) talking = request.action === 'talk';
     if (request.action === 'talk') return route.fulfill({ json: { state: 'open' } });
     if (request.action === 'talkEnd') return route.fulfill({ json: { state: 'ended' } });
     if (request.action === 'videoKey') {

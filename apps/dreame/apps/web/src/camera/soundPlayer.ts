@@ -12,8 +12,8 @@ function readForm(text: string): AudioDecoderConfig {
   return description ? { ...form, description: Uint8Array.from(atob(description), byte => byte.charCodeAt(0)) } : form;
 }
 
-/** Silent until it is switched on. `changed` is told when the robot sends sound, and whether it can be played here. */
-export function soundPlayer(changed: (state: 'here' | 'unsupported') => void) {
+/** Silent until it is switched on. `playable` is told whether the sound of the robot can be played here. */
+export function soundPlayer(playable: (can: boolean) => void) {
   let form: AudioDecoderConfig | undefined;
   let context: AudioContext | undefined;
   let decoder: AudioDecoder | undefined;
@@ -58,15 +58,15 @@ export function soundPlayer(changed: (state: 'here' | 'unsupported') => void) {
   return {
     describe(text: string) {
       const told = (form = readForm(text));
-      if (typeof AudioDecoder === 'undefined') return changed('unsupported');
+      if (typeof AudioDecoder === 'undefined') return playable(false);
       void AudioDecoder.isConfigSupported(told).then(
         ({ supported }) => {
           if (form !== told) return;
-          changed(supported ? 'here' : 'unsupported');
+          playable(Boolean(supported));
           if (supported) startDecoder();
           else form = undefined;
         },
-        () => changed('unsupported'),
+        () => playable(false),
       );
     },
     play(time: number, content: Uint8Array<ArrayBuffer>) {

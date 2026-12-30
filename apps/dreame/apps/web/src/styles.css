@@ -739,11 +739,11 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .robot-camera-view canvas ~ p { position: relative; padding: 4px 12px; border-radius: var(--radius-md); background: var(--surface); color: var(--text); }
 .robot-camera-view time { position: absolute; inset-block-start: 6px; inset-inline-start: 6px; padding: 2px 8px;
   border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font-size: var(--text-xs); }
-.robot-video-sound { position: absolute; inset-block-end: 8px; inset-inline: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
-.robot-video-sound > p { max-width: 100%; padding: 4px 12px; border-radius: var(--radius-md); background: var(--surface); color: var(--text); text-align: center; line-height: 1.35; }
-.robot-video-sound > p[data-warning] { color: var(--danger-text); }
-.robot-video-sound::before { content: ""; order: 1; flex-basis: 100%; }
-.robot-video-sound > :not(p) { order: 2; }
+.robot-video-talk { position: absolute; inset-block-end: 8px; inset-inline: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
+.robot-video-talk > p { max-width: 100%; padding: 4px 12px; border-radius: var(--radius-md); background: var(--surface); color: var(--text); text-align: center; line-height: 1.35; }
+.robot-video-talk > p[data-warning] { color: var(--danger-text); }
+.robot-video-talk::before { content: ""; order: 1; flex-basis: 100%; }
+.robot-video-talk > :not(p) { order: 2; }
 .robot-camera-notice { font-size: var(--text-sm); line-height: 1.35; text-align: center; }
 .robot-camera-notice[role="alert"] { color: var(--danger-text); }
 .robot-camera > .secondary-button { align-self: center; }
