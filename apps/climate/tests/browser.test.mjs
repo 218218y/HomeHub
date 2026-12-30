@@ -184,7 +184,15 @@ test('Every remote device keeps its own climate display', { timeout: 30_000 }, a
     return { page, size, open };
   };
   const [phone, computer] = await Promise.all([connect(), connect()]);
+  const other = await phone.page.context().newPage();
+  await other.goto(phone.page.url());
+  const otherSize = other.getByRole('combobox', { name: 'גודל כרטיסים' });
+  await otherSize.waitFor();
   await phone.size.selectOption('large');
+  await other.waitForFunction(
+    () => document.querySelector('select option[value="large"]')?.parentElement?.value === 'large',
+  );
+  await other.close();
   await phone.page.getByRole('combobox', { name: 'סדר מזגנים' }).selectOption('area');
   await Promise.all([phone.open(), computer.open()]);
   assert.equal(await phone.size.inputValue(), 'large');
@@ -299,7 +307,14 @@ test('Climate cards show live operating states and step the reported setpoint', 
     { capabilities: ['power', 'mode'] },
   );
   const unknown = device(6, 'כניסה', {});
-  const display = { theme: 'light', layout: 'cards', size: 'normal', sort: 'manual', order: [], network: null };
+  const display = {
+    theme: 'light',
+    layout: 'cards',
+    size: 'normal',
+    sort: 'manual',
+    order: ['missing'],
+    network: null,
+  };
   const overview = {
     devices: [cool, heat, off, offline, fan, unknown],
     display,
@@ -787,12 +802,12 @@ test('Climate cards show live operating states and step the reported setpoint', 
   await page.locator('.device-drag-preview').waitFor();
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2);
   await page.locator('.device-grid > .device-card[data-id="' + off.id + '"]:first-child').waitFor();
-  assert.deepEqual(display.order, []);
+  assert.deepEqual(display.order, ['missing']);
   const reorderSaved = page.waitForResponse(response => response.url().endsWith('/api/display'));
   await page.mouse.up();
   await reorderSaved;
   assert.deepEqual(await order(), [off.id, cool.id]);
-  assert.deepEqual(display.order.slice(0, 3), [off.id, heat.id, cool.id]);
+  assert.deepEqual(display.order.slice(0, 4), ['missing', off.id, heat.id, cool.id]);
   assert.equal(await page.getByRole('dialog').count(), 0);
   await broadcastTheme('light');
   assert.deepEqual(errors, []);

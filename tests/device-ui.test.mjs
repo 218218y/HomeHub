@@ -559,9 +559,16 @@ async function exerciseLighting(page, actions) {
   }
   await page.mouse.move(0, 0);
   await pointed.waitFor({ state: 'detached' });
+  const transition = page.getByRole('combobox', { name: 'מעבר בין מצבים' });
+  await transition.selectOption('2500');
+  await button('פרופילים').click();
+  await button('שליטה').click();
+  assert.equal(await transition.inputValue(), '2500');
   await button('תאורת לילה').click();
   await page.locator('#notice').getByText('מצב התאורה אומת').waitFor();
   assert.equal(actions.at(-1).body.main_night, true);
+  assert.equal(actions.at(-1).body.transition_ms, 2500);
+  await transition.selectOption('0');
 
   let posted, release;
   const deletes = [];

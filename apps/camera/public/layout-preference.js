@@ -162,3 +162,24 @@ export function encodeCameraPreferences(preferences, order) {
   if (serialized.length > storageLimit) throw new RangeError('Camera preferences exceed storage limit');
   return serialized;
 }
+
+// Reorder the available cameras in their existing slots, leaving temporarily
+// missing cameras in place. Newly discovered cameras receive the remaining slots.
+/** @param {string[]} saved @param {string[]} visible */
+export function reorderedCameras(saved, visible) {
+  const moved = new Set(visible);
+  let next = 0;
+  const order = uniqueIds(saved).map(id => (moved.has(id) ? (visible[next++] ?? id) : id));
+  return [...order, ...visible.slice(next)];
+}
+
+/** @param {Storage} storage @param {Preferences} current @param {(keyof Preferences)[]} fields @param {string} [room] */
+export function persistCameraChanges(storage, current, fields, room) {
+  const latest = decodeCameraPreferences(storage.getItem(layoutKey));
+  for (const field of fields) {
+    if (field === 'roomOrders' && room && Array.isArray(current.roomOrders[room])) {
+      latest.roomOrders = { ...latest.roomOrders, [room]: current.roomOrders[room] };
+    } else Object.assign(latest, { [field]: current[field] });
+  }
+  storage.setItem(layoutKey, encodeCameraPreferences(latest, latest.order));
+}

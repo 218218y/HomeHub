@@ -4,7 +4,7 @@ import { buildCard, observer } from './live-card.js';
 import { canUseNativeActions, engineChoice } from './live-choice.js';
 import { releaseControl, setFocus } from './live-focus.js';
 import { editor, presentationConflict, setPresentation, updateShortcutChoices } from './live-names.js';
-import { renderOrder, reorder, savePreferences } from './live-order.js';
+import { renderOrder, reorder } from './live-order.js';
 import {
   cameraPower,
   camerasOf,
@@ -34,7 +34,7 @@ let catalogNeedsRefresh = false;
 export function applyCatalogRows(cameras, sources, preview = false) {
   if (shortcut) cameras = cameras.filter(camera => (camera.layoutId ?? camera.id) === shortcut);
   reorder.cancel();
-  const previousOrder = page.order.length ? camerasOf(page.order).map(camera => camera.layoutId) : preferences.order;
+  const previousOrder = [...preferences.order, ...camerasOf(page.order).map(camera => camera.layoutId)];
   const changes = inventoryChanges([...devices.values()], cameras, sources);
   for (const camera of camerasOf(changes.pending)) setCatalogPending(camera, true);
   for (const camera of camerasOf(changes.removed)) {
@@ -159,7 +159,6 @@ export async function refreshCatalog() {
             if (![...devices.values()].some(camera => camera.features?.group === group)) selectedLenses.delete(group);
           for (const [group, id] of xiaomiGroups)
             if (devices.get(id)?.features?.group !== group) xiaomiGroups.delete(group);
-          if (page.order.length && !catalogNeedsRefresh) savePreferences();
           for (const camera of devices.values()) {
             if (!previouslyAvailable.has(camera.id) && engineChoice(camera).available && camera.retryTimer) {
               clearTimeout(camera.retryTimer);

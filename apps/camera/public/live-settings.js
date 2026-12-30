@@ -33,7 +33,7 @@ export const settingsActions = {
     pageView.update({ columns: value });
     for (const camera of devices.values()) updateSizeAvailability(camera);
     cameraLayout.update();
-    savePreferences();
+    savePreferences('columns');
   },
   engine(value) {
     if (!engines.has(value)) return;
@@ -41,7 +41,7 @@ export const settingsActions = {
     pageView.update({ engine: value });
     xiaomiGroups.clear();
     for (const camera of devices.values()) if (camera.wanted) setWanted(camera, true, true);
-    savePreferences();
+    savePreferences('engine');
     syncPresentation();
   },
   quality(value) {
@@ -54,7 +54,7 @@ export const settingsActions = {
   dualView(value) {
     preferences.dualView = value;
     pageView.update({ dualView: value });
-    savePreferences();
+    savePreferences('dualView');
     syncPresentation();
   },
   audio(value) {
@@ -67,7 +67,7 @@ export const settingsActions = {
       if (camera.soundEnabled && camera.live && !camera.archivePaused) camera.player?.resume();
     }
     for (const review of page.cardReviews) if (review.group !== undefined) review.setDefaultAudio(value);
-    savePreferences();
+    savePreferences('audioByDefault');
   },
   volume(value) {
     preferences.volume = value;
@@ -77,21 +77,22 @@ export const settingsActions = {
       updateTile(item);
     }
   },
-  saveVolume: savePreferences,
+  saveVolume: () => savePreferences('volume'),
   resume(value) {
     preferences.resumeSelection = value;
     pageView.update({ resumeSelection: value });
     if (!value) preferences.selected.clear();
-    savePreferences();
+    savePreferences('resumeSelection', 'selected');
   },
   policy(value) {
     if (!policies.has(value)) return;
     preferences.policy = value;
     pageView.update({ policy: value });
-    savePreferences();
+    savePreferences('policy');
     syncVisibility();
   },
   resetLayout() {
+    preferences.order = [];
     preferences.columns = 'auto';
     preferences.large.clear();
     preferences.roomOrders = {};
@@ -100,7 +101,7 @@ export const settingsActions = {
     renderOrder();
     for (const camera of devices.values()) updateTile(camera);
     cameraLayout.update();
-    savePreferences();
+    if (!savePreferences('order', 'columns', 'large', 'roomOrders')) return;
     announce('הפריסה אופסה');
   },
   reorder() {
@@ -114,6 +115,7 @@ export const settingsActions = {
     const layout = preferences.layouts.find(item => item.name === name);
     if (!layout) return;
     page.order = orderCameraInventory([...devices.values()], layout.order, page.catalogOrder);
+    preferences.order = [...layout.order];
     preferences.columns = layout.columns;
     preferences.large = new Set(layout.large);
     if (layout.roomOrders) preferences.roomOrders = layout.roomOrders;
@@ -121,7 +123,7 @@ export const settingsActions = {
     renderOrder();
     for (const camera of devices.values()) updateTile(camera);
     cameraLayout.update();
-    savePreferences();
+    savePreferences('order', 'columns', 'large', 'roomOrders');
     reconcile();
   },
   saveLayout(name) {
@@ -138,13 +140,13 @@ export const settingsActions = {
     };
     preferences.layouts = [...preferences.layouts, layout];
     pageView.update({ layouts: preferences.layouts });
-    savePreferences();
+    if (!savePreferences('layouts')) return;
     announce('הפריסה נשמרה');
   },
   deleteLayout(name) {
     preferences.layouts = preferences.layouts.filter(layout => layout.name !== name);
     pageView.update({ layouts: preferences.layouts });
-    savePreferences();
+    if (!savePreferences('layouts')) return;
     announce('הפריסה השמורה נמחקה');
   },
   checkService: () => void serviceCheck.run(),

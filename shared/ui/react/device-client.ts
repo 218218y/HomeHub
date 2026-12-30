@@ -174,12 +174,14 @@ export function deviceClient(
     method = 'GET',
     data?: unknown,
     signal?: AbortSignal,
+    delivery?: Pick<RequestInit, 'keepalive'>,
   ) {
     const limit = AbortSignal.timeout(options.timeout ?? 22000);
     const deadline = signal ? AbortSignal.any([signal, limit]) : limit;
     const send = () =>
       fetch(base + path, {
         method,
+        keepalive: delivery?.keepalive === true,
         headers: { ...headers, ...(data !== undefined && { 'Content-Type': 'application/json' }) },
         ...(data !== undefined && { body: JSON.stringify(data) }),
         cache: 'no-store',

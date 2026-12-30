@@ -116,11 +116,11 @@ export function App() {
   const device = devices.find(item => item.id === selection) ?? devices[0];
   const id = device?.id;
   useEffect(() => {
-    // Only a successful response for the current selection can replace it.
+    // Follow the available device for polling without erasing the explicit choice on a partial list.
     if (stream.freshness === 'current' && stream.value.selection === selection && (id ?? null) !== selection) {
-      select(id ?? null);
+      setSelection(id ?? null);
     }
-  }, [id, select, selection, stream]);
+  }, [id, selection, stream]);
   const controllable = (field: string) =>
     control && stream.freshness === 'current' && device?.availability === 'online' && device.controls.includes(field);
   const online = stream.freshness === 'current' && device?.availability === 'online';
@@ -156,6 +156,7 @@ export function App() {
       device?.name,
       async () => {
         await api('/devices/' + id, none, 'DELETE');
+        if (savedSelection() === id) select(devices.find(item => item.id !== id)?.id ?? null);
         setTab('control');
         reload();
       },

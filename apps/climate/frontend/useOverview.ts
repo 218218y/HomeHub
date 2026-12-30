@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { api, decodeOverview, mount, type Display, type Overview } from './api';
-import { readDeviceDisplay, saveDeviceDisplay } from './device-display';
+import { displayKey, readDeviceDisplay, saveDeviceDisplay } from './device-display';
 import { applicationSocket, jsonObject } from '../../../shared/ui/react/device-client';
 import type { Reading } from '../../../shared/ui/react/usePolling';
 import { resolvedTheme, subscribePresentation, themePreference } from '../../../shared/ui/react/presentation';
@@ -43,6 +43,14 @@ export function useOverview(fail: (error: unknown) => void) {
   const [ownDisplay, setOwnDisplay] = useState<Partial<Display> | undefined>(() =>
     mount ? readDeviceDisplay() : undefined,
   );
+  useEffect(() => {
+    if (!mount) return;
+    const sync = (event: StorageEvent) => {
+      if (event.key === displayKey || event.key === null) setOwnDisplay(readDeviceDisplay());
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
   const latest = useRef<Overview>(empty);
   const writes = useRef<Promise<void>>(Promise.resolve());
   const writeId = useRef(0);
@@ -166,9 +174,14 @@ export function useOverview(fail: (error: unknown) => void) {
     if (mount) {
       // Through the gateway each device keeps its own view. Only the network belongs to the service.
       const { network, ...view } = patch;
-      const own = { ...ownDisplay, ...view };
-      setOwnDisplay(own);
-      saveDeviceDisplay(own);
+      if (Object.keys(view).length) {
+        const own = { ...readDeviceDisplay(), ...view };
+        if (saveDeviceDisplay(own)) setOwnDisplay(own);
+        else {
+          setOwnDisplay(previous => ({ ...previous, ...view }));
+          fail(new Error('העדפות התצוגה לא נשמרו בדפדפן. השינוי תקף למסך הנוכחי בלבד.'));
+        }
+      }
       if (network === undefined) return;
       patch = { network };
     }
@@ -178,7 +191,7 @@ export function useOverview(fail: (error: unknown) => void) {
       try {
         const display = { ...latest.current.display, ...patch };
         const started = revision.current;
-        await api('/display', jsonObject, 'PUT', display);
+        await api('/display', jsonObject, 'PUT', display, undefined, { keepalive: true });
         if (started === revision.current) accept({ ...latest.current, display });
         await refresh().catch(fail);
       } catch (error) {

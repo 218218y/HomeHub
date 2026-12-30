@@ -3,7 +3,7 @@ import { layouts, sizes, sorts, type Display } from './api';
 // Through the gateway one service answers many devices, so each keeps its own view in its
 // browser. The theme has its own owner, and the network belongs to the service.
 type DeviceDisplay = Partial<Pick<Display, 'layout' | 'size' | 'sort' | 'order'>>;
-const key = 'climate.device-display.v1';
+export const displayKey = 'climate.device-display.v1';
 const orderLimit = 256;
 
 export function parseDeviceDisplay(raw: string | null): DeviceDisplay {
@@ -25,7 +25,7 @@ export function parseDeviceDisplay(raw: string | null): DeviceDisplay {
 
 export function readDeviceDisplay(): DeviceDisplay {
   try {
-    return parseDeviceDisplay(localStorage.getItem(key));
+    return parseDeviceDisplay(localStorage.getItem(displayKey));
   } catch {
     return {};
   }
@@ -34,8 +34,9 @@ export function readDeviceDisplay(): DeviceDisplay {
 /** Without storage the choice still holds until the page closes. */
 export function saveDeviceDisplay(display: DeviceDisplay) {
   try {
-    localStorage.setItem(key, JSON.stringify(display));
+    localStorage.setItem(displayKey, JSON.stringify(display));
+    return true;
   } catch {
-    /* Private browsing or a full store. */
+    return false;
   }
 }

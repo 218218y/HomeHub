@@ -75,3 +75,16 @@ test('storage synchronization, invalid data and storage failure are safe', () =>
   assert.equal(blocked.setCamera('a', 'low'), false);
   assert.equal(blocked.valueFor('a'), 'low');
 });
+
+test('an older tab setting one camera keeps newer default and other overrides', () => {
+  const disk = storage();
+  const a = createLiveQualityPreference(disk);
+  const b = createLiveQualityPreference(disk);
+  a.setAll('high');
+  a.setCamera('yard', 'low');
+  b.setCamera('kitchen', 'auto');
+  const reopened = createLiveQualityPreference(disk);
+  assert.equal(reopened.valueFor('other'), 'high');
+  assert.equal(reopened.valueFor('yard'), 'low');
+  assert.equal(reopened.valueFor('kitchen'), 'auto');
+});

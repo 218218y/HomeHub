@@ -2,29 +2,29 @@
 import { orderCameraInventory } from './camera-inventory.js';
 import { bindCameraLayout } from './camera-layout.js';
 import { bindCameraReorder } from './camera-reorder.js';
-import { encodeCameraPreferences, layoutKey as storageKey } from './layout-preference.js';
+import { persistCameraChanges, reorderedCameras } from './layout-preference.js';
 import { alternateLens, matchesRoom } from './live-choice.js';
 import { announce, camerasOf, devices, grid, page, pageView, preferences, shortcut } from './live-page.js';
 import { closeTileActions } from './live-tile.js';
 
-export function savePreferences() {
+/** @param {...keyof import('./layout-preference.js').Preferences} fields */
+export function savePreferences(...fields) {
   if (shortcut) return;
   try {
-    if (preferences.resumeSelection && devices.size) {
+    if (!fields.length) fields.push('selected');
+    if (fields.includes('selected') && preferences.resumeSelection && devices.size) {
       for (const camera of devices.values()) {
+        if (camera.catalogPending) continue;
         if (camera.wanted && !camera.focusAutoplay && !alternateLens(camera)) preferences.selected.add(camera.layoutId);
         else preferences.selected.delete(camera.layoutId);
       }
     }
-    localStorage.setItem(
-      storageKey,
-      encodeCameraPreferences(
-        preferences,
-        page.order.length ? camerasOf(page.order).map(camera => camera.layoutId) : preferences.order,
-      ),
-    );
+    const room = fields.length === 1 && fields[0] === 'roomOrders' ? page.roomFilter : undefined;
+    persistCameraChanges(localStorage, preferences, fields, room);
+    return true;
   } catch {
-    // Layout remains usable when browser storage is blocked.
+    pageView.update({ issue: 'העדפות המצלמות לא נשמרו. בדקו את הרשאות האחסון והמקום הפנוי בדפדפן.' });
+    return false;
   }
 }
 
@@ -121,14 +121,16 @@ function commitOrder(ids, id) {
   if (page.roomFilter) {
     preferences.roomOrders = {
       ...preferences.roomOrders,
-      [page.roomFilter]: [...new Set([...keys, ...savedRoomOrder()])],
+      [page.roomFilter]: reorderedCameras(savedRoomOrder(), keys),
     };
   } else {
     page.order = ids;
+    preferences.order = reorderedCameras(preferences.order, keys);
     const large = preferences.large;
     preferences.large = new Set([...keys.filter(key => large.has(key)), ...large]);
   }
-  savePreferences();
+  if (page.roomFilter) savePreferences('roomOrders');
+  else savePreferences('order', 'large');
   renderOrder();
   if (!moved) return;
   if (activeControl instanceof HTMLButtonElement && activeControl.disabled) {

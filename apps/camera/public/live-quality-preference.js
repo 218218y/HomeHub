@@ -71,6 +71,7 @@ export function createLiveQualityPreference(storage) {
     /** @param {unknown} id @param {unknown} value */
     setCamera(id, value) {
       if (typeof id !== 'string' || !validLiveQuality(value)) return false;
+      state = decode(read(liveQualityKey)) ?? state;
       if (value === state.default) state.overrides.delete(id);
       else state.overrides.set(id, value);
       return save();

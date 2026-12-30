@@ -55,6 +55,16 @@ const modes: [keyof typeof actions, string, IconName][] = [
   ['off', 'כיבוי הכול', 'power'],
 ];
 
+const transitionKey = 'lighting.transition-ms.v1';
+function savedTransition() {
+  try {
+    const value = localStorage.getItem(transitionKey);
+    return value === '500' || value === '1000' || value === '2500' ? Number(value) : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function Control({
   name,
   profile,
@@ -74,7 +84,26 @@ export function Control({
   favorites: ReactNode;
   next: string | undefined;
 }) {
-  const [transition, setTransition] = useState(0);
+  const [transition, setTransition] = useState(savedTransition);
+  const [temporary, setTemporary] = useState(false);
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key !== transitionKey && event.key !== null) return;
+      setTransition(savedTransition());
+      setTemporary(false);
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
+  function chooseTransition(value: string) {
+    setTransition(Number(value));
+    try {
+      localStorage.setItem(transitionKey, value);
+      setTemporary(false);
+    } catch {
+      setTemporary(true);
+    }
+  }
   const write = (action: Action) => apply({ ...action, transition_ms: transition });
   const { light, edit } = useChosenLight({ state, disabled, pending, apply: write });
   const shines = (action: Action) =>
@@ -130,13 +159,14 @@ export function Control({
       <footer className="control-foot">
         <label>
           מעבר בין מצבים
-          <select value={transition} onChange={event => setTransition(Number(event.target.value))}>
+          <select value={transition} onChange={event => chooseTransition(event.target.value)}>
             <option value={0}>מיידי</option>
             <option value={500}>חצי שנייה</option>
             <option value={1000}>שנייה</option>
             <option value={2500}>2.5 שניות</option>
           </select>
         </label>
+        {temporary && <small role="status">משך המעבר נשמר למסך הנוכחי בלבד. בדקו הרשאות אחסון בדפדפן.</small>}
         {next && (
           <p>
             <Icon name="schedules" />

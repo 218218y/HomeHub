@@ -106,7 +106,15 @@ export function Devices({
       const positions = new Set(visible.map(d => d.id));
       if (ids.length !== positions.size || ids.some(id => !positions.has(id))) return;
       let next = 0;
-      changeDisplay({ sort: 'manual', order: sorted.map(d => (positions.has(d.id) ? (ids[next++] ?? d.id) : d.id)) });
+      const reordered = sorted.map(d => (positions.has(d.id) ? (ids[next++] ?? d.id) : d.id));
+      // Keep the slots of devices absent from a partial overview.
+      const present = new Set(reordered);
+      const missing = new Set(order.filter(id => !present.has(id)).slice(0, Math.max(0, 200 - present.size)));
+      let slot = 0;
+      const saved = order
+        .filter(id => present.has(id) || missing.has(id))
+        .map(id => (missing.has(id) ? id : reordered[slot++]!));
+      changeDisplay({ sort: 'manual', order: saved });
     };
   });
   useLayoutEffect(() => {

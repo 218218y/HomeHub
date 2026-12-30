@@ -6,6 +6,9 @@ import {
   decodeCameraPreferences,
   encodeCameraPreferences,
   readCameraPreferences,
+  persistCameraChanges,
+  reorderedCameras,
+  layoutKey,
 } from '../public/layout-preference.js';
 import { liveSound } from '../public/live-policy.js';
 
@@ -104,4 +107,36 @@ test('camera preferences never serialize a record larger than the supported read
   const prefs = decodeCameraPreferences(null);
   assert.throws(() => encodeCameraPreferences(prefs, ['a'.repeat(65536)]), RangeError);
   assert.equal(decodeCameraPreferences(encodeCameraPreferences(prefs, ['a'])).order[0], 'a');
+});
+
+test('partial inventories and stale tabs preserve camera order, audio and layouts', () => {
+  let raw = JSON.stringify({
+    order: ['b', 'gone', 'a'],
+    audioByDefault: true,
+    volume: 61,
+    roomOrders: { yard: ['b', 'a'] },
+  });
+  const storage = {
+    getItem: () => raw,
+    setItem: (key, value) => {
+      assert.equal(key, layoutKey);
+      raw = value;
+    },
+  };
+  const first = readCameraPreferences(storage);
+  const stale = readCameraPreferences(storage);
+  first.order = reorderedCameras(first.order, ['a', 'b', 'c']);
+  first.audioByDefault = false;
+  persistCameraChanges(storage, first, ['order', 'audioByDefault']);
+  first.roomOrders.yard = ['a', 'b'];
+  persistCameraChanges(storage, first, ['roomOrders'], 'yard');
+  stale.roomOrders.hall = ['c'];
+  persistCameraChanges(storage, stale, ['roomOrders'], 'hall');
+  stale.volume = 22;
+  persistCameraChanges(storage, stale, ['volume']);
+  const reopened = readCameraPreferences(storage);
+  assert.deepEqual(reopened.order, ['a', 'gone', 'b', 'c']);
+  assert.deepEqual(reopened.roomOrders, { yard: ['a', 'b'], hall: ['c'] });
+  assert.equal(reopened.audioByDefault, false);
+  assert.equal(reopened.volume, 22);
 });

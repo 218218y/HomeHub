@@ -162,7 +162,7 @@ function cardActions(camera) {
       reorder.cancel();
       if (preferences.large.has(camera.layoutId)) preferences.large.delete(camera.layoutId);
       else preferences.large.add(camera.layoutId);
-      savePreferences();
+      savePreferences('large');
       updateTile(camera);
       cameraLayout.update();
     },
@@ -182,7 +182,8 @@ function cardActions(camera) {
     switchEngine: () => switchGroupEngine(camera),
     /** @param {import('./live-quality-preference.js').LiveQuality} value */
     quality(value) {
-      liveQualityPreference.setCamera(camera.layoutId, value);
+      if (!liveQualityPreference.setCamera(camera.layoutId, value))
+        pageView.update({ issue: 'איכות הצפייה שנבחרה לא נשמרה בדפדפן.' });
       updateQuality(camera);
       void applyLiveQuality(camera, true);
     },
