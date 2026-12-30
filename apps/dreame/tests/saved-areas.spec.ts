@@ -240,7 +240,15 @@ test('a verified map hold separates native Start and Stop from removal', async (
       value,
     );
   await publish(held);
-  await expect(page.getByText('You can clean around it', { exact: false })).toBeVisible();
+  const holds = page.getByText('You can clean around it', { exact: false });
+  await expect(holds).toBeVisible();
+  // The area is told and removed beside the map. The other pages do not repeat it.
+  for (const name of ['Dock station', 'Cleaning history', 'Schedules', 'Photos', 'Settings', 'Dashboard']) {
+    await page.getByRole('navigation').getByRole('button', { name, exact: true }).click();
+    const shown = name === 'Dashboard' ? 1 : 0;
+    await expect(holds).toHaveCount(shown);
+    await expect(page.getByRole('button', { name: 'Remove temporary no-go' })).toHaveCount(shown);
+  }
   await page.locator('.action-group').getByRole('button', { name: 'Start cleaning', exact: true }).click();
   await expect.poll(() => sent[1]).toEqual({ kind: 'start' });
   await publish({ ...held, phase: 'cleaning', cleaningJob: true, workActive: true, canCancel: true });

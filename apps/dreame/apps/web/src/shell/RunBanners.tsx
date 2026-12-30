@@ -90,8 +90,9 @@ function RunProgress({ dashboard, run }: { dashboard: Dashboard; run: SharedRun 
   );
 }
 
-/** What limits this page now, above every page. `heldAreaShown`: the page has its own control for the held area. */
-export function RunBanners({ dashboard, heldAreaShown }: { dashboard: Dashboard; heldAreaShown: boolean }) {
+/** What limits this page now, above every page. The held area has its place beside the map of the dashboard, and
+ * the other pages say nothing of it. `offerHeldArea`: that place is missing, so it is offered here. */
+export function RunBanners({ dashboard, offerHeldArea }: { dashboard: Dashboard; offerHeldArea: boolean }) {
   const { t, snapshot, session, robot, access, plan } = dashboard;
   const { sharedRun, mapHold, coordinationFresh } = robot;
   const note = (key: TextKey) => (
@@ -104,7 +105,7 @@ export function RunBanners({ dashboard, heldAreaShown }: { dashboard: Dashboard;
       {access.readOnlyAccount && note('viewOnlyAccount')}
       {plan.localExecution && note('localExecutionEnabled')}
       {snapshot.exclusionBusy && !mapHold && note('planCommandLock')}
-      {sharedRun && mapHold && !heldAreaShown && <HeldArea dashboard={dashboard} run={sharedRun} />}
+      {sharedRun && mapHold && offerHeldArea && <HeldArea dashboard={dashboard} run={sharedRun} />}
       {!sharedRun && snapshot.coordinationArmed && !coordinationFresh && (
         <div className="map-warning" data-note="true">
           <span role="status">{t('coordinationUnknown')}</span>

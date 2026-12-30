@@ -138,6 +138,8 @@ test('paused cleaning retains its map and dock evidence while important alerts a
   await expect(page.getByText('Could not save the acknowledgement. Try again.')).toBeVisible();
   await expect(page.getByText(message, { exact: true })).toBeVisible();
   rejectAck = false;
+  // The other page was opened over this one, and a browser can stop drawing a page in the background.
+  await page.bringToFront();
   await acknowledge.click();
   await expect(page.getByText(message, { exact: true })).toHaveCount(0);
   await second.reload();

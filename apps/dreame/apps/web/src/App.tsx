@@ -58,7 +58,7 @@ function Application({ dashboard, page, setPage }: ApplicationProps) {
         <div className="content" data-page={page} ref={workspace}>
           <RunBanners
             dashboard={dashboard}
-            heldAreaShown={page === 'control' && Boolean(deviceId && maps.planFloor && session.csrf)}
+            offerHeldArea={page === 'control' && !(deviceId && maps.planFloor && session.csrf)}
           />
           {page === 'control' ? (
             <ControlPage dashboard={dashboard} hosts={hosts} layout={layout} />
