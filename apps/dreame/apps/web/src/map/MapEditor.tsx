@@ -1,5 +1,6 @@
 import type { MapData } from '../../../../packages/api-contracts';
 import type { TextKey } from '../../../../packages/i18n';
+import { Hint } from '../../../../../../shared/ui/react/Hint';
 import { Modal } from '../Modal';
 import { localizedRoom } from './roomNames';
 import type { MapEditorState } from './useMapEditor';
@@ -28,14 +29,18 @@ export function MapEditor({ editor, map, demo, canSave, t }: Props) {
       <div className="map-editor-top">
         <div className="segments" role="group" aria-label={t('editTools')}>
           {tools.map(kind => (
-            <button
-              type="button"
-              key={kind}
-              aria-pressed={editor.tool === kind}
-              onClick={() => editor.selectTool(kind)}
-            >
-              {t(kind)}
-            </button>
+            <Hint key={kind} text={t(`${kind}Hint`)}>
+              {described => (
+                <button
+                  type="button"
+                  {...described}
+                  aria-pressed={editor.tool === kind}
+                  onClick={() => editor.selectTool(kind)}
+                >
+                  {t(kind)}
+                </button>
+              )}
+            </Hint>
           ))}
         </div>
         <button type="button" className="text-button" onClick={() => editor.selectTool()}>

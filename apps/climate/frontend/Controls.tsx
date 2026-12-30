@@ -14,9 +14,10 @@ import {
   Wind,
   Zap,
 } from 'lucide-react';
-import { fans, modes, type Action, type Device } from './api';
+import { fans, modeHints, modes, settingHints, type Action, type Device } from './api';
 import { viewOnlyPage } from '../../../shared/ui/react/device-client';
 import { climateModes } from '../../../shared/ui/react/climate-mode.mts';
+import { Hint } from '../../../shared/ui/react/Hint';
 import { deviceState, DeviceStatus, modeIcons, PowerButton, TemperatureReadings } from './DeviceCard';
 import { CloseButton, Dialog } from './Modal';
 import { SwingPicker } from './SwingPicker';
@@ -33,7 +34,7 @@ const features = {
   air: { label: 'אוויר', Icon: Wind },
   ifeel: { label: 'I-Feel', Icon: Thermometer },
   lock: { label: 'נעילה', Icon: Lock },
-};
+} as const;
 
 function ModePicker({ device, disabled, control }: Controls) {
   if (!device.capabilities.includes('mode')) return null;
@@ -42,16 +43,20 @@ function ModePicker({ device, disabled, control }: Controls) {
       <legend>מצב עבודה</legend>
       <div className="control-rail">
         {modeIcons.map((Icon, mode) => (
-          <button
-            type="button"
-            key={mode}
-            data-climate={climateModes[mode]}
-            aria-pressed={device.state.mode === mode}
-            onClick={() => control({ mode })}
-          >
-            <Icon size={22} aria-hidden="true" />
-            {modes[mode]}
-          </button>
+          <Hint key={mode} text={modeHints[mode] ?? ''}>
+            {described => (
+              <button
+                type="button"
+                {...described}
+                data-climate={climateModes[mode]}
+                aria-pressed={device.state.mode === mode}
+                onClick={() => control({ mode })}
+              >
+                <Icon size={22} aria-hidden="true" />
+                {modes[mode]}
+              </button>
+            )}
+          </Hint>
         ))}
       </div>
     </fieldset>
@@ -66,46 +71,68 @@ function FanPicker({ device: { capabilities, state }, disabled, control }: Contr
       <legend>מהירות מפוח</legend>
       {speeds && (
         <div className="control-rail fan-steps">
-          {fans.map((label, value) => (
-            <button
-              type="button"
-              key={value}
-              aria-pressed={state.fan === value}
-              onClick={() => control({ fan: value })}
-              aria-label={value ? `מהירות ${label}` : label}
-              title={value ? `מהירות ${label}` : label}
-            >
-              {value === 0 ? (
-                <Fan size={20} aria-hidden="true" />
-              ) : (
+          {fans.map((label, value) =>
+            value === 0 ? (
+              <Hint key={value} text={settingHints.fan}>
+                {described => (
+                  <button
+                    type="button"
+                    {...described}
+                    aria-pressed={state.fan === value}
+                    onClick={() => control({ fan: value })}
+                  >
+                    <Fan size={20} aria-hidden="true" />
+                    <span>{label}</span>
+                  </button>
+                )}
+              </Hint>
+            ) : (
+              <button
+                type="button"
+                key={value}
+                aria-pressed={state.fan === value}
+                onClick={() => control({ fan: value })}
+                aria-label={`מהירות ${label}`}
+                title={`מהירות ${label}`}
+              >
                 <i aria-hidden="true" data-filled={value <= Number(state.fan)} style={{ height: 4 + value * 4 }} />
-              )}
-              <span>{label}</span>
-            </button>
-          ))}
+                <span>{label}</span>
+              </button>
+            ),
+          )}
         </div>
       )}
       {(quiet || turbo) && (
         <div className="fan-extras">
           {quiet && (
-            <button
-              type="button"
-              aria-pressed={Boolean(state.quiet)}
-              onClick={() => control({ quiet: state.quiet ? 0 : 2 })}
-            >
-              <Headphones size={17} aria-hidden="true" />
-              שקט
-            </button>
+            <Hint text={settingHints.quiet}>
+              {described => (
+                <button
+                  type="button"
+                  {...described}
+                  aria-pressed={Boolean(state.quiet)}
+                  onClick={() => control({ quiet: state.quiet ? 0 : 2 })}
+                >
+                  <Headphones size={17} aria-hidden="true" />
+                  שקט
+                </button>
+              )}
+            </Hint>
           )}
           {turbo && (
-            <button
-              type="button"
-              aria-pressed={Boolean(state.turbo)}
-              onClick={() => control({ turbo: state.turbo ? 0 : 1 })}
-            >
-              <Zap size={17} aria-hidden="true" />
-              טורבו
-            </button>
+            <Hint text={settingHints.turbo}>
+              {described => (
+                <button
+                  type="button"
+                  {...described}
+                  aria-pressed={Boolean(state.turbo)}
+                  onClick={() => control({ turbo: state.turbo ? 0 : 1 })}
+                >
+                  <Zap size={17} aria-hidden="true" />
+                  טורבו
+                </button>
+              )}
+            </Hint>
           )}
         </div>
       )}
@@ -114,24 +141,29 @@ function FanPicker({ device: { capabilities, state }, disabled, control }: Contr
 }
 
 function FeatureTiles({ device, disabled, control }: Controls) {
-  const offered = Object.entries(features).filter(([key]) => device.capabilities.includes(key));
+  const offered = (Object.keys(features) as (keyof typeof features)[]).filter(key => device.capabilities.includes(key));
   if (!offered.length) return null;
   return (
     <fieldset className="control-group feature-tiles" disabled={disabled}>
       <legend>פונקציות נוספות</legend>
       <div>
-        {offered.map(([key, { label, Icon }]) => {
+        {offered.map(key => {
+          const { label, Icon } = features[key];
           const on = key === 'health' ? device.state.health === 1 : Boolean(device.state[key]);
           return (
-            <button
-              type="button"
-              key={key}
-              aria-pressed={on}
-              onClick={() => control({ [key]: device.state[key] ? 0 : 1 })}
-            >
-              <Icon size={18} aria-hidden="true" />
-              {label}
-            </button>
+            <Hint key={key} text={settingHints[key]}>
+              {described => (
+                <button
+                  type="button"
+                  {...described}
+                  aria-pressed={on}
+                  onClick={() => control({ [key]: device.state[key] ? 0 : 1 })}
+                >
+                  <Icon size={18} aria-hidden="true" />
+                  {label}
+                </button>
+              )}
+            </Hint>
           );
         })}
       </div>

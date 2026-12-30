@@ -1,5 +1,6 @@
 // One camera on the home page: which stream it plays, and what its buttons may do now.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { cameraSteps } from '../../apps/camera/public/camera-steps.js';
 import { playbackControlsDelay } from '../../apps/camera/public/playback-controls.js';
 import { savedDualView } from '../../apps/camera/public/layout-preference.js';
 import { type createCameraGroups } from './camera-shortcut-power.tsx';
@@ -37,12 +38,27 @@ import {
 
 /** What a button of the tile asks for. */
 type Press =
-  | { kind: 'play' }
-  | { kind: 'archive' }
-  | { kind: 'talk' }
-  | { kind: 'record' }
-  | { kind: 'move'; direction: CameraDirection }
-  | { kind: 'quality'; value: Quality };
+  { kind: 'play' } | { kind: 'archive' } | { kind: 'talk' } | { kind: 'record' } | { kind: 'quality'; value: Quality };
+
+/** The movement of a camera, which lasts over many renders. Each of its steps is judged by the newest of them. */
+function useMovement(
+  send: (direction: CameraDirection) => Promise<boolean>,
+  { attempt, kept }: { attempt: Attempt | undefined; kept: boolean },
+) {
+  const [moving, setMoving] = useState(false);
+  const latest = useRef(send);
+  useEffect(() => {
+    latest.current = send;
+  });
+  const [steps] = useState(() => cameraSteps<CameraDirection>(direction => latest.current(direction), setMoving));
+  useEffect(() => steps.stop, [steps, attempt]);
+  // A press that waits for the first answer may have been let go meanwhile, so that it is a single step.
+  const [, hold] = useHeldPress(kept, (direction: CameraDirection) => {
+    steps.press(direction);
+    steps.release();
+  });
+  return { moving, move: kept ? hold : steps.press, stopMove: steps.release };
+}
 
 export function useCameraTile({
   id,
@@ -316,9 +332,11 @@ export function useCameraTile({
     const operation = { kind: action.kind, abort: new AbortController() };
     const signal = AbortSignal.any([activePlayer.signal, operation.abort.signal, AbortSignal.timeout(14000)]);
     pending.current = operation;
-    setBusy(true);
     setActionStatus('');
-    if (action.kind === 'quality') setQualityFailed(false);
+    if (action.kind === 'quality') {
+      setBusy(true);
+      setQualityFailed(false);
+    }
     try {
       const path = action.kind === 'step' ? cameraMovePath(camera.id, owner) : cameraQualityPath(camera.id);
       const body =
@@ -341,10 +359,12 @@ export function useCameraTile({
     } finally {
       if (pending.current === operation) {
         pending.current = undefined;
-        setBusy(false);
+        if (action.kind === 'quality') setBusy(false);
       }
     }
   }
+
+  const movement = useMovement(direction => send({ kind: 'step', direction }), { attempt, kept });
 
   function changeQuality(value: Quality) {
     if (!control || !current || !camera?.qualities || pending.current || (attempt && !playing)) return;
@@ -358,8 +378,7 @@ export function useCameraTile({
     else if (action.kind === 'archive') void openArchive();
     else if (action.kind === 'talk') media.current?.talk();
     else if (action.kind === 'record') void media.current?.record();
-    else if (action.kind === 'quality') changeQuality(action.value);
-    else void send({ kind: 'step', direction: action.direction });
+    else changeQuality(action.value);
   });
   function press(action: Press) {
     // Nothing has to be known to stop the picture.
@@ -381,10 +400,11 @@ export function useCameraTile({
       : undefined;
   // The button keeps its place while a command is sent or the picture waits, and only its choices wait with them.
   const showQuality = control && !!camera?.qualities && selected === 'xiaomi';
-  const qualityWaits = !shownCurrent || busy || (!!attempt && !playing);
+  const qualityWaits = !shownCurrent || busy || movement.moving || (!!attempt && !playing);
   const inArchive = archiveOpen && !!camera;
 
   return {
+    ...movement,
     actionStatus,
     attempt,
     busy,

@@ -100,6 +100,7 @@ fn own(app: &Bridge) -> Option<&'static str> {
         live,
         publish: _,
         commands: _,
+        settings: _,
         run,
         maps,
         manual_control,

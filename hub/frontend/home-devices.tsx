@@ -306,12 +306,6 @@ export function HomeDevices({
   }
   return (
     <>
-      <div className="home-shortcut-heading">
-        <div>
-          <h2>המכשירים שלי</h2>
-          {sortable && <p>לחיצה ארוכה על הכותרת לסידור</p>}
-        </div>
-      </div>
       {!items.length && (
         <div className="home-shortcut-empty">
           <strong>הבית שלכם, בלחיצה אחת</strong>

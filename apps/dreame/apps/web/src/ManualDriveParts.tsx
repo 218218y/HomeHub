@@ -318,7 +318,7 @@ export function DrivePad({ drive }: { drive: Drive }) {
           type="button"
           className="drive-direction"
           data-direction={direction}
-          data-held={pressed === direction || undefined}
+          data-held={pressed.includes(direction) || undefined}
           aria-label={messages[direction]}
           title={direction === 'reverse' && !reverseAvailable ? messages.reverseUnavailable : messages[direction]}
           disabled={
@@ -332,7 +332,8 @@ export function DrivePad({ drive }: { drive: Drive }) {
             (direction === 'reverse' && !reverseAvailable)
           }
           onPointerDown={event => {
-            if (event.button !== 0 || !event.isPrimary) return;
+            // Also a second finger: one arrow drives while the other bends the way.
+            if (event.button !== 0) return;
             event.preventDefault();
             pad.current?.focus({ preventScroll: true });
             event.currentTarget.setPointerCapture(event.pointerId);

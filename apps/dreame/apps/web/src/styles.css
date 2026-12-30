@@ -336,6 +336,7 @@ button.control-state[data-phase="paused"]:not(:disabled):hover { background: var
 .control-body { padding: 12px 14px 10px; display: grid; grid-auto-rows: max-content; gap: 13px; align-content: start; }
 .control-group h3, .route-group h3 { font-size: var(--text-md); font-weight: var(--weight-bold); margin-bottom: 6px; }
 .segments { display: flex; gap: 3px; background: var(--raised); border: 1px solid var(--edge); padding: 3px; border-radius: var(--radius-xl); }
+.segments > .hint { flex: 1; }
 .segments button { flex: 1; min-width: 0; border: 1px solid transparent; border-radius: var(--radius-lg); background: transparent; color: var(--control-text);
   min-height: 33px; padding: 5px 3px; font-size: var(--text-sm); line-height: 1.18; font-weight: var(--weight-strong); display: flex; justify-content: center; align-items: center; gap: 4px; }
 .segments button:not(:disabled, [aria-pressed="true"]):hover, .route-choices button:not(:disabled, [aria-pressed="true"]):hover { background: var(--accent-soft); }
@@ -903,7 +904,7 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 
 /* Separate vacuum and mop counts cycle like the ordinary passes button. */
 .independent-panel { display: grid; gap: 8px; margin-top: 9px; }
-.independent-toggle { flex: 1; min-inline-size: 0; justify-content: center; text-wrap: balance; }
+.independent-toggle { min-inline-size: 0; justify-content: center; text-wrap: balance; }
 .independent-toggle[aria-expanded="true"] { border-color: var(--track); color: var(--control-text); background: var(--info-bg); }
 .independent-passes { display: grid; gap: 10px; padding: 10px; border: 1px solid var(--edge); border-radius: var(--radius-xl); background: var(--raised); min-width: 0; }
 .independent-counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

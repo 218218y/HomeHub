@@ -18,6 +18,8 @@ use tokio::time::Instant;
 pub(super) struct Fence {
     pub(super) epoch: u64,
     pub(super) stops: u64,
+    /// A setting for a robot that works. See `beside_work`.
+    pub(super) beside_work: bool,
 }
 
 pub(crate) async fn execute(app: &App, input: CommandRequest) -> Api<Receipt> {
@@ -54,7 +56,11 @@ pub(super) async fn execute_with_permit(
         return Err(StatusCode::CONFLICT);
     }
     let (robot, epoch) = reachable_robot(app, &input)?;
-    let deadline = authorize(app, &input, permit, &robot, epoch, deadline).await?;
+    let deadline = if fence.is_some_and(|fence| fence.beside_work) {
+        deadline
+    } else {
+        authorize(app, &input, permit, &robot, epoch, deadline).await?
+    };
     if !stop {
         // Map readback can take time. Do not dispatch a now-expired command
         // or a command overtaken by Stop/device selection during verification.
@@ -146,7 +152,12 @@ async fn wait_for_turn<'a>(
     // Brief telemetry/receipt contention is not a competing cleaning job.
     // Wait only within this request's original budget; never replay a write.
     let admission = deadline.min(Instant::now() + Duration::from_secs(2));
-    tokio::time::timeout_at(admission, app.commands.lock())
+    let turn = if fence.is_some_and(|fence| fence.beside_work) {
+        &app.settings
+    } else {
+        &*app.commands
+    };
+    tokio::time::timeout_at(admission, turn.lock())
         .await
         .map_err(|_| {
             if Instant::now() >= deadline {
@@ -168,7 +179,7 @@ fn still_admitted(
     let armed = crate::exclusion_run::coordination_armed(&app.data_dir, input.device_id);
     if app.live.read().intact().epoch != fence.epoch
         || (!matches!(input.command, Request::Stop) && *app.stop.borrow() != fence.stops)
-        || (needs_dispatch_permit(armed, input) && permit.is_none())
+        || (!fence.beside_work && needs_dispatch_permit(armed, input) && permit.is_none())
         || (permit.is_some()
             && !crate::exclusion_run::coordination_bound(&app.data_dir, input.device_id))
     {
@@ -416,6 +427,77 @@ mod admission_tests {
     use serde_json::json;
     use uuid::Uuid;
 
+    fn fence(epoch: u64, stops: u64) -> Fence {
+        Fence {
+            epoch,
+            stops,
+            beside_work: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_setting_that_the_job_does_not_use_waits_neither_for_its_end_nor_for_a_permit() {
+        let folder = std::env::temp_dir().join(format!("dreame-beside-{}", Uuid::new_v4()));
+        let app = Bridge::new("127.0.0.1:0".into(), Default::default(), folder.clone());
+        let device = Uuid::new_v4();
+        app.reset(json!({"device":{"id":device}, "connection":"online"}));
+        let _ = crate::exclusion_run::arm_coordinated(State(app.clone()), Path(device))
+            .await
+            .unwrap();
+        let ask = |setting: serde_json::Value| CommandRequest {
+            expected_hold: None,
+            id: Uuid::new_v4(),
+            device_id: device,
+            issued_at: timestamp(),
+            interrupt: false,
+            command: serde_json::from_value(json!({"kind":"setting", "setting":setting})).unwrap(),
+        };
+        let volume = || ask(json!({"kind":"volume", "value":30}));
+        let lock = || ask(json!({"kind":"childLock", "value":true}));
+        let light = || ask(json!({"kind":"fillLight", "value":true}));
+        let beside = |input| super::super::beside_work(&app, &input);
+        let report = |key: &str, value| {
+            app.live.write().unwrap().snapshot[key] = value;
+        };
+        // A free robot: the ordinary way, with its turn among the computers.
+        assert_eq!(beside(volume()), Ok(false));
+
+        // A stage of a run holds the gate until the robot has finished it.
+        let _stage = app.commands.lock().await;
+        report("sharedRun", json!({"id": Uuid::new_v4()}));
+        report("workActive", json!(true));
+        for input in [volume(), lock(), light()] {
+            assert_eq!(beside(input), Ok(true));
+        }
+        for input in [
+            ask(json!({"kind":"customizedCleaning", "value":true})),
+            CommandRequest {
+                interrupt: true,
+                ..volume()
+            },
+            CommandRequest {
+                command: Request::Dock,
+                ..volume()
+            },
+        ] {
+            assert_eq!(beside(input), Ok(false));
+        }
+        // It passes admission at once, and is refused only because this test has no robot.
+        let sent = super::super::issue_for_device(app.clone(), volume()).await;
+        assert_eq!(sent.err(), Some(StatusCode::SERVICE_UNAVAILABLE.into()));
+
+        // Between two stages the run writes the property that this switch shares.
+        report("workActive", json!(false));
+        assert_eq!(beside(volume()), Ok(true));
+        assert_eq!(beside(light()).unwrap_err().1, Some("betweenStages"));
+        report(
+            "sharedRun",
+            json!({"id": Uuid::new_v4(), "mapHold": "held"}),
+        );
+        assert_eq!(beside(light()), Ok(true));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     #[tokio::test]
     async fn queued_public_command_rechecks_stop_selection_and_binding_before_dispatch() {
         let folder = std::env::temp_dir().join(format!("dreame-admission-{}", Uuid::new_v4()));
@@ -437,25 +519,16 @@ mod admission_tests {
         // No robot transport exists: a valid unbound request would reach the
         // unavailable check. A stale request must fail earlier at admission.
         assert!(matches!(
-            execute_with_permit(&app, input(), None, Some(Fence { epoch, stops: 0 })).await,
+            execute_with_permit(&app, input(), None, Some(fence(epoch, 0))).await,
             Err(StatusCode::SERVICE_UNAVAILABLE)
         ));
         app.stop.send_modify(|generation| *generation += 1);
         assert!(matches!(
-            execute_with_permit(&app, input(), None, Some(Fence { epoch, stops: 0 })).await,
+            execute_with_permit(&app, input(), None, Some(fence(epoch, 0))).await,
             Err(StatusCode::CONFLICT)
         ));
         assert!(matches!(
-            execute_with_permit(
-                &app,
-                input(),
-                None,
-                Some(Fence {
-                    epoch: epoch - 1,
-                    stops: 1
-                })
-            )
-            .await,
+            execute_with_permit(&app, input(), None, Some(fence(epoch - 1, 1))).await,
             Err(StatusCode::CONFLICT)
         ));
         let armed = crate::exclusion_run::arm_coordinated(State(app.clone()), Path(device))
@@ -463,7 +536,7 @@ mod admission_tests {
             .unwrap();
         assert_eq!(armed.0, json!({"armed": true}));
         assert!(matches!(
-            execute_with_permit(&app, input(), None, Some(Fence { epoch, stops: 1 })).await,
+            execute_with_permit(&app, input(), None, Some(fence(epoch, 1))).await,
             Err(StatusCode::CONFLICT)
         ));
         std::fs::remove_dir_all(folder).unwrap();

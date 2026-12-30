@@ -2,6 +2,7 @@ import { Clock, LockKeyhole, RotateCw, SlidersHorizontal, Volume2, Waves, Wind }
 import {
   carpetSensitivityLevels,
   dndPolicyAvailable,
+  idleOnlySettings,
   mopWashLevels,
   waterTemperatures,
   type DeviceSettings,
@@ -198,9 +199,9 @@ export function switchEntries({ settings, disabled, idle, t, save }: RobotSettin
     const splitDetergent = key === 'autoAddDetergent' && settings.moppingWithDetergent != null;
     const label: TextKey = splitDetergent ? 'mopWashingWithDetergent' : key;
     const detail: TextKey = splitDetergent ? 'mopWashingWithDetergentHint' : hint;
-    const more = dependents(key, settings, { disabled: disabled || !idle, t, save });
+    const more = dependents(key, settings, { disabled, t, save });
     const mountingLocked = key === 'autoMountMop' && settings.carpetStrategy === 'removeMop';
-    const whenIdle = key !== 'childLock';
+    const whenIdle = idleOnlySettings.has(key);
     return {
       group,
       id: key,

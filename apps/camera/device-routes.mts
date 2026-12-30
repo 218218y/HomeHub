@@ -486,7 +486,7 @@ export function createDeviceRoutes({
     if (!body || !directions.has(body.direction)) throw new DeviceError('invalidRequest', 400);
     const sharedSession = owner && shared.get(target.group);
     if (owner && !session && !sharedSession) throw new DeviceError('cameraBusy', 409);
-    if (!motorSteps.reserve(target.group)) throw new DeviceError('cameraBusy', 429);
+    if (!(await motorSteps.turn(target.group, abort.signal))) throw new DeviceError('cameraBusy', 429);
     if (sharedSession) await sharedSession.step(target, owner, abort.signal, body.direction);
     else if (owner)
       await requireArchiveSession(sessions.get(target.group), session, id, owner).command(

@@ -914,6 +914,25 @@ test(
       ]);
       assert.equal(await video.evaluate((node, before) => node === before, original), true);
       assert.equal(await card.locator('.ptz-status').textContent(), '');
+      // Quick presses are all steps, and a held button steps until it is released.
+      const atArrow = await move.boundingBox();
+      await page.mouse.move(atArrow.x + atArrow.width / 2, atArrow.y + atArrow.height / 4);
+      for (let clickCount = 1; clickCount <= 3; clickCount++) {
+        await page.mouse.down({ clickCount });
+        await page.mouse.up({ clickCount });
+      }
+      const still = card.locator('.ptz-controls:not([aria-busy])');
+      await still.waitFor();
+      const step = { id: cameraId, owner, kind: 'step', direction: 'up' };
+      assert.deepEqual(controls.splice(2), [step, step, step]);
+      await page.mouse.down();
+      while (controls.length < 7) await page.waitForResponse(response => response.request().method() === 'POST');
+      await page.mouse.up();
+      await still.waitFor();
+      const released = controls.length;
+      await new Promise(resolve => setTimeout(resolve, 600));
+      assert.equal(controls.length, released);
+      controls.length = 2;
       loseMove = true;
       await move.press('ArrowUp');
       await card.getByText('תוצאת פקודת התנועה אינה ידועה.').waitFor();
@@ -1852,10 +1871,12 @@ test(
     await phone.page.waitForFunction(() => window.opened.length);
     assert.deepEqual(await phone.opened(), [connectionLink(computer, 'android', 'home')]);
     assert.equal(await inner.evaluate(() => document.body.innerText), before);
-    // In this page the first tool is the right-most one, with the management beside it.
-    const left = async selector => (await inner.locator(selector).boundingBox()).x;
-    assert.ok((await left('#remote-desktop')) > (await left('#manage')));
-    assert.ok((await left('#manage')) > (await left('#theme')));
+    // At the top the first tool is the right-most one. The management is below everything, on the left.
+    const place = selector => inner.locator(selector).boundingBox();
+    const [remote, theme, manage] = await Promise.all(['#remote-desktop', '#theme', '#manage'].map(place));
+    assert.ok(remote.x > theme.x);
+    assert.ok(manage.y > theme.y + theme.height);
+    assert.ok(manage.x < (await inner.evaluate(() => innerWidth)) / 2);
     assert.equal(
       await inner.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
       true,

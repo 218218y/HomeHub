@@ -1,4 +1,5 @@
 // Where the louvres of an air conditioner send the air: still in one of five directions, or sweeping.
+import { Hint } from '../../../shared/ui/react/Hint';
 import { horizontalSwing, verticalSwing } from './api';
 
 const directions = [0, 1, 2, 3, 4];
@@ -44,10 +45,19 @@ export function SwingPicker({
   // Still directions are 2 to 6. The partial sweeps of the vertical louvres are the same five places, from 7.
   const place = sweep ? selected - 7 : still ? selected - 2 : 2;
   const modes = [
-    { label: 'ברירת מחדל', value: 0, chosen: selected === 0 },
-    { label: 'סריקה מלאה', value: 1, chosen: selected === 1 },
-    { label: 'זווית קבועה', value: place + 2, chosen: still },
-    ...(axis === 'vertical' ? [{ label: 'סריקה חלקית', value: place + 7, chosen: sweep }] : []),
+    { label: 'ברירת מחדל', value: 0, chosen: selected === 0, hint: 'היחידה קובעת בעצמה את כיוון התריס.' },
+    { label: 'סריקה מלאה', value: 1, chosen: selected === 1, hint: 'התריס נע הלוך וחזור מקצה לקצה.' },
+    { label: 'זווית קבועה', value: place + 2, chosen: still, hint: 'התריס עומד בזווית אחת, שבוחרים מתחת.' },
+    ...(axis === 'vertical'
+      ? [
+          {
+            label: 'סריקה חלקית',
+            value: place + 7,
+            chosen: sweep,
+            hint: 'התריס נע הלוך וחזור רק בתחום קטן, שבוחרים מתחת.',
+          },
+        ]
+      : []),
   ];
   const first = sweep ? 7 : 2;
   const choose = (value: number) => {
@@ -57,10 +67,14 @@ export function SwingPicker({
     <fieldset className="control-group swing-picker" disabled={disabled} data-sweeping={selected === 1}>
       <legend>{axis === 'vertical' ? 'תריס אנכי' : 'תריס אופקי'}</legend>
       <div className="swing-modes">
-        {modes.map(({ label, value, chosen }) => (
-          <button type="button" key={label} aria-pressed={chosen} onClick={() => choose(value)}>
-            {label}
-          </button>
+        {modes.map(({ label, value, chosen, hint }) => (
+          <Hint key={label} text={hint}>
+            {described => (
+              <button type="button" {...described} aria-pressed={chosen} onClick={() => choose(value)}>
+                {label}
+              </button>
+            )}
+          </Hint>
         ))}
       </div>
       <div className="swing-steps" role="group" aria-label={sweep ? 'טווח סריקה' : 'זווית התריס'} dir="ltr">

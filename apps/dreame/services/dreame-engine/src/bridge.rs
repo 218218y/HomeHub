@@ -36,6 +36,8 @@ pub(super) struct Bridge {
     pub(super) live: RwLock<Live>,
     pub(super) publish: watch::Sender<Arc<String>>,
     pub(super) commands: Arc<tokio::sync::Mutex<()>>,
+    /// One at a time for the settings that do not wait for a running job, which holds `commands`.
+    pub(super) settings: tokio::sync::Mutex<()>,
     pub(super) run: SharedRun,
     pub(super) maps: MapSignals,
     pub(super) manual_control: manual_control::ManualControl,
@@ -195,6 +197,7 @@ impl Bridge {
             }),
             publish,
             commands: Default::default(),
+            settings: Default::default(),
             run: SharedRun::new(),
             maps: MapSignals::new(),
             manual_control: Default::default(),

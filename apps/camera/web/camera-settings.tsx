@@ -386,7 +386,7 @@ function ViewingSettings({
       <SettingSwitch
         inputId="resume-selection"
         title="הפעל את המצלמות שבחרתי בפתיחה הבאה"
-        detail="זכור את בחירת המצלמות"
+        detail="בפתיחה הבאה ייפתחו לבד אותן מצלמות שצפיתם בהן"
         checked={state.resumeSelection}
         change={actions?.resume}
       />
@@ -407,10 +407,11 @@ function StreamSettings({ state, actions }: { state: Settings; actions: Settings
         <option value="go2rtc">go2rtc – צפייה מהירה</option>
         <option value="xiaomi">Xiaomi – צפייה ושליטה</option>
       </select>
+      <small>הדרך שבה התמונה מגיעה מהמצלמה. go2rtc נפתח מהר יותר, ו־Xiaomi מאפשר גם את פעולות המצלמה.</small>
       <SettingSwitch
         inputId="live-dual-view"
         title="צפייה בשתי עדשות C500os דרך Xiaomi"
-        detail="שידור מקביל במצלמות נתמכות"
+        detail="מצלמה עם שתי עדשות מציגה את שתיהן יחד. פועל רק במנוע Xiaomi."
         checked={state.dualView}
         change={actions?.dualView}
       />
@@ -424,6 +425,9 @@ function StreamSettings({ state, actions }: { state: Settings; actions: Settings
         <option value="balanced">שמירה בהגדלה, חיסכון בהקלטות</option>
         <option value="economy">חיסכון במיקוד ואחרי דקה ברקע</option>
       </select>
+      <small>
+        מה קורה לשידורים כשמגדילים מצלמה, צופים בהקלטה או משאירים את הדף ברקע. שמירה חוזרת מהר, וחיסכון מפחית עומס.
+      </small>
     </>
   );
 }

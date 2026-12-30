@@ -44,6 +44,7 @@ const namedReasons: ReadonlySet<string> = new Set([
   'mapHoldConflict',
   'mapRestorePending',
   'robotNotReady',
+  'betweenStages',
   'shortcutMapChanged',
   'zoneCovered',
   'invalidZone',

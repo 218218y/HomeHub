@@ -82,7 +82,8 @@ type Actions = {
   talk: () => void;
   record: () => void;
   download: () => void;
-  move: (direction: Direction) => void;
+  press: (direction: Direction) => void;
+  release: () => void;
 };
 type CardProps = CardView & { grid: Element; card: RefObject<HTMLElement | null>; actions: Actions };
 
@@ -207,7 +208,7 @@ function CameraCard(view: CardProps) {
         </div>
         <TalkStatus view={view.talk} />
         <PlaybackButtons view={view} />
-        {view.movement && <MovementPad {...view.movement} move={actions.move} />}
+        {view.movement && <MovementPad {...view.movement} press={actions.press} release={actions.release} />}
       </div>
     </article>,
     view.grid,

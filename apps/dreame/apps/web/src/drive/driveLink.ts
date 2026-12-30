@@ -11,6 +11,9 @@ import { boundedJson } from '../../../../../../shared/ui/react/device-client.ts'
 import { prefix, read } from '../api';
 
 export type Direction = 'forward' | 'left' | 'right' | 'reverse';
+type Pace = 'gentle' | 'full';
+/** One movement. An arrow to the side bends a drive ahead or back, and alone turns on the spot. */
+export type DriveStep = { direction: Direction; pace: Pace; steer?: { side: 'left' | 'right'; pace: Pace } };
 export type DriveStatus = ReturnType<typeof decodeDriveStatus>;
 
 /** The requests of manual drive to the engine. Each one is sent once; whether to ask again is the caller's decision. */
@@ -20,8 +23,8 @@ export function driveLink(device: string, csrf: string, path: string) {
   return {
     status: (signal: AbortSignal) => read(path, decodeDriveStatus, 'GET', undefined, undefined, signal),
     arm: () => post(decodeDriveLease, { action: 'arm', device }, AbortSignal.timeout(11_000)),
-    hold: (lease: string, direction: Direction, sequence: number, pace: 'gentle' | 'full') =>
-      post(decodeDriveHold, { action: 'hold', lease, direction, sequence, pace }, AbortSignal.timeout(500)),
+    hold: (lease: string, step: DriveStep, sequence: number) =>
+      post(decodeDriveHold, { action: 'hold', lease, sequence, ...step }, AbortSignal.timeout(500)),
     rest: (lease: string, sequence: number) =>
       post(decodeDriveHold, { action: 'rest', lease, sequence }, AbortSignal.timeout(500)),
     /** Also reaches the engine from a page that is being closed. */

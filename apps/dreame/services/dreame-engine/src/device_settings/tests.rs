@@ -208,7 +208,6 @@ fn drying_duration_is_bounded_and_requires_compatible_observed_settings() {
         request.command(&status).unwrap(),
         Command::write(DRYING_TIME, RawValue::Int(4))
     );
-    assert!(!request.can_set_while_busy());
     for value in [0, 1, 5, 12, 255] {
         assert!(
             DeviceSetting::DryingTime { value }
@@ -389,7 +388,6 @@ fn legacy_dnd_changes_one_field_and_rejects_conflicting_or_unknown_windows() {
             .unwrap(),
         Command::write(DND_ENABLED, RawValue::Int(0))
     );
-    assert!(!start.can_set_while_busy());
     assert!(
         serde_json::from_value::<DeviceSetting>(json!({"kind":"dndStart","value":"8:00"})).is_err()
     );
@@ -798,7 +796,6 @@ fn floor_detergent_requires_an_independent_binary_setting_and_valid_cartridge() 
     status.update(AUTO_ADD_DETERGENT, &RawValue::Int(1));
     status.update(MOPPING_WITH_DETERGENT, &RawValue::Int(2));
     assert!(on.command(&status).is_err());
-    assert!(!on.can_set_while_busy());
     assert!(
         serde_json::from_value::<DeviceSetting>(json!({"kind":"moppingWithDetergent","value":1}))
             .is_err()
@@ -895,7 +892,6 @@ fn dnd_management_preserves_other_tasks_and_requires_the_full_revision() {
             "revision":projection["revision"],"window":{"enabled":true,"start":"14:00","end":"16:00"}}})).unwrap();
     assert_eq!(add.read_properties(), vec![DND_TASK]);
     assert!(add.refresh_properties().contains(&DND_TASK));
-    assert!(!add.can_set_while_busy());
     assert!(add.command(&Status::default()).is_err());
     let Command::SetProperty { id, value } = add.command(&status).unwrap() else {
         panic!("expected write")
@@ -963,7 +959,6 @@ fn charging_window_requires_report_and_preserves_firmware_fields() {
     }))
     .unwrap();
     assert_eq!(request.read_properties(), vec![OFF_PEAK_CHARGING]);
-    assert!(!request.can_set_while_busy());
     assert!(request.command(&Status::default()).is_err());
     let mut status = Status::default();
     status.update(
@@ -1037,7 +1032,6 @@ fn legacy_mop_swing_preserves_signed_off_codes_and_excludes_extension() {
             request
         );
         assert_eq!(request.property(), route);
-        assert!(!request.can_set_while_busy());
         for current in [-8, -7, -3, -2, -1, 0, 1, 2, 3, 7, 8] {
             status.update(
                 route,
@@ -1153,7 +1147,6 @@ fn ultra_clean_requires_legacy_station_refill_and_known_switch() {
             WATER_TEMPERATURE
         ]
     );
-    assert!(!on.can_set_while_busy());
     status.update(SELF_CLEAN, &RawValue::Int(1));
     status.update(
         route,
@@ -1213,7 +1206,6 @@ fn manual_water_temperature_requires_reported_manual_washing_and_known_codes() {
             request.read_properties(),
             vec![WATER_TEMPERATURE, SELF_CLEAN, SMART_MOP_WASHING]
         );
-        assert!(!request.can_set_while_busy());
         let mut s = Status::default();
         s.update(WATER_TEMPERATURE, &RawValue::Int(code));
         assert!(request.command(&s).is_err());
@@ -1263,7 +1255,6 @@ fn legacy_mop_wash_level_never_overrides_smart_or_ultra_washing() {
                 crate::commands::ROUTE
             ]
         );
-        assert!(!request.can_set_while_busy());
         let mut s = Status::default();
         s.update(MOP_WASH_LEVEL, &RawValue::Int(code));
         s.update(SELF_CLEAN, &RawValue::Int(1));
@@ -1353,7 +1344,6 @@ fn auto_switch_settings_require_a_reported_boolean_and_write_only_one_key() {
             serde_json::from_value::<DeviceSetting>(json!({"kind": field, "value": 1})).is_err()
         );
         assert_eq!(request.property(), crate::commands::ROUTE);
-        assert!(!request.can_set_while_busy());
         assert!(request.command(&status).is_err());
         assert!(disable.command(&status).is_err());
         assert!(values(&status)[field].is_null());
@@ -1398,7 +1388,6 @@ fn stain_avoidance_requires_live_fluid_detection_and_preserves_vendor_codes() {
     let mut status = Status::default();
     let route = crate::commands::ROUTE;
     assert!(on.read_properties().contains(&AI_OBSTACLE));
-    assert!(!on.can_set_while_busy());
     assert!(
         serde_json::from_value::<DeviceSetting>(json!({"kind":"stainAvoidance", "value":2}))
             .is_err()
@@ -1448,7 +1437,6 @@ fn legacy_hot_washing_requires_enabled_wash_and_no_modern_station_controls() {
     let on = DeviceSetting::HotWashing { value: true };
     let off = DeviceSetting::HotWashing { value: false };
     let route = crate::commands::ROUTE;
-    assert!(!on.can_set_while_busy());
     for id in [route, SELF_CLEAN, SMART_MOP_WASHING, WATER_TEMPERATURE] {
         assert!(on.read_properties().contains(&id));
     }
@@ -1502,7 +1490,6 @@ fn mop_extend_frequency_requires_enabled_extension_and_known_codes() {
         let request: DeviceSetting =
             serde_json::from_value(json!({"kind":"mopExtendFrequency", "value":name})).unwrap();
         assert_eq!(request.property(), id);
-        assert!(!request.can_set_while_busy());
         for (extend, current) in [
             (None, Some(1)),
             (Some(0), Some(1)),
@@ -1563,7 +1550,6 @@ fn second_cleaning_preserves_signed_off_values_and_rejects_unknown_codes() {
                 serde_json::from_value(json!({"kind":field,"value":name})).unwrap();
             assert_eq!(request.property(), id);
             assert!(request.requires_saved_map());
-            assert!(!request.can_set_while_busy());
             let mut status = Status::default();
             assert!(request.command(&status).is_err());
             for (current, label) in [
@@ -1622,7 +1608,6 @@ fn carpet_sensitivity_requires_legacy_capability_and_enabled_boost() {
             request.read_properties(),
             vec![CARPET_SENSITIVITY, CARPET_BOOST, CARPET_RECOGNITION]
         );
-        assert!(!request.can_set_while_busy());
         let mut status = Status::default();
         status.update(CARPET_SENSITIVITY, &RawValue::Int(2));
         assert!(values(&status)["carpetSensitivity"].is_null());
@@ -1673,7 +1658,6 @@ fn station_switches_write_only_the_reported_property_and_type() {
         let off: DeviceSetting =
             serde_json::from_value(json!({"kind":field,"value":false})).unwrap();
         assert_eq!(on.property(), id);
-        assert!(!on.can_set_while_busy());
         assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":field,"value":1})).is_err());
         let mut status = Status::default();
         assert!(on.command(&status).is_err());
@@ -1742,7 +1726,6 @@ fn advanced_carpet_switches_require_known_cleaning_strategy_and_recognition() {
             on.read_properties(),
             vec![id, CARPET_RECOGNITION, CARPET_CLEANING]
         );
-        assert!(!on.can_set_while_busy());
         assert!(serde_json::from_value::<DeviceSetting>(json!({"kind":field,"value":1})).is_err());
         let mut status = Status::default();
         assert!(on.command(&status).is_err());
@@ -1824,8 +1807,6 @@ fn carpet_strategy_and_mounting_never_silently_change_each_other() {
         mount.read_properties(),
         vec![AUTO_MOUNT_MOP, CARPET_RECOGNITION, CARPET_CLEANING]
     );
-    assert!(!remove.can_set_while_busy());
-    assert!(!mount.can_set_while_busy());
     assert!(remove.command(&status).is_err());
     status.update(CARPET_RECOGNITION, &RawValue::Int(1));
     status.update(CARPET_CLEANING, &RawValue::Int(2));
@@ -1894,7 +1875,6 @@ fn detergent_switch_refuses_unavailable_and_extended_codes() {
     let off = DeviceSetting::AutoAddDetergent { value: false };
     let mut status = Status::default();
     assert_eq!(on.read_properties(), vec![AUTO_ADD_DETERGENT]);
-    assert!(!on.can_set_while_busy());
     assert!(on.command(&status).is_err());
     for code in [0, 1] {
         status.update(AUTO_ADD_DETERGENT, &RawValue::Int(code));
@@ -1947,5 +1927,84 @@ fn setting_writes_use_the_reported_type_and_refuse_unread_values() {
         request.command(&status).unwrap(),
         Command::write(id, RawValue::Int(1))
     );
-    assert!(!DeviceSetting::SelfClean { value: true }.can_set_while_busy());
+}
+
+/// The web page names what waits for a free robot. Both sides must name the same settings.
+#[test]
+fn the_page_locks_exactly_the_settings_that_a_working_robot_does_not_take() {
+    let contract = include_str!("../../../../packages/api-contracts/index.ts");
+    let (_, list) = contract.split_once("idleOnlySettings").unwrap();
+    let (list, _) = list.split_once(']').unwrap();
+    let idle_only: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
+    assert_eq!(idle_only.len(), 7);
+    let window = json!({"enabled":true, "start":"22:00", "end":"07:00"});
+    let revision = uuid::Uuid::nil();
+    let mut settings = vec![
+        json!({"kind":"volume", "value":30}),
+        json!({"kind":"offPeakCharging", "value":window}),
+        json!({"kind":"dndTaskWindow", "value":window}),
+        json!({"kind":"dndTaskAdd", "value":{"revision":revision, "window":window}}),
+        json!({"kind":"dndTaskEdit", "value":{"id":1, "revision":revision, "window":window}}),
+        json!({"kind":"dndTaskDelete", "value":{"id":1, "revision":revision}}),
+        json!({"kind":"dndStart", "value":"22:00"}),
+        json!({"kind":"dndEnd", "value":"07:00"}),
+        json!({"kind":"carpetStrategy", "value":"avoid"}),
+        json!({"kind":"carpetSensitivity", "value":"low"}),
+        json!({"kind":"dryingTime", "value":3}),
+        json!({"kind":"mopPressure", "value":"normal"}),
+        json!({"kind":"mopTemperature", "value":"normal"}),
+        json!({"kind":"batteryChargeLimit", "value":80}),
+        json!({"kind":"waterTemperature", "value":"warm"}),
+        json!({"kind":"mopWashLevel", "value":"daily"}),
+        json!({"kind":"autoEmptyFrequency", "value":1}),
+        json!({"kind":"autoEmptyMode", "value":"standard"}),
+        json!({"kind":"mopExtendFrequency", "value":"high"}),
+        json!({"kind":"mopPadSwing", "value":"daily"}),
+        json!({"kind":"autoRecleaning", "value":"off"}),
+        json!({"kind":"autoRewashing", "value":"off"}),
+    ];
+    settings.extend(
+        [
+            "dndEnabled",
+            "dndDisableResumeCleaning",
+            "dndDisableAutoEmpty",
+            "dndReduceVolume",
+            "childLock",
+            "carpetBoost",
+            "cleanCarpetsFirst",
+            "sideBrushCarpetRotate",
+            "autoMountMop",
+            "autoAddDetergent",
+            "moppingWithDetergent",
+            "resumeCleaning",
+            "customizedCleaning",
+            "selfClean",
+            "smartMopWashing",
+            "silentDrying",
+            "hotWashing",
+            "ultraCleanMode",
+            "stainAvoidance",
+            "autoDry",
+            "mopExtend",
+            "sideReach",
+            "collisionAvoidance",
+            "floorDirection",
+            "intensiveCarpet",
+            "gapCleaning",
+            "mopUnderFurniture",
+            "smartDrying",
+            "fillLight",
+            "petFocusedCleaning",
+        ]
+        .map(|kind| json!({"kind":kind, "value":true})),
+    );
+    for value in settings {
+        let kind = value["kind"].as_str().unwrap().to_owned();
+        let setting: DeviceSetting = serde_json::from_value(value).expect(&kind);
+        assert_eq!(
+            setting.can_set_while_busy(),
+            !idle_only.contains(&kind.as_str()),
+            "{kind}"
+        );
+    }
 }

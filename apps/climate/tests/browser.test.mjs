@@ -672,12 +672,52 @@ test('Climate cards show live operating states and step the reported setpoint', 
       assert.ok(step.width >= 44 && step.height >= 44);
     }
   }
+  // A setting explains itself when the mouse rests on it, when the keyboard reaches it and under a long press.
+  const xfan = dialog.getByRole('button', { name: 'X-Fan', exact: true });
+  const explanation = dialog.getByRole('tooltip').filter({ hasText: 'מייבש את פנים היחידה' });
+  const sent = writes.length;
+  assert.equal(await explanation.isVisible(), false);
+  await xfan.hover();
+  await explanation.waitFor();
+  assert.equal(
+    await xfan.evaluate(button => button.ariaDescribedByElements[0].textContent),
+    await explanation.textContent(),
+  );
+  const [bubble, edge] = [await explanation.boundingBox(), page.viewportSize()];
+  assert.ok(bubble.x >= 0 && bubble.y >= 0 && bubble.x + bubble.width <= edge.width);
+  await page.keyboard.press('Escape'); // Closes the explanation, and not the window.
+  await explanation.waitFor({ state: 'hidden' });
+  await dialog.waitFor();
+  await dialog.getByRole('button', { name: 'חיסכון', exact: true }).focus();
+  await page.keyboard.press('Tab');
+  await explanation.waitFor();
+  await page.keyboard.press('Shift+Tab');
+  await explanation.waitFor({ state: 'hidden' });
+  const finger = { pointerId: 5, pointerType: 'touch', button: 0, bubbles: true };
+  await xfan.dispatchEvent('pointerdown', finger);
+  await explanation.waitFor();
+  await xfan.dispatchEvent('pointerup', finger);
+  await xfan.dispatchEvent('click'); // The end of the long press does not work the setting.
+  assert.equal(writes.length, sent);
+  assert.equal(await xfan.getAttribute('aria-pressed'), 'false');
+  await page.mouse.move(2, 2);
+  await page.mouse.down();
+  await page.mouse.up();
+  await dialog.waitFor({ state: 'detached' });
+  await card(cool.name).getByRole('button', { name: 'שליטה מלאה' }).click();
   // The full-control view uses the same reported status and disables controls on loss of availability.
   cool.online = false;
   events.send(JSON.stringify(overview));
   await dialog.locator('.climate-control[data-climate="offline"]').waitFor();
   assert.equal(await dialog.getByRole('button', { name: 'הפעלה או כיבוי' }).isDisabled(), true);
   assert.equal(await dialog.getByRole('button', { name: 'מהירות 1', exact: true }).isDisabled(), true);
+  // Also a setting that is off for the moment can be explained.
+  await page.mouse.move(2, 2);
+  const at = await xfan.boundingBox();
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await explanation.waitFor();
+  await page.mouse.move(2, 2);
+  await explanation.waitFor({ state: 'hidden' });
   cool.online = true;
   events.send(JSON.stringify(overview));
   await dialog.locator('.climate-control[data-climate="heat"]').waitFor();

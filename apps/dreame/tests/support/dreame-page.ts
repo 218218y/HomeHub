@@ -92,7 +92,7 @@ export async function startShortcut(page: Page, button = 'Start') {
 
 // Tests of individual settings explicitly open all available groups. The
 // dedicated group-navigation test below exercises the default compact view.
-export async function expandRobotSettings(page: Page) {
+export async function expandRobotSettings(page: Page | Frame) {
   // All callers use a connected mock robot. Wait for its session before checking
   // optional capabilities; never select an arbitrary copy of a duplicated panel.
   await expect(page.locator('.voice-settings-column > .voice-settings')).toHaveCount(1);

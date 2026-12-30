@@ -8,6 +8,7 @@ import {
   horizontalSwing,
   verticalSwing,
   operatingOptions,
+  settingHints,
   status,
   wallInput,
   type Device,
@@ -15,6 +16,7 @@ import {
   type Rule,
   type Schedule,
 } from './api';
+import { Hint } from '../../../shared/ui/react/Hint';
 import { WeekdayPicker } from '../../../shared/ui/react/WeekdayPicker';
 import { weekOrder, weekdayNames } from '../../../shared/ui/react/week';
 import { Modal } from './Modal';
@@ -95,17 +97,26 @@ export function ActionFields({
         >
           <summary>הגדרות נוספות</summary>
           <div className="form-columns">
-            {Object.entries(operatingOptions)
-              .filter(([key]) => allowed.includes(key))
-              .map(([key, label]) => (
-                <label key={key}>
-                  {label}
-                  <select aria-label={label} value={action[key] ?? ''} onChange={e => change(key, e.target.value)}>
-                    <option value="">לפי המזגן</option>
-                    <option value="0">כבוי</option>
-                    <option value={key === 'quiet' ? 2 : 1}>פעיל</option>
-                  </select>
-                </label>
+            {(Object.keys(operatingOptions) as (keyof typeof operatingOptions)[])
+              .filter(key => allowed.includes(key))
+              .map(key => (
+                <Hint key={key} text={settingHints[key]}>
+                  {described => (
+                    <label>
+                      {operatingOptions[key]}
+                      <select
+                        {...described}
+                        aria-label={operatingOptions[key]}
+                        value={action[key] ?? ''}
+                        onChange={e => change(key, e.target.value)}
+                      >
+                        <option value="">לפי המזגן</option>
+                        <option value="0">כבוי</option>
+                        <option value={key === 'quiet' ? 2 : 1}>פעיל</option>
+                      </select>
+                    </label>
+                  )}
+                </Hint>
               ))}
           </div>
         </details>

@@ -8,15 +8,18 @@
   padding: clamp(14px, 2.5vw, 28px) 26px max(16px, env(safe-area-inset-bottom));
   display: flex; flex-direction: column; gap: 14px;
 }
-.home-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.home-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-inline-start: auto; }
+/* What is seldom needed stands apart from the tools of every day: at the end of the page, on the left. */
+.home-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-block-start: auto; }
+.home-foot .button { min-height: 44px; padding-inline: 18px; border-radius: var(--radius-pill); }
 .home-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .home-heading h1 { margin: 0; font-size: clamp(23px, 3vw, 31px); letter-spacing: -.035em; }
-.home-tools .icon-button {
+:is(.home-tools, .home-foot) .icon-button {
   width: 44px; min-height: 44px; border-radius: 50%;
   background: var(--surface); color: var(--accent); border-color: var(--edge);
   box-shadow: 0 4px 14px #15191e1c;
 }
-.home-tools .icon-button:hover:not(:disabled) { color: var(--accent); }
+:is(.home-tools, .home-foot) .icon-button:hover:not(:disabled) { color: var(--accent); }
 /* App launchers: the illustration is part of the surface, not a small inset tile. */
 .apps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .app-card {
@@ -164,7 +167,7 @@
   background: var(--surface); color: var(--text); border-color: var(--edge);
 }
 :root[data-theme="light"] :is(.button:not(.primary), .icon-button):hover:not(:disabled) { background: var(--control-hover); }
-:root[data-theme="light"] .home-tools .icon-button { color: var(--accent); }
+:root[data-theme="light"] :is(.home-tools, .home-foot) .icon-button { color: var(--accent); }
 @media (max-width: 980px) {
   .apps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -201,9 +204,6 @@
 
 /* Selected devices are packed by measured intrinsic height. */
 #home-shortcuts { margin-block: 8px 12px; min-width: 0; }
-.home-shortcut-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; }
-.home-shortcut-heading h2 { font-size:clamp(21px,2.5vw,27px); margin:0; letter-spacing:-.025em; }
-.home-shortcut-heading p { color:var(--muted); font-size:var(--text-md); margin:4px 0 0; }
 .home-shortcut-empty { border:1px dashed var(--edge); border-radius:var(--radius-4xl); padding:20px; color:var(--muted); }
 .home-shortcut-empty strong { color:var(--text); }
 .home-shortcut-empty p { margin:4px 0 0; font-size:var(--text-base); }
@@ -309,7 +309,6 @@
 .home-shortcut.reorder-target { outline:2px solid var(--accent); outline-offset:2px; }
 .home-shortcut-drag-preview { position:fixed; inset:0 auto auto 0; z-index:100; pointer-events:none; background:var(--surface); color:var(--text); border:2px solid var(--accent); border-radius:var(--radius-3xl); box-shadow:0 12px 35px #0005; display:grid; place-items:center; padding:12px; font-weight:var(--weight-strong); }
 .home-shortcut-indicator { position:fixed; inset:0 auto auto 0; z-index:101; pointer-events:none; border:3px solid var(--accent); border-radius:var(--radius-3xl); }
-@media (max-width:560px) { .home-shortcut-heading { flex-wrap:wrap; } }
 
 @media (max-width:635px) {
   .home-shortcut-grid[data-packed] { grid-auto-flow:row; grid-auto-rows:auto; row-gap:12px; }

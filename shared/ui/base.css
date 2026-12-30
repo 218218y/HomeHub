@@ -175,7 +175,8 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
   background: #0a111854;
   box-shadow: 0 3px 16px #090e1440; backdrop-filter: blur(2px);
 }
-.ptz-arrows button { position: absolute; display: grid; place-items: center; min-height: 0; padding: 0; color: #fff; border: 0; border-radius: 0; background: transparent; }
+/* A finger that holds an arrow moves the camera. The page neither scrolls with it nor opens the menu of a long press. */
+.ptz-arrows button { touch-action: none; user-select: none; -webkit-touch-callout: none; position: absolute; display: grid; place-items: center; min-height: 0; padding: 0; color: #fff; border: 0; border-radius: 0; background: transparent; }
 .ptz-arrows button:enabled:is(:hover, :focus-visible) { background: #ffffff40; }
 .ptz-arrows button:not(:disabled):active { background: #ffffff50; }
 .ptz-arrows svg { width: 17px; height: 17px; filter: drop-shadow(0 1px 2px #0009); }

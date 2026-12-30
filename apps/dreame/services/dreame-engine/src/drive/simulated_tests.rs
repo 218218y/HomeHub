@@ -233,3 +233,31 @@ async fn a_robot_whose_camera_is_watched_can_be_driven() {
     let armed = bench.ask(json!({ "action": "arm", "device": bench.device }));
     assert!(armed.await.is_ok());
 }
+
+#[tokio::test]
+async fn a_touch_to_the_side_bends_the_way_of_a_robot_that_drives_on() {
+    let bench = Bench::new().await;
+    let armed = json!({ "action": "arm", "device": bench.device });
+    let lease = bench.ask(armed).await.unwrap()["lease"].clone();
+    let steer = json!({ "side": "left", "pace": "gentle" });
+    for sequence in 1..=9 {
+        let mut hold = json!({ "action": "hold", "lease": lease, "sequence": sequence, "direction": "forward" });
+        if sequence == 4 {
+            hold["steer"] = steer.clone();
+        }
+        assert_eq!(bench.ask(hold).await.unwrap(), json!({ "accepted": true }));
+        // The page sends a change at once, also when the last request was just answered.
+        let pause = if sequence == 4 { 5 } else { 200 };
+        tokio::time::sleep(Duration::from_millis(pause)).await;
+    }
+    let steps = bench.fake.steps.lock().unwrap().clone();
+    let bend = steps.iter().position(|step| *step == (300, 45)).unwrap();
+    assert_eq!(steps.iter().filter(|step| **step == (300, 45)).count(), 1);
+    assert_eq!((steps[0], steps[bend + 1]), ((300, 0), (300, 0)));
+    assert!(!steps.contains(&(0, 0)), "it never stood still: {steps:?}");
+    let stop = json!({ "action": "stop", "lease": lease });
+    assert_eq!(
+        bench.ask(stop).await.unwrap(),
+        json!({ "state": "stopAcknowledged" })
+    );
+}

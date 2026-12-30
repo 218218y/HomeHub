@@ -55,6 +55,7 @@
 .view-options:not([data-positioned]) { visibility: hidden; }
 .view-options > * { min-width: 0; max-width: 100%; }
 .view-options select { width: 100%; min-height: 35px; padding-inline: 7px; border: 1px solid #424b52; border-radius: var(--radius-sm); background: #171c20; }
+.view-options > small { margin-block-start: -4px; color: var(--muted); font-size: var(--text-xs); line-height: 1.4; }
 .view-options .button { white-space: normal; text-align: center; }
 .view-options input { width: 100%; accent-color: var(--accent); }
 /* Native checkbox semantics with a large, direction-aware switch target. */

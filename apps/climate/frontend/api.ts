@@ -246,7 +246,7 @@ export const verticalSwing = [
   'תנועה מרכזית־תחתונה',
   'תנועה תחתונה',
 ];
-export const operatingOptions: Record<string, string> = {
+export const operatingOptions = {
   turbo: 'טורבו',
   quiet: 'מצב שקט',
   sleep: 'מצב שינה',
@@ -256,7 +256,29 @@ export const operatingOptions: Record<string, string> = {
   health: 'מצב בריאות',
   air: 'אוויר',
   ifeel: 'I-Feel',
-};
+} as const satisfies Partial<Record<keyof typeof settingHints, string>>;
+/** What a setting does, in the words of its explanation. */
+export const settingHints = {
+  health: 'מפעיל מיינן אוויר, ביחידה שיש בה רכיב כזה. אינו משנה את הטמפרטורה.',
+  sleep: 'משנה מעט ובהדרגה את הטמפרטורה במשך הלילה: בקירור מעלה אותה, ובחימום מוריד אותה.',
+  display: 'מדליק או מכבה את התצוגה המוארת שעל היחידה.',
+  energy: 'מצמצם את צריכת החשמל. ההגעה לטמפרטורה שנבחרה עשויה להיות איטית יותר.',
+  xfan: 'אחרי כיבוי מקירור או מייבוש, המפוח ממשיך כמה דקות ומייבש את פנים היחידה. כך פוחתים הריח והעובש.',
+  air: 'מכניס אוויר צח מבחוץ. פועל רק ביחידה שיש לה פתח כזה.',
+  ifeel: 'המזגן פועל לפי הטמפרטורה שמודד השלט, במקום לפי החיישן שביחידה. השלט צריך להיות בחדר.',
+  lock: 'נעילת ילדים: מונעת שינוי בטעות בכפתורים של המזגן.',
+  quiet: 'מחליש את המפוח כדי להפחית רעש. הקירור והחימום איטיים יותר.',
+  turbo: 'מפוח בעוצמה מרבית, כדי להגיע מהר לטמפרטורה שנבחרה. רועש יותר.',
+  fan: 'המזגן בוחר בעצמו את מהירות המפוח.',
+} as const;
+/** In the order of `modes`. */
+export const modeHints = [
+  'המזגן בוחר בעצמו בין קירור, חימום ואוורור, לפי הטמפרטורה בחדר.',
+  'מקרר עד לטמפרטורה שנבחרה.',
+  'מוציא לחות מהאוויר בקירור עדין. מתאים ליום לח שאינו חם.',
+  'מזרים אוויר בלי לקרר ובלי לחמם.',
+  'מחמם עד לטמפרטורה שנבחרה.',
+];
 export const status: Record<string, string> & { verified: string } = {
   verified: 'בוצע ואומת',
   unverified: 'הפקודה לא אומתה',

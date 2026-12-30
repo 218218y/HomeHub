@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Droplet } from 'lucide-react';
 import type { Command, Snapshot } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
+import { Hint } from '../../../../../shared/ui/react/Hint';
 import { SuctionIcon, suctionLabel } from './CleaningChoiceIcons';
 
 export function CleaningLevels({
@@ -53,20 +54,24 @@ export function CleaningLevels({
               );
             })}
             {(maximumAvailable || maximumActive) && (
-              <button
-                type="button"
-                disabled={disabled || !maximumAvailable}
-                aria-pressed={maximumActive}
-                title={t('maximumSuctionHint')}
-                onClick={() => {
-                  if (!maximumActive && maximumAvailable) change({ kind: 'suction', value: 'maximum' });
-                }}
-              >
-                <span>
-                  <SuctionIcon value="max" />
-                </span>
-                {t('maximumSuction')}
-              </button>
+              <Hint text={t('maximumSuctionHint')}>
+                {described => (
+                  <button
+                    type="button"
+                    {...described}
+                    disabled={disabled || !maximumAvailable}
+                    aria-pressed={maximumActive}
+                    onClick={() => {
+                      if (!maximumActive && maximumAvailable) change({ kind: 'suction', value: 'maximum' });
+                    }}
+                  >
+                    <span>
+                      <SuctionIcon value="max" />
+                    </span>
+                    {t('maximumSuction')}
+                  </button>
+                )}
+              </Hint>
             )}
           </div>
           {maximumActive && <small className="info-copy">{t('maximumSuctionHint')}</small>}
@@ -83,15 +88,22 @@ export function CleaningLevels({
           </div>
           <div className="wetness-controls">
             <div>
-              <input
-                id="mop-wetness"
-                type="range"
-                min="1"
-                max="32"
-                value={wetness}
-                disabled={disabled}
-                onChange={event => setWetnessDraft({ value: Number(event.target.value), reported: snapshot.wetness })}
-              />
+              <Hint text={t('wetnessHint')}>
+                {described => (
+                  <input
+                    {...described}
+                    id="mop-wetness"
+                    type="range"
+                    min="1"
+                    max="32"
+                    value={wetness}
+                    disabled={disabled}
+                    onChange={event =>
+                      setWetnessDraft({ value: Number(event.target.value), reported: snapshot.wetness })
+                    }
+                  />
+                )}
+              </Hint>
               <div className="wetness-scale" aria-hidden="true">
                 <span>{t('wetnessLow')}</span>
                 <span>{t('wetnessMid')}</span>

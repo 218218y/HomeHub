@@ -119,7 +119,7 @@ for (const [name, partial, visible] of [
     await expandRobotSettings(page);
     for (const label of ['Clean carpets first', 'Side brush rotation on carpets']) {
       const control = page.getByRole('switch', { name: label, exact: true });
-      if (visible) await expect(control).toBeDisabled();
+      if (visible) await expect(control).toBeEnabled();
       else await expect(control).toHaveCount(0);
     }
   });
@@ -231,7 +231,7 @@ for (const [name, partial, visible] of [
       page.getByRole('switch', { name: 'Automatic mop mounting', exact: true }),
       page.getByRole('switch', { name: 'Automatic detergent addition', exact: true }),
     ]) {
-      if (visible) await expect(control).toBeDisabled();
+      if (visible) await expect(control).toBeEnabled();
       else await expect(control).toHaveCount(0);
     }
   });

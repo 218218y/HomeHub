@@ -171,6 +171,76 @@ test('a short touch is one gentle step, a long press goes on at full speed, and 
   expect(sent.at(-1)).toBe('stop');
 });
 
+test('an arrow to the side bends the drive ahead, and the robot drives on when it is released', async ({ page }) => {
+  await mockBridge(page, { phase: 'idle' });
+  const sent: string[] = [];
+  let answer = Promise.resolve();
+  await page.route('**/api/v1/drive', async route => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: { available: true, reverseAvailable: true, stopUncertain: false } });
+    const { action, direction, pace, steer } = route.request().postDataJSON();
+    const name =
+      action === 'hold' ? `${direction}:${pace}${steer ? `+${steer.side}:${steer.pace}` : ''}` : (action as string);
+    if (sent.at(-1) !== name) sent.push(name);
+    if (action === 'hold') await answer;
+    return route.fulfill({
+      json:
+        action === 'arm'
+          ? { lease: 'fixture' }
+          : action === 'stop'
+            ? { state: 'stopAcknowledged' }
+            : { accepted: true },
+    });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Manual drive', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Manual drive' });
+  await expect(dialog.getByRole('group', { name: 'Manual drive' })).toBeFocused();
+  await page.keyboard.down('ArrowUp');
+  await expect.poll(() => sent.at(-1)).toBe('forward:full');
+
+  // A short touch while a request is on its way: it is still sent, once, and then straight on.
+  let release!: () => void;
+  answer = new Promise<void>(resolve => (release = resolve));
+  await page.waitForTimeout(250);
+  await page.keyboard.press('ArrowLeft');
+  answer = Promise.resolve();
+  release();
+  await expect.poll(() => sent.slice(3)).toEqual(['forward:full+left:gentle', 'forward:full']);
+
+  // Held, the bend grows. Without the arrow ahead it is a turn on the spot, and with it the drive goes on.
+  await page.keyboard.down('ArrowRight');
+  await expect.poll(() => sent.at(-1)).toBe('forward:full+right:full');
+  const ahead = dialog.getByRole('button', { name: 'Forward' });
+  await expect(ahead).toHaveAttribute('data-held', 'true');
+  await expect(dialog.getByRole('button', { name: 'Turn right' })).toHaveAttribute('data-held', 'true');
+  await page.keyboard.up('ArrowUp');
+  await expect.poll(() => sent.at(-1)).toBe('right:full');
+  await page.keyboard.up('ArrowRight');
+  await expect.poll(() => sent.at(-1)).toBe('rest');
+  expect(sent.filter(name => name === 'rest' || name === 'stop' || name === 'arm')).toEqual(['arm', 'rest']);
+
+  // Two fingers on the arrows of the window do the same.
+  const touch = (name: string, type: string, pointerId: number) =>
+    dialog.getByRole('button', { name }).dispatchEvent(type, {
+      pointerId,
+      pointerType: 'touch',
+      isPrimary: pointerId === 11,
+      button: 0,
+      bubbles: true,
+    });
+  await page.evaluate(() => {
+    Element.prototype.setPointerCapture = () => {}; // There is no real finger to capture.
+  });
+  await touch('Reverse', 'pointerdown', 11);
+  await touch('Turn left', 'pointerdown', 12);
+  await expect.poll(() => sent.at(-1)).toBe('reverse:full+left:full');
+  await touch('Turn left', 'pointerup', 12);
+  await expect.poll(() => sent.at(-1)).toBe('reverse:full');
+  await touch('Reverse', 'pointerup', 11);
+  await expect.poll(() => sent.at(-1)).toBe('rest');
+});
+
 test('reverse is disabled by default and never sends a turn-around command', async ({ page }) => {
   await mockBridge(page, { phase: 'idle' });
   const actions: string[] = [];

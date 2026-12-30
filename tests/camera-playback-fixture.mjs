@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 
 export async function clickCameraControl(card, name) {
   await card.locator('.tile-screen').hover();
@@ -266,6 +267,30 @@ export async function exerciseCameraPlayback(page, mount, id, peerId, allIds, sh
     await tile.locator('.ptz-controls:not([aria-busy])').waitFor();
   }
   assert.deepEqual(moves, ['up', 'left', 'right', 'down']);
+  // Every one of the quick presses moves the camera, although the browser counts them as double and triple clicks.
+  const arrow = { x: x + width * 0.14, y: y + height * 0.5 };
+  await page.mouse.move(arrow.x, arrow.y);
+  for (let clickCount = 1; clickCount <= 4; clickCount++) {
+    await page.mouse.down({ clickCount });
+    await page.mouse.up({ clickCount });
+  }
+  await tile.locator('.ptz-controls:not([aria-busy])').waitFor();
+  assert.deepEqual(moves.splice(4), Array(4).fill('left'));
+  // A held button moves until it is released, also when the pointer has left the pad meanwhile.
+  const stepsReach = async count => {
+    while (moves.length < count)
+      await page.waitForResponse(response => new URL(response.url()).pathname === `${mount}/api/devices/${id}/step`);
+  };
+  await page.mouse.down();
+  await stepsReach(7);
+  await page.mouse.move(x - 40, y - 40);
+  await stepsReach(9);
+  await page.mouse.up();
+  await tile.locator('.ptz-controls:not([aria-busy])').waitFor();
+  const released = moves.length;
+  await delay(600);
+  assert.equal(moves.length, released, 'the camera stops with the button');
+  assert.ok(moves.splice(4).every(direction => direction === 'left'));
   await tile.locator('[data-direction="up"]').focus();
   await tile.locator('[data-direction="up"]').dispatchEvent('keydown', { key: 'ArrowUp', repeat: true });
   assert.equal(moves.length, 4, 'holding an arrow does not repeat a movement');

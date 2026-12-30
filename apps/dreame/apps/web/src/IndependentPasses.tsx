@@ -1,5 +1,6 @@
 import { Droplet, Wind } from 'lucide-react';
 import type { TextKey } from '../../../packages/i18n';
+import { Hint } from '../../../../../shared/ui/react/Hint';
 import type { PassCount } from './cleaningPassPlan';
 
 type Translator = (key: TextKey) => string;
@@ -33,21 +34,24 @@ export function IndependentPasses({
             { label: 'planMopPasses', short: 'independentMopShort', value: mop, change: setMop, Icon: Droplet },
           ] as const
         ).map(({ label, short, value, change, Icon }) => (
-          <button
-            type="button"
-            key={label}
-            className="secondary-button passes-button independent-count"
-            disabled={!editable}
-            aria-label={`${t(label)} · ×${value}`}
-            title={t('independentCountHint')}
-            onClick={() => change(next(value))}
-          >
-            <Icon size={16} aria-hidden="true" />
-            <span aria-hidden="true">{t(short)}</span>
-            <b aria-hidden="true" dir="ltr">
-              ×{value}
-            </b>
-          </button>
+          <Hint key={label} text={t('independentCountHint')}>
+            {described => (
+              <button
+                type="button"
+                {...described}
+                className="secondary-button passes-button independent-count"
+                disabled={!editable}
+                aria-label={`${t(label)} · ×${value}`}
+                onClick={() => change(next(value))}
+              >
+                <Icon size={16} aria-hidden="true" />
+                <span aria-hidden="true">{t(short)}</span>
+                <b aria-hidden="true" dir="ltr">
+                  ×{value}
+                </b>
+              </button>
+            )}
+          </Hint>
         ))}
       </div>
       {status && (

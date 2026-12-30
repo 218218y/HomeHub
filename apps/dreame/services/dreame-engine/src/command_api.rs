@@ -78,6 +78,32 @@ fn needs_dispatch_permit(armed: bool, request: &CommandRequest) -> bool {
     armed && (!matches!(request.command, commands::Request::StopDry) || request.interrupt)
 }
 
+/// Whether this setting goes to a robot that works or belongs to a run. Such a setting changes nothing
+/// that the job decides, so it needs no turn in the shared ledger and does not wait for the end of a
+/// stage. On a free robot it goes the ordinary way.
+fn beside_work(app: &App, input: &CommandRequest) -> Result<bool, IssueError> {
+    let commands::Request::Setting { setting } = &input.command else {
+        return Ok(false);
+    };
+    if input.interrupt || !setting.can_set_while_busy() {
+        return Ok(false);
+    }
+    let (working, run, map_held) = {
+        let live = app.live.read().intact();
+        let run = &live.snapshot["sharedRun"];
+        let working = live.snapshot["workActive"] == true;
+        (working, !run.is_null(), !run["mapHold"].is_null())
+    };
+    let run = run || crate::exclusion_run::controls_locked(&app.data_dir, input.device_id);
+    // A run sets the mode, the suction and the water of its next stage while the robot stands, and then
+    // checks every switch of this property. No other write may come between. One that only holds a zone
+    // on the map has no stages.
+    if run && !map_held && !working && setting.property() == commands::ROUTE {
+        return Err(IssueError(StatusCode::CONFLICT, Some("betweenStages")));
+    }
+    Ok(run || working)
+}
+
 async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receipt>, IssueError> {
     let pause_or_resume = matches!(
         input.command,
@@ -99,6 +125,7 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
         Fence {
             epoch: live.epoch,
             stops: *app.stop.borrow(),
+            beside_work: false,
         }
     };
     if matches!(input.command, commands::Request::StartAllStage { .. }) {
@@ -126,7 +153,11 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
     {
         return Err(StatusCode::CONFLICT.into());
     }
-    let permit = if needs_dispatch_permit(armed, &input) {
+    let fence = Fence {
+        beside_work: beside_work(&app, &input)?,
+        ..fence
+    };
+    let permit = if !fence.beside_work && needs_dispatch_permit(armed, &input) {
         match request_turn(&app, &input, fence.epoch).await? {
             Turn::Granted(permit) => Some(permit),
             Turn::Answered(receipt) => return Ok(Json(receipt)),

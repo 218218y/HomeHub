@@ -1,6 +1,9 @@
-// Moving a camera by one step. A camera moves for one request at a time.
+// Moving a camera from its card on the live page.
 import { cameraErrors, checked } from './camera-http.js';
+import { cameraSteps } from './camera-steps.js';
 import { mount } from './runtime.js';
+
+/** @typedef {'up' | 'down' | 'left' | 'right'} Direction */
 
 /**
  * @param {{id: string, owner: string}} camera
@@ -8,33 +11,41 @@ import { mount } from './runtime.js';
  * @param {(state: {busy: boolean, status: string}) => void} update
  */
 export function cameraMovement(camera, allowed, update) {
-  /** @type {AbortController | undefined} */
-  let moving;
+  let lifetime = new AbortController();
+  let status = '';
 
-  /** @param {string} direction */
-  async function move(direction) {
-    if (moving || !allowed() || !['up', 'down', 'left', 'right'].includes(direction)) return;
-    const request = new AbortController();
-    moving = request;
-    update({ busy: true, status: 'שולח פקודת תנועה…' });
-    let status = '';
+  /** @param {Direction} direction */
+  async function send(direction) {
+    if (!allowed()) return false;
+    const { signal } = lifetime;
     try {
-      const query = '?view=' + camera.owner;
       await checked(
-        fetch(mount + '/api/devices/' + camera.id + '/step' + query, {
+        fetch(mount + '/api/devices/' + camera.id + '/step?view=' + camera.owner, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Camera-Action': 'step' },
           body: JSON.stringify({ direction }),
-          signal: AbortSignal.any([request.signal, AbortSignal.timeout(13000)]),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(13000)]),
         }),
       );
+      return !signal.aborted;
     } catch (error) {
       const { name, message } = /** @type {Error} */ (error);
-      if (!request.signal.aborted) status = (name === 'TimeoutError' && cameraErrors.timedOut) || message;
-    } finally {
-      moving = undefined;
-      update({ busy: false, status });
+      if (!signal.aborted) status = (name === 'TimeoutError' && cameraErrors.timedOut) || message;
+      return false;
     }
   }
-  return { move, cancel: () => moving?.abort() };
+  /** @type {ReturnType<typeof cameraSteps<Direction>>} */
+  const steps = cameraSteps(send, busy => {
+    if (busy) status = '';
+    update({ busy, status });
+  });
+  return {
+    press: steps.press,
+    release: steps.release,
+    cancel() {
+      steps.stop();
+      lifetime.abort();
+      lifetime = new AbortController();
+    },
+  };
 }

@@ -16,7 +16,7 @@ use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use tokio::sync::{OwnedMutexGuard, watch};
+use tokio::sync::{Notify, OwnedMutexGuard, watch};
 use tokio::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -27,6 +27,7 @@ pub(super) fn nonce(id: Uuid) -> u16 {
 }
 
 const HEARTBEAT: Duration = Duration::from_millis(750);
+// So long the same arrows may be held. Every change of them shows that a person drives.
 const MAX_HOLD: Duration = Duration::from_secs(30);
 // How long a released robot stays in remote control. The page ends it sooner; this is the limit
 // for a page that does not.
@@ -110,20 +111,70 @@ pub(super) enum Pace {
     Full,
 }
 
-impl Direction {
-    fn motion(self, pace: Pace) -> RemoteMove {
-        // The gentle forward and turn are the steps of the joystick in the official camera view.
-        let (forward, turn) = match (self, pace) {
-            (Self::Forward, Pace::Full) => return RemoteMove::FORWARD,
-            (Self::Left, Pace::Full) => return RemoteMove::LEFT,
-            (Self::Right, Pace::Full) => return RemoteMove::RIGHT,
-            (Self::Forward, Pace::Gentle) => (200, 0),
-            (Self::Left, Pace::Gentle) => (0, 45),
-            (Self::Right, Pace::Gentle) => (0, -45),
-            // Negative translation, no rotation. Qualified model/firmware only.
-            (Self::Reverse, Pace::Full) => (-200, 0),
-            (Self::Reverse, Pace::Gentle) => (-100, 0),
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum Side {
+    Left,
+    Right,
+}
+
+/// Steering during a drive forward or in reverse.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Steer {
+    side: Side,
+    pace: Pace,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Travel {
+    Forward,
+    Reverse,
+}
+
+/// What is held: a direction to drive in, a side to turn to, or both. Neither: at rest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Heading {
+    travel: Option<(Travel, Pace)>,
+    turn: Option<(Side, Pace)>,
+}
+
+impl Heading {
+    /// `None`: steering belongs to a drive, and a turn on the spot is none.
+    fn new(direction: Direction, pace: Pace, steer: Option<Steer>) -> Option<Self> {
+        let turn = steer.map(|steer| (steer.side, steer.pace));
+        let driving = |travel| Some((travel, pace));
+        let (travel, turn) = match (direction, turn) {
+            (Direction::Forward, turn) => (driving(Travel::Forward), turn),
+            (Direction::Reverse, turn) => (driving(Travel::Reverse), turn),
+            (Direction::Left, None) => (None, Some((Side::Left, pace))),
+            (Direction::Right, None) => (None, Some((Side::Right, pace))),
+            (Direction::Left | Direction::Right, Some(_)) => return None,
         };
+        Some(Self { travel, turn })
+    }
+
+    /// The gentle forward and turn, and both full ones, are steps of the joysticks of the official app.
+    /// A bend is wider than a turn on the spot. As in a car, the arrow names the side to which the robot
+    /// goes, so in reverse it turns the other way round.
+    fn motion(self) -> RemoteMove {
+        let forward = match self.travel {
+            None => 0,
+            Some((Travel::Forward, Pace::Gentle)) => 200,
+            Some((Travel::Forward, Pace::Full)) => RemoteMove::FORWARD.forward,
+            // Qualified model/firmware only.
+            Some((Travel::Reverse, Pace::Gentle)) => -100,
+            Some((Travel::Reverse, Pace::Full)) => -200,
+        };
+        let turn = self.turn.map_or(0, |(side, pace)| {
+            let speed = match pace {
+                Pace::Gentle => 45,
+                Pace::Full if self.travel.is_some() => 75,
+                Pace::Full => RemoteMove::LEFT.turn,
+            };
+            let left = (side == Side::Left) != (forward < 0);
+            if left { speed } else { -speed }
+        });
         RemoteMove { forward, turn }
     }
 }
@@ -145,6 +196,7 @@ pub(super) enum Request {
         direction: Direction,
         #[serde(default)]
         pace: Pace,
+        steer: Option<Steer>,
     },
     /// Stands still without leaving remote control, so the robot can go on cleaning where it is.
     Rest {
@@ -163,32 +215,91 @@ pub(super) enum Request {
     },
 }
 
+/// One arrow of a pair that excludes each other.
+#[derive(Clone, Copy)]
+struct Arrow<T> {
+    held: Option<(T, Pace)>,
+    /// Released before its first step. That one step is still sent.
+    owed: Option<(T, Pace)>,
+    /// The robot was sent a step in this direction since it was pressed.
+    sent: bool,
+}
+
+impl<T: Copy + PartialEq> Arrow<T> {
+    const RELEASED: Self = Self {
+        held: None,
+        owed: None,
+        sent: false,
+    };
+
+    fn set(&mut self, held: Option<(T, Pace)>) {
+        match (held, self.held) {
+            (Some((now, _)), Some((before, _))) if now == before => {}
+            (Some(_), _) => *self = Self::RELEASED,
+            (None, Some(_)) if !self.sent => self.owed = self.held,
+            (None, _) => {}
+        }
+        self.held = held;
+    }
+
+    fn step(&self) -> Option<(T, Pace)> {
+        self.held.or(self.owed)
+    }
+
+    /// It has a direction that the robot was not sent yet.
+    fn waits(&self) -> bool {
+        self.owed.is_some() || self.held.is_some() && !self.sent
+    }
+
+    fn take(&mut self) {
+        self.owed = None;
+        self.sent = self.held.is_some();
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Intent {
-    /// `None`: at rest.
-    heading: Option<(Direction, Pace)>,
-    /// The robot was sent a step in this direction since it was pressed.
-    moved: bool,
-    /// The direction was released before its first step; that one step is still sent.
-    rest_next: bool,
+    travel: Arrow<Travel>,
+    turn: Arrow<Side>,
     sequence: u64,
+    /// Since when exactly these arrows are held.
+    unchanged: Instant,
     updated: Instant,
 }
 
 impl Intent {
-    fn step(&self) -> RemoteMove {
-        self.heading
-            .map_or(RemoteMove::STOP, |(direction, pace)| direction.motion(pace))
+    fn heading(&self) -> Heading {
+        Heading {
+            travel: self.travel.step(),
+            turn: self.turn.step(),
+        }
     }
 
-    /// The step to send now, and what is wanted after it.
+    fn step(&self) -> RemoteMove {
+        self.heading().motion()
+    }
+
+    fn moving(&self) -> bool {
+        self.heading() != Heading::default()
+    }
+
+    /// An arrow waits for its first step, also when that step is the same as the last one.
+    fn waits(&self) -> bool {
+        self.travel.waits() || self.turn.waits()
+    }
+
+    /// The step to send now. What was only owed is over with it.
     fn take(&mut self) -> RemoteMove {
         let step = self.step();
-        self.moved = true;
-        if std::mem::take(&mut self.rest_next) {
-            self.heading = None;
-        }
+        self.travel.take();
+        self.turn.take();
         step
+    }
+
+    /// The arrows, however fast each one moves the robot.
+    fn arrows(&self) -> (Option<Travel>, Option<Side>) {
+        let travel = self.travel.held.map(|(travel, _)| travel);
+        (travel, self.turn.held.map(|(side, _)| side))
     }
 }
 
@@ -199,6 +310,8 @@ struct Lease {
     started: Instant,
     reverse_enabled: bool,
     intent: Mutex<Option<Intent>>,
+    /// Wakes the drive for a new wish, so that it does not wait for the next tick.
+    wished: Notify,
     cancel: watch::Sender<bool>,
     outcome: watch::Sender<Option<&'static str>>,
 }
@@ -212,55 +325,48 @@ impl Lease {
             started: Instant::now(),
             reverse_enabled,
             intent: Mutex::new(None),
+            wished: Notify::new(),
             cancel: watch::channel(false).0,
             outcome: watch::channel(None).0,
         }
     }
 
-    /// The first request of a lease, or the next one before the previous lapsed.
-    fn renews(&self, last: Option<Intent>, sequence: u64, now: Instant) -> bool {
-        !*self.cancel.borrow()
-            && sequence > last.map_or(0, |last| last.sequence)
-            && now.saturating_duration_since(last.map_or(self.started, |last| last.updated))
-                < HEARTBEAT
-    }
-
-    fn hold(&self, sequence: u64, direction: Direction, pace: Pace, now: Instant) -> bool {
+    /// Takes what is held now. It must come before the previous request lapsed, and in its order.
+    fn wish(&self, heading: Heading, sequence: u64, now: Instant) -> bool {
         let mut intent = self.intent.lock().intact();
-        if !self.renews(*intent, sequence, now)
-            || (direction == Direction::Reverse && !self.reverse_enabled)
+        let last = intent.unwrap_or(Intent {
+            travel: Arrow::RELEASED,
+            turn: Arrow::RELEASED,
+            sequence: 0,
+            unchanged: now,
+            updated: self.started,
+        });
+        let reverse = matches!(heading.travel, Some((Travel::Reverse, _)));
+        if *self.cancel.borrow()
+            || sequence <= last.sequence
+            || now.saturating_duration_since(last.updated) >= HEARTBEAT
+            || reverse && !self.reverse_enabled
         {
             return false;
         }
-        *intent = Some(Intent {
-            heading: Some((direction, pace)),
-            moved: intent.is_some_and(|last| {
-                last.moved
-                    && !last.rest_next
-                    && last.heading.is_some_and(|(held, _)| held == direction)
-            }),
-            rest_next: false,
+        let mut next = Intent {
             sequence,
             updated: now,
-        });
+            ..last
+        };
+        next.travel.set(heading.travel);
+        next.turn.set(heading.turn);
+        if next.arrows() != last.arrows() {
+            next.unchanged = now;
+        }
+        *intent = Some(next);
+        self.wished.notify_one();
         true
     }
 
     fn rest(&self, sequence: u64, now: Instant) -> bool {
-        let mut intent = self.intent.lock().intact();
-        let Some(last) = intent.filter(|_| self.renews(*intent, sequence, now)) else {
-            return false;
-        };
-        // A touch can end before its step was sent. It still moves the robot, once.
-        let owed = last.heading.is_some() && !last.moved;
-        *intent = Some(Intent {
-            heading: last.heading.filter(|_| owed),
-            rest_next: owed,
-            sequence,
-            updated: now,
-            ..last
-        });
-        true
+        let driven = self.intent.lock().intact().is_some();
+        driven && self.wish(Heading::default(), sequence, now)
     }
 }
 
@@ -613,8 +719,10 @@ pub(super) async fn command(
             sequence,
             direction,
             pace,
+            steer: side,
         } => steer(&app, lease, |current| {
-            current.hold(sequence, direction, pace, Instant::now())
+            Heading::new(direction, pace, side)
+                .is_some_and(|heading| current.wish(heading, sequence, Instant::now()))
         }),
         Request::Rest { lease, sequence } => steer(&app, lease, |current| {
             current.rest(sequence, Instant::now())
@@ -1208,8 +1316,6 @@ async fn run(
     let mut nonce = nonce(lease.id);
     let mut last_step = None;
     let mut stepped = false;
-    let mut resting_since = None;
-    let mut moving_since = None;
     let mut record = None;
     let mut storage_uncertain = false;
     let mut motion_uncertain = false;
@@ -1223,7 +1329,7 @@ async fn run(
             _ = cancel.changed() => break,
             _ = shutdown.changed() => break,
             _ = tokio::time::sleep_until(time.deadline) => break,
-            _ = tick.tick() => {
+            _ = async { tokio::select! { _ = tick.tick() => {}, _ = lease.wished.notified() => {} } } => {
                 let instant = Instant::now();
                 if instant >= time.deadline || !healthy(&app, &robot, epoch) { break; }
                 let Ok(intent) = lease.intent.lock().map(|intent| *intent) else { break; };
@@ -1232,15 +1338,9 @@ async fn run(
                     continue;
                 };
                 if instant.duration_since(intent.updated) >= HEARTBEAT { break; }
-                let moving = intent.heading.is_some();
-                let (since, limit) = if moving {
-                    resting_since = None;
-                    (&mut moving_since, MAX_HOLD)
-                } else {
-                    moving_since = None;
-                    (&mut resting_since, MAX_REST)
-                };
-                if instant.duration_since(*since.get_or_insert(instant)) >= limit { break; }
+                let moving = intent.moving();
+                let limit = if moving { MAX_HOLD } else { MAX_REST };
+                if instant.saturating_duration_since(intent.unchanged) >= limit { break; }
                 let stands = last_step.is_none_or(|step| step == RemoteMove::STOP);
                 if time.renewal_due(moving, stands, instant) {
                     // The permit of a robot that moves ends too. It stands still until it has the next
@@ -1265,9 +1365,8 @@ async fn run(
                 }
                 // Repeat at the qualified cadence. A changed step, or a new touch, replaces the
                 // previous one immediately after its acknowledgement, never concurrently.
-                let repeats = |intent: &Intent| {
-                    last_step == Some(intent.step()) && (intent.moved || intent.heading.is_none())
-                };
+                let repeats =
+                    |intent: &Intent| last_step == Some(intent.step()) && !intent.waits();
                 if instant < next && repeats(&intent) { continue; }
                 if record.is_none() {
                     match MotionRecord::begin(&app.data_dir, device) {
@@ -1689,14 +1788,14 @@ mod tests {
         };
         // A page of an earlier version names no pace.
         assert_eq!(
-            direction.motion(pace),
+            only(direction, pace).motion(),
             RemoteMove {
                 forward: -200,
                 turn: 0
             }
         );
         let dreame_model::commands::Command::SetProperty { value, .. } =
-            remote_move(direction.motion(pace), false, 1)
+            remote_move(only(direction, pace).motion(), false, 1)
         else {
             panic!("expected property")
         };
@@ -1714,12 +1813,20 @@ mod tests {
         );
     }
 
+    fn only(direction: Direction, pace: Pace) -> Heading {
+        Heading::new(direction, pace, None).unwrap()
+    }
+
+    fn steered(direction: Direction, side: Side, pace: Pace) -> Heading {
+        Heading::new(direction, Pace::Full, Some(Steer { side, pace })).unwrap()
+    }
+
     #[test]
     fn lease_accepts_latest_direction_but_rejects_stale_or_cancelled_inputs() {
         let mut lease = Lease::new(Uuid::nil(), 0, false);
         let now = lease.started;
         let hold = |lease: &Lease, sequence, direction, at| {
-            lease.hold(sequence, direction, Pace::Full, at)
+            lease.wish(only(direction, Pace::Full), sequence, at)
         };
         assert!(!lease.rest(1, now), "nothing to rest from");
         assert!(!hold(&lease, 0, Direction::Left, now));
@@ -1747,39 +1854,100 @@ mod tests {
         let lease = Lease::new(Uuid::nil(), 0, true);
         let now = lease.started;
         let take = || lease.intent.lock().unwrap().as_mut().unwrap().take();
-        let gentle = Direction::Left.motion(Pace::Gentle);
+        let gentle = only(Direction::Left, Pace::Gentle).motion();
         assert_eq!((gentle.forward, gentle.turn), (0, 45));
 
         // Released before the first step was sent: one gentle step, then rest.
-        assert!(lease.hold(1, Direction::Left, Pace::Gentle, now));
+        assert!(lease.wish(only(Direction::Left, Pace::Gentle), 1, now));
         assert!(lease.rest(2, now));
         assert!(lease.rest(3, now));
         assert_eq!(take(), gentle);
         assert_eq!(take(), RemoteMove::STOP);
 
         // A long press goes on at full speed, and its release adds no further step.
-        assert!(lease.hold(4, Direction::Left, Pace::Gentle, now));
+        assert!(lease.wish(only(Direction::Left, Pace::Gentle), 4, now));
         assert_eq!(take(), gentle);
-        assert!(lease.hold(5, Direction::Left, Pace::Full, now));
+        assert!(lease.wish(only(Direction::Left, Pace::Full), 5, now));
         assert!(lease.rest(6, now));
         assert_eq!(take(), RemoteMove::STOP);
 
         // Another direction is a new press, also when the first is still held.
-        assert!(lease.hold(7, Direction::Left, Pace::Full, now));
+        assert!(lease.wish(only(Direction::Left, Pace::Full), 7, now));
         assert_eq!(take(), RemoteMove::LEFT);
-        assert!(lease.hold(8, Direction::Forward, Pace::Gentle, now));
+        assert!(lease.wish(only(Direction::Forward, Pace::Gentle), 8, now));
         assert!(lease.rest(9, now));
-        assert_eq!(take(), Direction::Forward.motion(Pace::Gentle));
+        assert_eq!(take(), only(Direction::Forward, Pace::Gentle).motion());
         assert_eq!(take(), RemoteMove::STOP);
 
         // A second touch during the wait for the first replaces it and is not lost.
-        assert!(lease.hold(10, Direction::Reverse, Pace::Gentle, now));
+        assert!(lease.wish(only(Direction::Reverse, Pace::Gentle), 10, now));
         assert!(lease.rest(11, now));
-        assert!(lease.hold(12, Direction::Reverse, Pace::Gentle, now));
-        assert!(!lease.intent.lock().unwrap().unwrap().rest_next);
-        assert_eq!(take(), Direction::Reverse.motion(Pace::Gentle));
+        assert!(lease.wish(only(Direction::Reverse, Pace::Gentle), 12, now));
+        assert_eq!(take(), only(Direction::Reverse, Pace::Gentle).motion());
         // What is still held stays the wish until it is released.
-        assert_eq!(take(), Direction::Reverse.motion(Pace::Gentle));
+        assert_eq!(take(), only(Direction::Reverse, Pace::Gentle).motion());
+    }
+
+    #[test]
+    fn steering_bends_the_way_and_the_drive_goes_on_after_it() {
+        let lease = Lease::new(Uuid::nil(), 0, true);
+        let now = lease.started;
+        let intent = || lease.intent.lock().unwrap().unwrap();
+        let take = || {
+            let step = lease.intent.lock().unwrap().as_mut().unwrap().take();
+            (step.forward, step.turn)
+        };
+        let straight = only(Direction::Forward, Pace::Full);
+        let left = |pace| steered(Direction::Forward, Side::Left, pace);
+        assert!(lease.wish(straight, 1, now));
+        assert_eq!(take(), (300, 0));
+
+        // A touch of the arrow to the side that is over before its step was sent: one bent step, then on.
+        assert!(lease.wish(left(Pace::Gentle), 2, now));
+        assert!(lease.wish(straight, 3, now));
+        assert!(intent().waits());
+        assert_eq!((take(), take()), ((300, 45), (300, 0)));
+        assert!(!intent().waits());
+
+        // Held, it bends more, and less than a turn on the spot. The side can change without a stop.
+        assert!(lease.wish(left(Pace::Gentle), 4, now));
+        assert_eq!(take(), (300, 45));
+        assert!(lease.wish(left(Pace::Full), 5, now));
+        assert_eq!(take(), (300, 75));
+        let right = steered(Direction::Forward, Side::Right, Pace::Gentle);
+        assert!(lease.wish(right, 6, now));
+        assert_eq!(take(), (300, -45));
+        assert!(lease.wish(straight, 7, now));
+        assert_eq!((take(), take()), ((300, 0), (300, 0)));
+
+        // Backwards the arrow still names the side to which the robot goes.
+        let back = |side| steered(Direction::Reverse, side, Pace::Gentle).motion();
+        assert_eq!(
+            (back(Side::Left).forward, back(Side::Left).turn),
+            (-200, -45)
+        );
+        assert_eq!(back(Side::Right).turn, 45);
+        // Letting go of forward leaves the turn, now on the spot.
+        assert!(lease.wish(right, 8, now));
+        assert_eq!(take(), (300, -45));
+        assert!(lease.wish(only(Direction::Right, Pace::Gentle), 9, now));
+        assert_eq!(take(), (0, -45));
+    }
+
+    #[test]
+    fn only_arrows_that_nobody_touches_run_out_of_time() {
+        let lease = Lease::new(Uuid::nil(), 0, true);
+        let unchanged = || lease.intent.lock().unwrap().unwrap().unchanged;
+        let at = |tenths: u64| lease.started + Duration::from_millis(tenths * 100);
+        let straight = |pace| only(Direction::Forward, pace);
+        assert!(lease.wish(straight(Pace::Gentle), 1, at(1)));
+        assert!(lease.wish(straight(Pace::Full), 2, at(6)));
+        assert_eq!(unchanged(), at(1));
+        let bend = steered(Direction::Forward, Side::Left, Pace::Gentle);
+        assert!(lease.wish(bend, 3, at(8)));
+        assert_eq!(unchanged(), at(8));
+        assert!(lease.wish(straight(Pace::Full), 4, at(9)));
+        assert_eq!(unchanged(), at(9));
     }
 
     #[test]
@@ -1792,9 +1960,15 @@ mod tests {
         for body in [
             json!({ "action": "rest", "lease": Uuid::nil(), "sequence": 2, "direction": "left" }),
             json!({ "action": "hold", "lease": Uuid::nil(), "sequence": 2, "direction": "left", "pace": "fast" }),
+            json!({ "action": "hold", "lease": Uuid::nil(), "sequence": 2, "direction": "forward", "steer": { "side": "reverse", "pace": "full" } }),
         ] {
             assert!(serde_json::from_value::<Request>(body).is_err());
         }
+        let side = Steer {
+            side: Side::Left,
+            pace: Pace::Full,
+        };
+        assert_eq!(Heading::new(Direction::Right, Pace::Full, Some(side)), None);
     }
 
     #[test]

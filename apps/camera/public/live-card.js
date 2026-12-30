@@ -106,7 +106,7 @@ export function buildCard(id, name, layoutId, presentation) {
       talk: noTalk,
       recording: noRecording,
     },
-    { ...cardActions(camera), move: direction => void movement.move(direction) },
+    { ...cardActions(camera), press: movement.press, release: movement.release },
   );
   const { card, screen, layer, timeline } = camera.tile;
   Object.assign(camera, { card, layer, timeline });

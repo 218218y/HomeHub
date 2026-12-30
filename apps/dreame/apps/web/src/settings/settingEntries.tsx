@@ -24,6 +24,7 @@ const dndMissing = {
   unreadable: 'dndUnreadable',
 } as const;
 
+/** For a setting of the job itself, which waits for a free robot. */
 const idleRow = ({ disabled, idle, t, save }: RobotSettingsProps): RowProps => ({
   disabled: disabled || !idle,
   t,
@@ -31,10 +32,10 @@ const idleRow = ({ disabled, idle, t, save }: RobotSettingsProps): RowProps => (
 });
 
 function emptyingEntries(props: RobotSettingsProps): SettingEntry[] {
-  const { settings, t, save } = props;
+  const { settings, disabled, t, save } = props;
   const mode = settings?.autoEmptyMode;
   if (mode === undefined) return [];
-  const row = idleRow(props);
+  const row: RowProps = { disabled, t, save };
   const labels = {
     off: 'autoEmptyOff',
     standard: 'autoEmptyStandard',
@@ -45,7 +46,7 @@ function emptyingEntries(props: RobotSettingsProps): SettingEntry[] {
     {
       group: 'emptying',
       id: 'auto-empty',
-      whenIdle: true,
+      whenIdle: false,
       keys: ['autoEmptyEnabled', 'autoEmptyMode', 'autoEmptyHint', ...Object.values(labels)],
       content:
         mode === null ? (
@@ -143,8 +144,8 @@ function moppingEntries(props: RobotSettingsProps): SettingEntry[] {
 
 /** The charge limit, the charging window and the quiet hours. */
 function quietEntries(props: RobotSettingsProps): SettingEntry[] {
-  const { settings, t } = props;
-  const row = idleRow(props);
+  const { settings, disabled, t, save } = props;
+  const row: RowProps = { disabled, t, save };
   const entries: SettingEntry[] = [];
   const limit = batteryChargeLimits.find(value => value === settings?.batteryChargeLimit);
   if (limit != null)
@@ -152,7 +153,7 @@ function quietEntries(props: RobotSettingsProps): SettingEntry[] {
       group: 'quiet',
       id: 'battery-charge-limit',
       keys: ['batteryChargeLimit', 'batteryChargeLimitHint'],
-      whenIdle: true,
+      whenIdle: false,
       content: (
         <LevelRow
           {...row}
@@ -173,7 +174,7 @@ function quietEntries(props: RobotSettingsProps): SettingEntry[] {
       group: 'quiet',
       id: 'charging',
       keys: ['offPeakCharging', 'offPeakChargingHint'],
-      whenIdle: true,
+      whenIdle: false,
       content: (
         <DailySchedule key={`${charging.enabled}/${charging.start}/${charging.end}`} current={charging} {...row} />
       ),
@@ -199,7 +200,7 @@ function quietEntries(props: RobotSettingsProps): SettingEntry[] {
       group: 'quiet',
       id: 'dnd',
       keys: ['dndSchedule', 'dndScheduleHint'],
-      whenIdle: true,
+      whenIdle: false,
       content:
         dnd.source === 'task' ? (
           <DailySchedule key={`dnd/${dnd.enabled}/${dnd.start}/${dnd.end}`} current={dnd} dnd {...row} />
@@ -216,17 +217,17 @@ function quietEntries(props: RobotSettingsProps): SettingEntry[] {
         'dndTaskListHint',
         ...(list.managementSupported === true ? (['dndNewTask', 'dndDeleteTask'] as const) : []),
       ],
-      whenIdle: true,
+      whenIdle: false,
       content: <QuietWindows key={list.revision} list={list} {...row} />,
     });
   return entries;
 }
 
 function carpetEntries(props: RobotSettingsProps): SettingEntry[] {
-  const { settings, t } = props;
+  const { settings, disabled, t, save } = props;
   const strategy = settings?.carpetStrategy;
   if (strategy == null) return [];
-  const row = idleRow(props);
+  const row: RowProps = { disabled, t, save };
   // Leaving the pads at the station needs automatic pad mounting.
   const unavailable = (value: typeof strategy) => value === 'removeMop' && settings?.autoMountMop !== true;
   const options = carpetStrategies.filter(value => !unavailable(value) || strategy === value);
@@ -235,7 +236,7 @@ function carpetEntries(props: RobotSettingsProps): SettingEntry[] {
       group: 'carpet',
       id: 'carpetStrategy',
       keys: ['carpetStrategy', 'carpetStrategyHint'],
-      whenIdle: true,
+      whenIdle: false,
       content: (
         <LevelRow
           {...row}

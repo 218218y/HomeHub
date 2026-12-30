@@ -272,6 +272,16 @@ export type DeviceSwitch =
   | 'dndDisableResumeCleaning'
   | 'dndDisableAutoEmpty'
   | 'dndReduceVolume';
+/** The settings that the robot takes only while it is free. All others change during a job too. */
+export const idleOnlySettings: ReadonlySet<string> = new Set([
+  'customizedCleaning',
+  'mopExtendFrequency',
+  'mopPadSwing',
+  'mopPressure',
+  'mopTemperature',
+  'autoRecleaning',
+  'autoRewashing',
+]);
 export const carpetStrategies = ['avoid', 'adaptive', 'removeMop'] as const;
 export type CarpetStrategy = (typeof carpetStrategies)[number];
 export const carpetSensitivityLevels = ['low', 'medium', 'high'] as const;

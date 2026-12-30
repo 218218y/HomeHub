@@ -1,5 +1,11 @@
 import { useRef, useState } from 'react';
-import type { Command, Receipt, ReceiptRecord, Snapshot } from '../../../../packages/api-contracts';
+import {
+  idleOnlySettings,
+  type Command,
+  type Receipt,
+  type ReceiptRecord,
+  type Snapshot,
+} from '../../../../packages/api-contracts';
 import { decodeReceipt } from '../../../../packages/api-contracts/decode';
 import { wireCommand } from '../../../../packages/api-contracts/wire';
 import type { TextKey } from '../../../../packages/i18n';
@@ -62,8 +68,9 @@ function mayStart(data: Command, interrupt: boolean, robot: RobotState, access: 
       data.kind === 'resume' ||
       data.kind === 'coordinatedPause' ||
       data.kind === 'coordinatedResume');
-  const stationStop = data.kind === 'stopDry' && !interrupt;
-  return access.canControl && (!robot.exclusionBusy || runControl || stationStop);
+  const besideRun =
+    !interrupt && (data.kind === 'stopDry' || (data.kind === 'setting' && !idleOnlySettings.has(data.setting.kind)));
+  return access.canControl && (!robot.exclusionBusy || runControl || besideRun);
 }
 
 /** Sends one command, settles what happened to it, and tells the person. Never sends it twice. */

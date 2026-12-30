@@ -113,7 +113,7 @@ for (const [name, partial, visible] of [
       page.getByRole('switch', { name: 'Quiet pad drying', exact: true }),
     ];
     for (const control of controls) {
-      if (visible) await expect(control).toBeDisabled();
+      if (visible) await expect(control).toBeEnabled();
       else await expect(control).toHaveCount(0);
     }
   });
@@ -174,7 +174,7 @@ for (const [name, partial, busy] of [
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expandRobotSettings(page);
     const temperature = page.getByRole('combobox', { name: 'Mop wash water temperature', exact: true });
-    if (busy) await expect(temperature).toBeDisabled();
+    if (busy) await expect(temperature).toBeEnabled();
     else await expect(temperature).toHaveCount(0);
     await expect(page.getByRole('combobox', { name: 'Station mop wash level', exact: true })).toHaveCount(0);
   });
@@ -219,7 +219,7 @@ for (const [name, settings] of [
   });
 }
 
-test('liquid avoidance and legacy hot washing remain read-only during work', async ({ page }) => {
+test('liquid avoidance and legacy hot washing can change during work', async ({ page }) => {
   await mockBridge(page, {
     phase: 'stationBusy',
     workActive: true,
@@ -231,7 +231,7 @@ test('liquid avoidance and legacy hot washing remain read-only during work', asy
   for (const name of ['Hot water mop washing', 'Liquid avoidance']) {
     const control = page.getByRole('switch', { name, exact: true });
     await expect(control).toHaveAttribute('aria-checked', 'true');
-    await expect(control).toBeDisabled();
+    await expect(control).toBeEnabled();
   }
 });
 
@@ -282,7 +282,7 @@ for (const [name, partial, hidden, busy] of [
     await expandRobotSettings(page);
     const control = page.getByRole('switch', { name: 'Extra-intensive mop washing', exact: true });
     if (hidden) await expect(control).toHaveCount(0);
-    else if (busy) await expect(control).toBeDisabled();
+    else if (busy) await expect(control).toBeEnabled();
     else await expect(control).toHaveAttribute('aria-checked', 'true');
     await expect(page.getByRole('combobox', { name: 'Station mop wash level', exact: true })).toHaveCount(0);
   });

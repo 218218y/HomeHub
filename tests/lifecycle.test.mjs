@@ -714,7 +714,7 @@ test('Windows release lifecycle in an isolated installation', { timeout: 1200000
       await page.locator('#apps a.app-card').first().waitFor();
       assert.equal(await page.locator('#login').isVisible(), false);
       assert.equal(await page.locator('#apps .app-card').count(), gatewayApps.length);
-      await page.locator('#home-shortcuts .home-shortcut-heading').waitFor();
+      await page.locator('#home-shortcuts .home-shortcut-grid').waitFor();
       assert.equal(await page.locator('a[href="/manage/"]').isVisible(), false, 'a view account does not manage');
       const bundle = await page.request.get(settings.origin + '/assets/gateway-home.js');
       assert.equal(bundle.status(), 200);

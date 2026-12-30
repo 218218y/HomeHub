@@ -105,7 +105,7 @@ export function useManualDrive({
   const reverseAvailable = engine?.reverseAvailable === true;
   const leaveDockAvailable = engine?.leaveDockAvailable === true;
   const [open, setOpen] = useState(false);
-  const [pressed, setPressed] = useState<Direction>();
+  const [pressed, setPressed] = useState<Direction[]>([]);
   const [state, setState] = useState<DriveState>('ready');
   const [armReason, setArmReason] = useState<TextKey>();
   const steeringBlocked = coordinated && engine?.coordinatedSteering !== true;
@@ -134,8 +134,8 @@ export function useManualDrive({
   const [taskNotice, setTaskNotice] = useState<TaskNotice>();
   const [taskBusy, setTaskBusy] = useState(false);
   const task = useRef(0);
-  // The arrow that sent the robot out of its dock or ended its way to a point, for as long as it is held.
-  const waitingArrow = useRef<{ direction: Direction; input: string } | undefined>(undefined);
+  // The arrows that wait until the robot is out of its dock or stands on its way to a point, while they are held.
+  const [waitingArrows] = useState(() => new Map<string, Direction>());
   const [dockBusy, setDockBusy] = useState(false);
   const dockInProgress = useRef(false);
   const dockSequence = useRef(0);
@@ -188,7 +188,7 @@ export function useManualDrive({
   }, [leaveNotice, atDock]);
   const resting = state === 'resting';
   const controlsAtRest =
-    !pressed && state !== 'stopping' && state !== 'uncertain' && state !== 'arming' && state !== 'holding';
+    !pressed.length && state !== 'stopping' && state !== 'uncertain' && state !== 'arming' && state !== 'holding';
   const goToAvailable = engine?.goToAvailable === true;
   const navigation = useNavigation({
     link,
@@ -358,7 +358,7 @@ export function useManualDrive({
             followNavigation(value.navigation === 'moving');
           }
           if (value.stopUncertain) hold.doubt();
-          else if (!value.available || (hold.direction === 'reverse' && !value.reverseAvailable)) stop();
+          else if (!value.available || (hold.reversing && !value.reverseAvailable)) stop();
         },
         () => {
           if (controller.signal.aborted) return;
@@ -377,15 +377,15 @@ export function useManualDrive({
 
   const letGo = useCallback(
     (input: string) => {
-      if (waitingArrow.current?.input === input) waitingArrow.current = undefined;
+      waitingArrows.delete(input);
       hold.letGo(input);
     },
-    [hold],
+    [hold, waitingArrows],
   );
   useEffect(() => {
     // The release of an arrow is not seen from here on, so one that waits is forgotten too.
     const leave = () => {
-      waitingArrow.current = undefined;
+      waitingArrows.clear();
       stop();
     };
     const visibility = () => {
@@ -403,7 +403,7 @@ export function useManualDrive({
       document.removeEventListener('visibilitychange', visibility);
       stop();
     };
-  }, [stop, letGo]);
+  }, [stop, letGo, waitingArrows]);
   useEffect(() => {
     if (!online || steeringBlocked) stop();
   }, [online, steeringBlocked, stop]);
@@ -437,18 +437,18 @@ export function useManualDrive({
     if (navigation.now.current !== 'ready') {
       // The person takes over. The robot stops first; an arrow that is still held then drives on.
       if (!canStopNavigation) return;
-      waitingArrow.current = { direction, input };
+      waitingArrows.set(input, direction);
       cancelTask();
-      if (navigation.now.current !== 'navigationStopping' && !(await navigation.stop()))
-        waitingArrow.current = undefined;
+      if (navigation.now.current !== 'navigationStopping' && !(await navigation.stop())) waitingArrows.clear();
       return;
     }
     // Forward is the way out of the dock. Held until the robot is out, it goes on driving.
     if (direction === 'forward' && leaveDockAvailable && (atDock || leaving)) {
-      waitingArrow.current = { direction, input };
+      waitingArrows.set(input, direction);
       if (atDock) void sendLeave();
       return;
     }
+    if (leaving && waitingArrows.size) waitingArrows.set(input, direction);
     if (motionBusy) return;
     cancelTask();
     setArmReason(undefined);
@@ -468,14 +468,14 @@ export function useManualDrive({
 
   const latest = useRef({ online, canDock, canLeave, refreshPosition, cleanSpot, dock, start });
   latest.current = { online, canDock, canLeave, refreshPosition, cleanSpot, dock, start };
-  // Out of the dock or stopped on its way, with the arrow still held: the drive goes on. A refused exit and
-  // an unconfirmed stop forget the arrow.
+  // Out of the dock or stopped on its way, with arrows still held: the drive goes on. A refused exit and
+  // an unconfirmed stop forget them.
   useEffect(() => {
     if (leaving || navBlocked) return;
-    const arrow = waitingArrow.current;
-    waitingArrow.current = undefined;
-    if (arrow && !leaveNotice) void latest.current.start(arrow.direction, arrow.input);
-  }, [leaving, leaveNotice, navBlocked]);
+    const arrows = [...waitingArrows];
+    waitingArrows.clear();
+    if (!leaveNotice) for (const [input, direction] of arrows) void latest.current.start(direction, input);
+  }, [leaving, leaveNotice, navBlocked, waitingArrows]);
 
   async function verifyDock() {
     if (
@@ -514,7 +514,7 @@ export function useManualDrive({
   const stopAll = () => {
     stop();
     cancelTask();
-    waitingArrow.current = undefined;
+    waitingArrows.clear();
     navigation.stopPicking();
     if (navigation.now.current !== 'ready') void navigation.stop();
     else {
@@ -573,7 +573,7 @@ export function useManualDrive({
     messages,
     motionBusy,
     /** Driven by hand now, or not yet standing after it. */
-    moving: pressed !== undefined || state === 'arming' || state === 'holding' || state === 'stopping',
+    moving: pressed.length > 0 || state === 'arming' || state === 'holding' || state === 'stopping',
     navBlocked,
     navigation,
     navigationStatus,

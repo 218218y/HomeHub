@@ -76,8 +76,8 @@ function RobotColumn({ dashboard }: Props) {
       <LazySection key={`robot-settings:${view}`} t={t}>
         <RobotSettings
           settings={snapshot.deviceSettings}
-          disabled={plan.settingsDisabled}
-          idle={robot.inactive}
+          disabled={plan.anySettingDisabled}
+          idle={plan.jobSettingsOpen}
           savedMapReady={
             snapshot.navigationMap != null && snapshot.maps.some(floor => floor.id === snapshot.navigationMap)
           }

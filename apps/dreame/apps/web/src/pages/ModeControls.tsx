@@ -1,13 +1,20 @@
 import { LayoutGrid, Layers3, Repeat2, Sparkles } from 'lucide-react';
+import { Hint } from '../../../../../../shared/ui/react/Hint';
 import { IndependentPasses } from '../IndependentPasses';
 import { modeIcons } from '../modeIcons';
 import { separateStatus } from '../robot/cleaningPlan';
 import type { Dashboard } from '../robot/useDashboard';
 
 const geniusOptions = [
-  ['routine', 'geniusRoutine', Sparkles],
-  ['deep', 'geniusDeep', Layers3],
+  ['routine', 'geniusRoutine', 'geniusRoutineHint', Sparkles],
+  ['deep', 'geniusDeep', 'geniusDeepHint', Layers3],
 ] as const;
+const modeHints = {
+  sweep: 'sweepModeHint',
+  mop: 'mopModeHint',
+  both: 'bothModeHint',
+  sweepThenMop: 'sweepThenMopModeHint',
+} as const;
 
 type Props = { dashboard: Dashboard };
 
@@ -24,18 +31,22 @@ export function ModeControls({ dashboard }: Props) {
           snapshot.modes.map(value => {
             const Icon = modeIcons[value];
             return (
-              <button
-                key={value}
-                disabled={plan.levelsDisabled}
-                aria-pressed={!geniusActive && snapshot.mode === value}
-                onClick={() => {
-                  if (geniusActive || snapshot.mode !== value)
-                    work.requestChange({ kind: 'mode', value, thoroughRoute: true });
-                }}
-              >
-                <Icon size={15} aria-hidden="true" />
-                {t(value)}
-              </button>
+              <Hint key={value} text={t(modeHints[value])}>
+                {described => (
+                  <button
+                    {...described}
+                    disabled={plan.levelsDisabled}
+                    aria-pressed={!geniusActive && snapshot.mode === value}
+                    onClick={() => {
+                      if (geniusActive || snapshot.mode !== value)
+                        work.requestChange({ kind: 'mode', value, thoroughRoute: true });
+                    }}
+                  >
+                    <Icon size={15} aria-hidden="true" />
+                    {t(value)}
+                  </button>
+                )}
+              </Hint>
             );
           })
         ) : (
@@ -116,16 +127,21 @@ function Passes({ dashboard }: Props) {
         </div>
       )}
       {robot.separatePassesAvailable && (
-        <button
-          type="button"
-          className="secondary-button independent-toggle"
-          aria-expanded={independent}
-          disabled={plan.levelsDisabled || (!robot.inactive && !plan.canYield)}
-          onClick={draft.toggleSeparate}
-        >
-          <Repeat2 size={16} aria-hidden="true" />
-          {t(independent ? 'independentExit' : 'independentTitle')}
-        </button>
+        <Hint text={t('independentToggleHint')}>
+          {described => (
+            <button
+              type="button"
+              {...described}
+              className="secondary-button independent-toggle"
+              aria-expanded={independent}
+              disabled={plan.levelsDisabled || (!robot.inactive && !plan.canYield)}
+              onClick={draft.toggleSeparate}
+            >
+              <Repeat2 size={16} aria-hidden="true" />
+              {t(independent ? 'independentExit' : 'independentTitle')}
+            </button>
+          )}
+        </Hint>
       )}
       {independent && (
         <IndependentPasses
@@ -153,21 +169,25 @@ export function GeniusControls({ dashboard }: Props) {
       <div className="control-group genius-controls">
         <h3>{t('cleanGenius')}</h3>
         <div className="segments" role="group" aria-label={t('cleanGenius')}>
-          {geniusOptions.map(([value, label, Icon]) => {
+          {geniusOptions.map(([value, label, hint, Icon]) => {
             const pressed = genius.level === value;
             return (
-              <button
-                type="button"
-                key={value}
-                disabled={disabled}
-                aria-pressed={pressed}
-                onClick={() => {
-                  if (!pressed) void command({ kind: 'cleanGenius', value });
-                }}
-              >
-                <Icon size={15} aria-hidden="true" />
-                {t(label)}
-              </button>
+              <Hint key={value} text={t(hint)}>
+                {described => (
+                  <button
+                    type="button"
+                    {...described}
+                    disabled={disabled}
+                    aria-pressed={pressed}
+                    onClick={() => {
+                      if (!pressed) void command({ kind: 'cleanGenius', value });
+                    }}
+                  >
+                    <Icon size={15} aria-hidden="true" />
+                    {t(label)}
+                  </button>
+                )}
+              </Hint>
             );
           })}
         </div>

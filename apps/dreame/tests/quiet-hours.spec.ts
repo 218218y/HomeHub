@@ -86,9 +86,9 @@ for (const [name, partial, visible] of [
     const toggle = page.getByRole('switch', { name: 'Enable charging schedule' });
     if (!visible) await expect(toggle).toHaveCount(0);
     else {
-      await expect(toggle).toBeDisabled();
-      await expect(page.getByLabel('Charging start', { exact: true })).toBeDisabled();
-      await expect(page.getByRole('button', { name: 'Save charging schedule' })).toBeDisabled();
+      await expect(toggle).toBeEnabled();
+      await page.getByLabel('Charging start', { exact: true }).fill('23:00');
+      await expect(page.getByRole('button', { name: 'Save charging schedule' })).toBeEnabled();
     }
   });
 }
@@ -164,7 +164,9 @@ test('existing quiet windows edit only the selected task and carry the current l
     ]);
 });
 
-test('a changed quiet-window list resets stale drafts and coordination locks the editor', async ({ page }) => {
+test('a changed quiet-window list resets stale drafts, and the editor stays open during a shared run', async ({
+  page,
+}) => {
   const revision = '12345678-1234-5678-9abc-123456789abc';
   const task = { id: 1, enabled: true, start: '22:00', end: '08:00', weekdays: 31 };
   await mockBridge(page, { deviceSettings: { dndTaskList: { revision, tasks: [task] } } });
@@ -188,7 +190,7 @@ test('a changed quiet-window list resets stale drafts and coordination locks the
     },
   );
   await expect(group.getByLabel('Quiet hours start', { exact: true })).toHaveValue('21:30');
-  await expect(group.getByLabel('Quiet hours start', { exact: true })).toBeDisabled();
+  await expect(group.getByLabel('Quiet hours start', { exact: true })).toBeEnabled();
   await expect(group.getByRole('button', { name: 'Save quiet hours' })).toBeDisabled();
 });
 
@@ -294,7 +296,7 @@ test('legacy DND saves one field explicitly and rejects an equal active interval
 });
 
 for (const source of ['legacy', 'task'] as const) {
-  test(`quiet hours ${source} cannot be edited during coordinated work`, async ({ page }) => {
+  test(`quiet hours ${source} can be edited during coordinated work`, async ({ page }) => {
     await mockBridge(page, {
       exclusionBusy: true,
       deviceSettings: { dndSchedule: { source, enabled: true, start: '22:00', end: '08:00' } },
@@ -302,8 +304,8 @@ for (const source of ['legacy', 'task'] as const) {
     await page.goto('/');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expandRobotSettings(page);
-    await expect(page.getByRole('switch', { name: 'Enable quiet hours' })).toBeDisabled();
-    await expect(page.getByLabel('Quiet hours start', { exact: true })).toBeDisabled();
+    await expect(page.getByRole('switch', { name: 'Enable quiet hours' })).toBeEnabled();
+    await expect(page.getByLabel('Quiet hours start', { exact: true })).toBeEnabled();
   });
 }
 

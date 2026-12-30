@@ -3,6 +3,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http';
 import type { Writable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import { DeviceError } from './device-protocol.mts';
 
 /** Where an answer is written: an HTTP response, or a WebSocket that carries one (archive-socket.mts). */
@@ -43,15 +44,19 @@ export function nativeWindowAuthorized(header: unknown) {
   );
 }
 
-// A motor step is rate limited per physical camera. The interval is measured on
-// the monotonic clock: a wall-clock correction must neither block the pad nor open it.
-export function motorStepGate({ now = () => performance.now(), interval = 220 } = {}) {
-  const last = new Map<string, number>();
+// Motor steps are spaced per physical camera. A step that comes too soon waits for its turn, so that a held button
+// moves the camera evenly over every connection. The interval is measured on the monotonic clock: a wall-clock
+// correction must neither block the pad nor open it.
+export function motorStepGate({ now = () => performance.now(), interval = 220, wait = delay } = {}) {
+  const free = new Map<string, number>();
   return {
-    reserve(group: string) {
+    /** Resolves to false when another step already waits for the same camera. */
+    async turn(group: string, signal: AbortSignal) {
       const at = now();
-      if (at - (last.get(group) ?? -Infinity) < interval) return false;
-      last.set(group, at);
+      const left = Math.max(0, (free.get(group) ?? -Infinity) - at);
+      if (left > interval) return false;
+      free.set(group, at + left + interval);
+      if (left) await wait(left, undefined, { signal });
       return true;
     },
   };

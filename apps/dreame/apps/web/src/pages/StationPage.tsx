@@ -66,11 +66,11 @@ export function StationPage({ dashboard }: { dashboard: Dashboard }) {
 }
 
 function StationSettings({ dashboard }: { dashboard: Dashboard }) {
-  const { t, snapshot, robot, plan, command } = dashboard;
+  const { t, snapshot, plan, command } = dashboard;
   const entries = settingEntries({
     settings: snapshot.deviceSettings,
-    idle: robot.inactive,
-    disabled: plan.settingsDisabled || snapshot.freshness?.stationSettingsStale === true,
+    idle: plan.jobSettingsOpen,
+    disabled: plan.anySettingDisabled || snapshot.freshness?.stationSettingsStale === true,
     savedMapReady: snapshot.navigationMap != null && snapshot.maps.some(floor => floor.id === snapshot.navigationMap),
     t,
     save: setting => command({ kind: 'setting', setting }),
@@ -88,13 +88,12 @@ function StationSettings({ dashboard }: { dashboard: Dashboard }) {
           {t('stationSettingsRefresh')}
         </p>
       )}
-      {!robot.inactive && <p className="info-copy">{t('settingsWhenIdle')}</p>}
     </section>
   );
 }
 
 function EmptyFrequency({ dashboard }: { dashboard: Dashboard }) {
-  const { t, snapshot, robot, plan, command } = dashboard;
+  const { t, snapshot, plan, command } = dashboard;
   const frequency = snapshot.autoEmptyFrequency;
   if (snapshot.deviceSettings?.autoEmptyMode !== undefined) return null;
   if (frequency == null) return null;
@@ -105,7 +104,7 @@ function EmptyFrequency({ dashboard }: { dashboard: Dashboard }) {
         <span className="small-select">
           <select
             value={frequency}
-            disabled={plan.settingsDisabled || !robot.inactive || snapshot.freshness?.stationSettingsStale === true}
+            disabled={plan.anySettingDisabled || snapshot.freshness?.stationSettingsStale === true}
             onChange={event =>
               void command({
                 kind: 'setting',

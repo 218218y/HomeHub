@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { emptySnapshot } from '../packages/api-contracts';
 import type { Snapshot } from '../packages/api-contracts';
-import { device, expandRobotSettings, mockBridge } from './support/dreame-page';
+import { device, expandRobotSettings, mockBridge, sites } from './support/dreame-page';
 
 test('vacuum route uses reported capabilities and sends only the requested route', async ({ page }) => {
   await mockBridge(page, { mode: 'sweep', modes: ['sweep', 'mop'], route: 'standard', routes: ['standard', 'quick'] });
@@ -105,12 +105,15 @@ for (const [kind, label] of extendedSettings) {
   });
 }
 
-test('extended robot settings remain read-only while the robot is working', async ({ page }) => {
+test('the robot takes most settings while it works, and only those of the job wait', async ({ page }) => {
   await mockBridge(page, {
     phase: 'cleaning',
     workActive: true,
     canCancel: true,
-    deviceSettings: { ...Object.fromEntries(extendedSettings.map(([kind]) => [kind, false])), childLock: false },
+    deviceSettings: {
+      ...Object.fromEntries(extendedSettings.map(([kind]) => [kind, false])),
+      customizedCleaning: false,
+    },
   });
   await page.goto('/');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -118,9 +121,75 @@ test('extended robot settings remain read-only while the robot is working', asyn
   for (const [, label] of extendedSettings) {
     const control = page.getByRole('switch', { name: label, exact: true });
     await expect(control).toHaveAttribute('aria-checked', 'false');
-    await expect(control).toBeDisabled();
+    await expect(control).toBeEnabled();
   }
-  await expect(page.getByRole('switch', { name: 'Child lock', exact: true })).toBeEnabled();
+  await expect(page.getByRole('switch', { name: 'Room-specific cleaning', exact: true })).toBeDisabled();
+});
+
+for (const [place, openPage] of Object.entries(sites))
+  test(`settings go to a robot in the middle of a shared run, ${place}`, async ({ page }) => {
+    await mockBridge(page, {
+      phase: 'cleaning',
+      workActive: true,
+      cleaningJob: true,
+      canCancel: true,
+      exclusionBusy: true,
+      deviceSettings: {
+        volume: 40,
+        childLock: false,
+        autoEmptyMode: 'standard',
+        carpetBoost: true,
+        carpetSensitivity: 'low',
+        mopPressure: 'normal',
+      },
+    });
+    const sent: unknown[] = [];
+    let refuse = false;
+    // The service keeps no record of a command that it refused.
+    await page.route('**/api/v1/commands/*', route => route.fulfill({ status: 404, json: {} }));
+    await page.route('**/api/v1/commands', route => {
+      if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+      const body = route.request().postDataJSON();
+      sent.push(body.command.setting);
+      if (refuse) return route.fulfill({ status: 409, json: { reason: 'betweenStages' } });
+      return route.fulfill({ json: { id: body.id, status: 'verified' } });
+    });
+    const view = await openPage(page);
+    await view.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expandRobotSettings(view);
+    await view.getByRole('switch', { name: 'Child lock', exact: true }).click();
+    await expect.poll(() => sent).toEqual([{ kind: 'childLock', value: true }]);
+    await view.getByRole('combobox', { name: 'Carpet detection sensitivity', exact: true }).selectOption('high');
+    await expect.poll(() => sent.at(-1)).toEqual({ kind: 'carpetSensitivity', value: 'high' });
+    await view.getByRole('combobox', { name: 'Auto-empty frequency', exact: true }).selectOption('low');
+    await expect.poll(() => sent.at(-1)).toEqual({ kind: 'autoEmptyMode', value: 'low' });
+    await expect(view.getByRole('combobox', { name: 'Mop pressure', exact: true })).toBeDisabled();
+    await expect(view.getByText('Only settings that would change the job itself are locked')).toBeVisible();
+    refuse = true;
+    await view.getByRole('switch', { name: 'Carpet boost', exact: true }).click();
+    await expect(view.getByText('The program is moving on to its next stage.')).toBeVisible();
+    expect(sent).toHaveLength(4);
+  });
+
+test('a mode says what it does when the mouse rests on it, also while it is locked', async ({ page }) => {
+  await mockBridge(page, {
+    mode: 'both',
+    modes: ['sweep', 'mop', 'both', 'sweepThenMop'],
+    phase: 'stationBusy',
+    workActive: true,
+    canCancel: false,
+  });
+  await page.goto('/');
+  const mode = page.getByRole('button', { name: 'Mop after vacuuming', exact: true });
+  await expect(mode).toBeDisabled();
+  await expect(mode).toHaveAccessibleDescription(/Vacuums the whole area first/);
+  const explanation = page.getByRole('tooltip').filter({ hasText: 'Vacuums the whole area first' });
+  await expect(explanation).toBeHidden();
+  const box = (await mode.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(explanation).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(explanation).toBeHidden();
 });
 
 for (const [kind, label, initial, selected, value, options] of [
@@ -150,7 +219,9 @@ for (const [kind, label, initial, selected, value, options] of [
   });
 }
 
-test('advanced levels are hidden when unreported and disabled while cleaning', async ({ page }) => {
+test('advanced levels are hidden when unreported, and the mop pressure waits for the end of the cleaning', async ({
+  page,
+}) => {
   await mockBridge(page, {
     phase: 'cleaning',
     workActive: true,
@@ -161,7 +232,7 @@ test('advanced levels are hidden when unreported and disabled while cleaning', a
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expandRobotSettings(page);
   await expect(page.getByRole('combobox', { name: 'Mop pressure', exact: true })).toBeDisabled();
-  await expect(page.getByRole('combobox', { name: 'Battery charge limit', exact: true })).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'Battery charge limit', exact: true })).toBeEnabled();
   await expect(page.getByRole('combobox', { name: 'Mop temperature during cleaning', exact: true })).toHaveCount(0);
 });
 

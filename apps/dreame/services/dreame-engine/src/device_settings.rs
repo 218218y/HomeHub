@@ -1087,8 +1087,19 @@ impl DeviceSetting {
         Ok(())
     }
 
+    /// The robot takes most settings while it works. These it refuses, or they would change the job
+    /// that runs; the web page keeps the same list (`idleOnlySettings`).
     pub fn can_set_while_busy(&self) -> bool {
-        matches!(self, Self::Volume { .. } | Self::ChildLock { .. })
+        !matches!(
+            self,
+            Self::CustomizedCleaning { .. }
+                | Self::MopExtendFrequency { .. }
+                | Self::MopPadSwing { .. }
+                | Self::MopPressure { .. }
+                | Self::MopTemperature { .. }
+                | Self::AutoRecleaning { .. }
+                | Self::AutoRewashing { .. }
+        )
     }
 
     pub fn command_for_robot(

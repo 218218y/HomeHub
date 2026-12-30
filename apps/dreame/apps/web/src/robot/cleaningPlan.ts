@@ -95,6 +95,9 @@ export function cleaningPlan(input: Input) {
       yieldStart,
     disabled,
     jobDisabled: flying || !canControl || (exclusionBusy && !robot.busyRunPausable),
+    // Most settings of the robot do not touch the job, and change while it runs, also a shared one.
+    anySettingDisabled: flying || !canControl,
+    jobSettingsOpen: inactive && !exclusionBusy && !mapHold,
     settingsDisabled: disabled || Boolean(mapHold) || (!inactive && !canCancel),
     levelsDisabled: disabled || (mapHold ? !inactive : !inactive && !canCancel),
     stopDisabled: !canStop || flight.stopping,

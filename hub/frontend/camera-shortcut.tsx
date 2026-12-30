@@ -37,6 +37,9 @@ export function CameraShortcutView({
     attempt,
     shownCurrent,
     busy,
+    move,
+    moving,
+    stopMove,
     actionStatus,
     press,
     status,
@@ -105,9 +108,10 @@ export function CameraShortcutView({
         {control && camera?.move && attempt?.stream.mode === 'xiaomi' && !inArchive && (
           <MovementPad
             disabled={!shownCurrent || !playing || busy}
-            busy={busy}
+            busy={moving}
             status={actionStatus}
-            move={direction => press({ kind: 'move', direction })}
+            press={move}
+            release={stopMove}
           />
         )}
         <DeviceButtons tile={tile} />
