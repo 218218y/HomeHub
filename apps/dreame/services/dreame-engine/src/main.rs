@@ -25,6 +25,7 @@ mod maintenance;
 mod manual_control;
 mod map_api;
 mod maps;
+mod mqtt;
 mod native_shortcuts;
 mod obstacle_photos;
 mod pass_presets;
@@ -118,6 +119,7 @@ fn device_routes(app: App) -> Router {
         .route("/api/v1/camera", post(camera::command))
         .route("/api/v1/camera/photos", get(camera::album))
         .route("/api/v1/camera/video/{id}", get(camera::video::watch))
+        .route("/api/v1/camera/talk/{id}", post(camera::video::speak))
         .route("/api/v1/camera/photos/{id}", get(camera::picture))
         .route("/api/v1/diagnostics", get(diagnostics))
         .route("/api/v1/diagnostics/camera", get(camera_diagnostics))

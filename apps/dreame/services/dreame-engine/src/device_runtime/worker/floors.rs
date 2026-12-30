@@ -23,24 +23,33 @@ pub(super) struct FrameRead {
     frame: maps::LiveFrame,
 }
 
-// A fast read normally fetches the latest frame already reported to the cloud.
-// If a cleaning robot stops publishing, a bounded full-map request can resync it.
-fn visible_pose_read(
-    cleaning: bool,
+/// What the page that shows the map has of the robot.
+#[derive(Clone, Copy)]
+struct Seen {
+    /// The robot works or drives.
     moving: bool,
+    /// It is driven from here or is on its way to a point.
     steering: bool,
+    /// The frames that arrived do not follow each other.
+    gap: bool,
     frame_age: Option<Duration>,
     request_age: Option<Duration>,
-) -> Option<bool> {
-    if !(cleaning || moving) || frame_age.is_some_and(|age| age < Duration::from_secs(2)) {
-        return None;
+}
+
+/// Whether to read a frame now for somebody who looks at the map, and whether to ask the robot for a new one.
+///
+/// A moving robot sends its position by itself every three seconds. When that stops, only a request brings a
+/// newer one: the frame in the cloud changes only when the robot uploads it. A steered robot is not asked.
+fn visible_pose_read(seen: Seen) -> Option<bool> {
+    let since =
+        |age: Option<Duration>, seconds| age.is_none_or(|age| age >= Duration::from_secs(seconds));
+    if !seen.moving {
+        None
+    } else if seen.steering {
+        since(seen.frame_age, 2).then_some(false)
+    } else {
+        ((seen.gap || since(seen.frame_age, 4)) && since(seen.request_age, 4)).then_some(true)
     }
-    Some(
-        cleaning
-            && !steering
-            && frame_age.is_none_or(|age| age >= Duration::from_secs(8))
-            && request_age.is_none_or(|age| age >= Duration::from_secs(12)),
-    )
 }
 
 /// The floor whose frames are followed, whether it is confirmed, and by what.
@@ -154,22 +163,27 @@ impl Worker<'_> {
 
     /// Follows the robot closely while somebody looks at the map.
     pub(super) fn follow_for_viewers(&mut self) {
-        if self.app.maps.viewers.load(Ordering::Relaxed) == 0
-            || !idle(self.pending_progress.as_ref())
-        {
+        let watched = self.app.maps.viewers.load(Ordering::Relaxed) > 0;
+        if watched && !self.watched {
+            // The page opens on the state that was last read. Without reports that can be a while ago.
+            self.timers.refresh.reset_immediately();
+        }
+        self.watched = watched;
+        if !watched || !idle(self.pending_progress.as_ref()) {
             return;
         }
         let steering = self.steering();
         if let Some(floor) = self.active_id
-            && let Some(full) = visible_pose_read(
-                self.activity.moving_cleaner,
-                self.activity.returning
+            && let Some(full) = visible_pose_read(Seen {
+                moving: self.activity.moving_cleaner
+                    || self.activity.returning
                     || steering
                     || self.app.drive.tracking_pose(self.id, self.epoch),
                 steering,
-                self.last_frame.map(|at| at.elapsed()),
-                self.last_full_request.map(|at| at.elapsed()),
-            )
+                gap: self.tracker.needs_full_frame(),
+                frame_age: self.last_frame.map(|at| at.elapsed()),
+                request_age: self.last_full_request.map(|at| at.elapsed()),
+            })
         {
             if full {
                 self.last_full_request = Some(Instant::now());
@@ -539,26 +553,40 @@ mod tests {
     }
 
     #[test]
-    fn visible_map_uses_new_reports_and_bounds_full_requests_during_cleaning() {
+    fn a_visible_map_waits_for_the_reports_and_asks_the_robot_when_they_stop() {
         let age = |seconds| Some(Duration::from_secs(seconds));
-        assert_eq!(visible_pose_read(false, false, false, None, None), None);
-        assert_eq!(visible_pose_read(true, false, false, age(1), None), None);
-        assert_eq!(
-            visible_pose_read(true, false, false, age(2), None),
-            Some(false)
-        );
-        assert_eq!(
-            visible_pose_read(true, false, false, age(8), age(11)),
-            Some(false)
-        );
-        assert_eq!(
-            visible_pose_read(true, false, false, age(8), age(12)),
-            Some(true)
-        );
-        assert_eq!(visible_pose_read(true, true, true, None, None), Some(false));
-        assert_eq!(
-            visible_pose_read(false, true, false, None, None),
-            Some(false)
-        );
+        let seen = |frame_age, request_age| Seen {
+            moving: true,
+            steering: false,
+            gap: false,
+            frame_age,
+            request_age,
+        };
+        // The robot reports every three seconds: nothing is read and nothing is asked.
+        assert_eq!(visible_pose_read(seen(age(3), None)), None);
+        // It stopped, or never began.
+        assert_eq!(visible_pose_read(seen(age(4), age(4))), Some(true));
+        assert_eq!(visible_pose_read(seen(None, None)), Some(true));
+        assert_eq!(visible_pose_read(seen(age(9), age(3))), None);
+        // A new task: its first reports have nothing to continue from.
+        let gap = |request_age| Seen {
+            gap: true,
+            ..seen(age(1), request_age)
+        };
+        assert_eq!(visible_pose_read(gap(age(4))), Some(true));
+        assert_eq!(visible_pose_read(gap(age(3))), None);
+
+        let steered = |frame_age| Seen {
+            steering: true,
+            gap: true,
+            ..seen(frame_age, None)
+        };
+        assert_eq!(visible_pose_read(steered(age(1))), None);
+        assert_eq!(visible_pose_read(steered(age(30))), Some(false));
+        let resting = Seen {
+            moving: false,
+            ..gap(None)
+        };
+        assert_eq!(visible_pose_read(resting), None);
     }
 }

@@ -15,9 +15,12 @@ const sharedAssets: [file: string, type: string][] = [
   ['pointer-reorder.js', 'text/javascript'],
   ['presentation.css', 'text/css'],
   ['presentation.js', 'text/javascript'],
+  ['talk-capture.js', 'text/javascript'],
   ['theme.js', 'text/javascript'],
 ];
 const sharedFiles = new Set([...sharedAssets.map(([file]) => file), 'favicon.svg']);
+// Files that `public` only passes on. The modules themselves always lie side by side.
+const passedOn = new Set(['bounded-json.js', 'talk-microphone.js']);
 const builtFiles = new Set(['cameras.html', 'recordings.html', 'camera-shell.js']);
 
 const pageFiles = new Map<string, [file: string, type: string]>([
@@ -36,7 +39,7 @@ export async function pageFile(path: string) {
   const known = pageFiles.get(path);
   if (!known) return;
   const [file, type] = known;
-  const source = file === 'bounded-json.js' ? new URL(readerSource) : new URL('./public/' + file, import.meta.url);
+  const source = passedOn.has(file) ? new URL(file, readerSource) : new URL('./public/' + file, import.meta.url);
   const content = await readFile(source).catch(error => {
     if (error.code === 'ENOENT' && sharedFiles.has(file))
       return readFile(new URL('../../shared/ui/' + file, import.meta.url));

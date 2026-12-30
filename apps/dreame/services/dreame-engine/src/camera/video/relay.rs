@@ -1,10 +1,10 @@
-//! Reads one live stream from the relay of the video service.
+//! A connection to a relay of the video service: the live stream of the robot, or the channel on which
+//! the robot hears the page (`talk.rs`).
 //!
 //! The relay speaks a changed RTMP: another version byte, no second half of the handshake, `play`
 //! without `createStream`, chunks of 60,000 bytes and a status message as a sign of life.
 //! Protocol: github.com/apocaliss92/nodedreame (MIT).
-use aes::cipher::block_padding::Pkcs7;
-use aes::cipher::{BlockDecryptMut, KeyIvInit};
+use super::secret::Secret;
 use std::collections::HashMap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -21,7 +21,10 @@ const ACKNOWLEDGE: u8 = 3;
 const USER_CONTROL: u8 = 4;
 const CHUNK_SIZE: u8 = 1;
 const COMMAND: u8 = 20;
+pub(super) const AUDIO: u8 = 8;
 pub(super) const VIDEO: u8 = 9;
+/// The command that says that the robot listens.
+const LISTENS: &[u8] = b"NetStream.Data.Start";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Address {
@@ -31,6 +34,17 @@ pub(super) struct Address {
 }
 
 impl Address {
+    /// The address of a live stream.
+    pub(super) fn live(url: &str) -> Option<Self> {
+        let mut address = Self::read(url)?;
+        let app = &mut address.app;
+        if !app.contains("cacheDuration=") {
+            app.push(if app.contains('?') { '&' } else { '?' });
+            app.push_str("cacheDuration=3000");
+        }
+        Some(address)
+    }
+
     /// The last part of the path is the stream; what is before it, with the query, is the app.
     pub(super) fn read(url: &str) -> Option<Self> {
         let (host, path) = url.strip_prefix("rtmp://")?.split_once('/')?;
@@ -40,14 +54,9 @@ impl Address {
         } else {
             format!("{host}:1935")
         };
-        let mut app = app.to_owned();
-        if !app.contains("cacheDuration=") {
-            app.push(if app.contains('?') { '&' } else { '?' });
-            app.push_str("cacheDuration=3000");
-        }
         Some(Self {
             host,
-            app,
+            app: app.to_owned(),
             play: play.to_owned(),
         })
     }
@@ -100,6 +109,13 @@ fn message(channel: u8, stream: Option<u32>, kind: u8, body: &[u8]) -> Vec<u8> {
     bytes
 }
 
+/// Sound for the robot, `time` milliseconds after the first.
+fn sound(time: u32, body: &[u8]) -> Vec<u8> {
+    let mut bytes = message(4, Some(1), AUDIO, body);
+    bytes[1..4].copy_from_slice(&time.to_be_bytes()[1..]);
+    bytes
+}
+
 fn status(count: &mut f64, code: &str, extra: Option<(&str, &str)>) -> Vec<u8> {
     *count += 1.0;
     let mut members = vec![
@@ -118,7 +134,7 @@ fn status(count: &mut f64, code: &str, extra: Option<(&str, &str)>) -> Vec<u8> {
 }
 
 /// Everything that the app sends before it reads a byte.
-fn opening(address: &Address, count: &mut f64) -> Vec<u8> {
+fn opening(address: &Address) -> Vec<u8> {
     let connect = [
         string("connect"),
         number(1.0),
@@ -142,7 +158,6 @@ fn opening(address: &Address, count: &mut f64) -> Vec<u8> {
         string(&address.play),
         number(-1000.0),
     ];
-    *count = 2.0;
     let mut bytes = vec![VERSION];
     // Any bytes do here; the relay does not send them back.
     bytes.extend([0; 8]);
@@ -152,11 +167,6 @@ fn opening(address: &Address, count: &mut f64) -> Vec<u8> {
     bytes.truncate(HANDSHAKE);
     bytes.extend(message(3, Some(0), COMMAND, &connect.concat()));
     bytes.extend(message(8, Some(1), COMMAND, &play.concat()));
-    bytes.extend(status(
-        count,
-        "NetStream.RequestAudioType",
-        Some(("audio_type", "1")),
-    ));
     bytes
 }
 
@@ -166,6 +176,12 @@ pub(super) struct Message {
     /// Milliseconds on the clock of the robot.
     pub(super) time: u32,
     pub(super) body: Vec<u8>,
+}
+
+impl Message {
+    pub(super) fn robot_listens(&self) -> bool {
+        self.kind == COMMAND && self.body.windows(LISTENS.len()).any(|part| part == LISTENS)
+    }
 }
 
 #[derive(Default)]
@@ -273,6 +289,8 @@ impl Chunks {
 
 pub(super) struct Relay {
     link: TcpStream,
+    /// What still has to be sent. `next` sends it.
+    outgoing: Vec<u8>,
     chunks: Chunks,
     greeted: bool,
     count: f64,
@@ -283,24 +301,59 @@ pub(super) struct Relay {
 
 impl Relay {
     pub(super) async fn open(address: &Address) -> std::io::Result<Self> {
-        let mut link = TcpStream::connect(&address.host).await?;
+        let link = TcpStream::connect(&address.host).await?;
         link.set_nodelay(true)?;
-        let mut count = 0.0;
-        link.write_all(&opening(address, &mut count)).await?;
         Ok(Self {
             link,
+            outgoing: opening(address),
             chunks: Chunks::new(),
             greeted: false,
-            count,
+            // The opening has two commands.
+            count: 2.0,
             received: 0,
             acknowledged: 0,
             signed: None,
         })
     }
 
-    /// The next message of the stream. The error is a word for the activity log.
+    /// Asks for the sound of a live stream too.
+    pub(super) fn ask_for_sound(&mut self) {
+        let form = Some(("audio_type", "1"));
+        let request = status(&mut self.count, "NetStream.RequestAudioType", form);
+        self.outgoing.extend(request);
+    }
+
+    pub(super) fn sign(&mut self) {
+        let sign = status(&mut self.count, "NetStream.Ping.Start", None);
+        self.outgoing.extend(sign);
+    }
+
+    pub(super) fn send_sound(&mut self, time: u32, body: &[u8]) {
+        self.outgoing.extend(sound(time, body));
+    }
+
+    pub(super) async fn hang_up(mut self) -> std::io::Result<()> {
+        self.count += 1.0;
+        let end = [
+            string("deleteStream"),
+            number(self.count),
+            vec![NULL],
+            number(1.0),
+        ];
+        let end = message(8, Some(1), COMMAND, &end.concat());
+        self.outgoing.extend(end);
+        self.link.write_all(&self.outgoing).await
+    }
+
+    /// The next message of the stream. The error is a word for the activity log. Dropping the future
+    /// loses nothing in either direction.
     pub(super) async fn next(&mut self) -> Result<Message, &'static str> {
         loop {
+            while !self.outgoing.is_empty() {
+                let sent = self.link.write(&self.outgoing).await;
+                let sent = sent.ok().filter(|sent| *sent > 0).ok_or("linkLost")?;
+                self.outgoing.drain(..sent);
+            }
             if !self.greeted && self.chunks.waiting.len() >= HANDSHAKE {
                 self.chunks.waiting.drain(..HANDSHAKE);
                 self.greeted = true;
@@ -308,7 +361,7 @@ impl Relay {
             if self.greeted
                 && let Some(message) = self.chunks.next()?
             {
-                self.answer(&message).await.map_err(|_| "linkLost")?;
+                self.answer(&message);
                 return Ok(message);
             }
             let read = self.link.read_buf(&mut self.chunks.waiting).await;
@@ -322,31 +375,28 @@ impl Relay {
         }
     }
 
-    async fn answer(&mut self, message_read: &Message) -> std::io::Result<()> {
-        let mut reply = Vec::new();
+    fn answer(&mut self, message_read: &Message) {
         match (message_read.kind, message_read.body.as_slice()) {
             (CHUNK_SIZE, &[a, b, c, d]) => {
                 let size = u32::from_be_bytes([a & 0x7f, b, c, d]) as usize;
                 self.chunks.size = size.clamp(1, LARGEST);
             }
             (USER_CONTROL, [0, 6, time @ ..]) => {
-                reply = message(2, Some(0), USER_CONTROL, &[&[0, 7], time].concat());
+                let reply = message(2, Some(0), USER_CONTROL, &[&[0, 7], time].concat());
+                self.outgoing.extend(reply);
             }
             _ => {}
         }
         if self.signed.is_none_or(|at| at.elapsed() >= SIGN_OF_LIFE) {
             self.signed = Some(Instant::now());
-            reply.extend(status(&mut self.count, "NetStream.Ping.Start", None));
+            self.sign();
         }
         if self.received.wrapping_sub(self.acknowledged) >= ACKNOWLEDGE_EVERY {
             self.acknowledged = self.received;
             let received = self.received.to_be_bytes();
-            reply.extend(message(2, Some(0), ACKNOWLEDGE, &received));
+            self.outgoing
+                .extend(message(2, Some(0), ACKNOWLEDGE, &received));
         }
-        if reply.is_empty() {
-            return Ok(());
-        }
-        self.link.write_all(&reply).await
     }
 }
 
@@ -354,7 +404,7 @@ const START: [u8; 4] = [0, 0, 0, 1];
 
 /// Turns the video messages into pictures that a decoder reads (H.264, Annex B).
 pub(super) struct Pictures {
-    key: Option<([u8; 16], [u8; 16])>,
+    secret: Option<Secret>,
     /// The codec and the parameter sets, which come before the first picture.
     header: Option<(String, Vec<u8>)>,
 }
@@ -404,17 +454,14 @@ fn parameters(record: &[u8]) -> Option<(String, Vec<u8>)> {
 }
 
 impl Pictures {
-    pub(super) fn new(key: Option<([u8; 16], [u8; 16])>) -> Self {
-        Self { key, header: None }
+    pub(super) fn new(secret: Option<Secret>) -> Self {
+        let header = None;
+        Self { secret, header }
     }
 
     /// Reads `data` as it is, or decrypted when only that makes sense.
     fn opened<T>(&self, data: &[u8], read: impl Fn(&[u8]) -> Option<T>) -> Option<T> {
-        read(data).or_else(|| {
-            let (key, iv) = self.key?;
-            let cipher = cbc::Decryptor::<aes::Aes128>::new(&key.into(), &iv.into());
-            read(&cipher.decrypt_padded_vec_mut::<Pkcs7>(data).ok()?)
-        })
+        read(data).or_else(|| read(&self.secret?.open(data)?))
     }
 
     pub(super) fn read(&mut self, body: &[u8]) -> Option<Picture> {
@@ -445,20 +492,45 @@ impl Pictures {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use aes::cipher::BlockEncryptMut;
+    use tokio::net::TcpListener;
+    use tokio::sync::mpsc;
 
-    pub(crate) const AUDIO: u8 = 8;
-
-    pub(crate) const KEY: ([u8; 16], [u8; 16]) = (*b"0123456789abcdef", *b"fedcba9876543210");
-
-    fn hidden(data: &[u8]) -> Vec<u8> {
-        cbc::Encryptor::<aes::Aes128>::new(&KEY.0.into(), &KEY.1.into())
-            .encrypt_padded_vec_mut::<Pkcs7>(data)
-    }
+    pub(crate) const KEY: Secret = Secret(*b"0123456789abcdef", *b"fedcba9876543210");
 
     pub(crate) fn video(kind: u8, packet: u8, data: &[u8], encrypted: bool) -> Vec<u8> {
-        let data = if encrypted { hidden(data) } else { data.into() };
+        let data = if encrypted {
+            KEY.hide(data)
+        } else {
+            data.into()
+        };
         [&[kind, packet, 0, 0, 0][..], &data].concat()
+    }
+
+    /// The robot's side of the channel on which it hears: the time and the content of all sound.
+    pub(crate) async fn listener(joins: bool) -> (String, mpsc::UnboundedReceiver<(u32, Vec<u8>)>) {
+        let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("rtmp://{}/talk?token=a/b", server.local_addr().unwrap());
+        let (hear, heard) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((mut link, _)) = server.accept().await {
+                let mut opening = [0; HANDSHAKE];
+                link.read_exact(&mut opening).await.unwrap();
+                link.write_all(&[VERSION; HANDSHAKE]).await.unwrap();
+                if joins {
+                    let joined = [b"onStatus ", LISTENS].concat();
+                    link.write_all(&sent(COMMAND, 0, &joined)).await.unwrap();
+                }
+                let mut chunks = Chunks::new();
+                while matches!(link.read_buf(&mut chunks.waiting).await, Ok(1..)) {
+                    while let Some(message) = chunks.next().unwrap() {
+                        if message.kind == AUDIO {
+                            let _ = hear.send((message.time, KEY.open(&message.body).unwrap()));
+                        }
+                    }
+                }
+            }
+        });
+        (url, heard)
     }
 
     pub(crate) const HEADER: &[u8] = &[
@@ -488,14 +560,17 @@ pub(super) mod tests {
 
     #[test]
     fn an_address_is_split_as_the_app_does() {
-        let address = Address::read("rtmp://relay.invalid:8000/live?token=a&session=b/c_0");
+        let address = Address::live("rtmp://relay.invalid:8000/live?token=a&session=b/c_0");
         let expected = Address {
             host: "relay.invalid:8000".into(),
             app: "live?token=a&session=b&cacheDuration=3000".into(),
             play: "c_0".into(),
         };
         assert_eq!(address, Some(expected));
-        assert_eq!(Address::read("rtmps://relay.invalid/live/c"), None);
+        assert_eq!(Address::live("rtmps://relay.invalid/live/c"), None);
+        let talk = Address::read("rtmp://relay.invalid/talk?token=a&session=b/K").unwrap();
+        assert_eq!(talk.host, "relay.invalid:1935");
+        assert_eq!((&*talk.app, &*talk.play), ("talk?token=a&session=b", "K"));
     }
 
     #[test]

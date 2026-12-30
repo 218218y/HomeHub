@@ -114,7 +114,7 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/platform/upstream-websocket.mts" -Destination "$bundle/stream-relay.mts"
                 Copy-Item -LiteralPath "$root/apps/camera/public/camera-inventory.js","$root/apps/camera/public/camera-http.js","$root/shared/ui/bounded-json.js" -Destination $bundle
                 $frontend = New-Item -ItemType Directory -Path "$bundle/frontend"
-                Copy-Item -LiteralPath "$root/apps/camera/public/talk-capture.js" -Destination $frontend.FullName
+                Copy-Item -LiteralPath "$root/shared/ui/talk-capture.js" -Destination $frontend.FullName
                 Copy-Item -LiteralPath "$root/hub/frontend/native-shortcut-contract.mts","$root/hub/frontend/dreame-shortcut-contract.mts","$root/hub/frontend/camera-shortcut-contract.mts" -Destination $frontend.FullName
                 Get-ChildItem -LiteralPath "$root/hub/frontend" -File |
                     Where-Object { $_.Extension -in '.html','.css' } |
@@ -154,9 +154,9 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/shared/node/atomic-json.mts","$root/shared/node/camera-persistence.mts" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/shared/node/managed-http.mts","$root/shared/node/request-log.mts" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$source/public" -Destination $bundle -Recurse
-                Copy-Item -LiteralPath "$root/shared/ui/bounded-json.js" -Destination "$bundle/public/bounded-json.js" -Force
+                Copy-Item -LiteralPath "$root/shared/ui/bounded-json.js","$root/shared/ui/talk-microphone.js" -Destination "$bundle/public" -Force
                 & "$PSScriptRoot/Build-DeviceWeb.ps1" -Component camera -OutputDirectory "$bundle/public"
-                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/camera-archive.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg","$root/shared/ui/presentation.css","$root/shared/ui/heebo-hebrew.woff2","$root/shared/ui/heebo-latin.woff2","$root/shared/ui/presentation.js","$root/shared/ui/pointer-reorder.js","$root/shared/ui/home-shortcuts.js","$root/shared/ui/floating-notice.css" -Destination "$bundle/public"
+                Copy-Item -LiteralPath "$root/shared/ui/base.css","$root/shared/ui/camera-archive.css","$root/shared/ui/theme.js","$root/shared/ui/icons.svg","$root/shared/ui/favicon.svg","$root/shared/ui/presentation.css","$root/shared/ui/heebo-hebrew.woff2","$root/shared/ui/heebo-latin.woff2","$root/shared/ui/presentation.js","$root/shared/ui/pointer-reorder.js","$root/shared/ui/home-shortcuts.js","$root/shared/ui/floating-notice.css","$root/shared/ui/talk-capture.js" -Destination "$bundle/public"
                 Copy-Item -LiteralPath "$source/build/bridge-source.json" -Destination "$bundle/build"
                 Copy-Item -LiteralPath "$binaryDir/camera-device.exe","$binaryDir/camera-device.json" -Destination "$bundle/local"
                 Copy-Item -LiteralPath $Go2RtcBinary -Destination "$bundle/$($registry.go2rtc.entry)"

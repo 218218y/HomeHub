@@ -1,6 +1,7 @@
 //! Follows one robot from its selection until another is selected: reports, status reads and maps.
 mod floors;
 
+use super::notifications::Notifications;
 use super::{Observation, publish_status, update_freshness};
 use crate::fault::Intact;
 use crate::{App, account::device, maps, recovery, telemetry, timestamp};
@@ -16,10 +17,10 @@ use tokio::time::{Interval, MissedTickBehavior};
 use uuid::Uuid;
 
 /// A read in the background. Dropping it ends the read, so an answer about an old floor cannot arrive.
-struct ScopedJob(tokio::task::JoinHandle<()>);
+pub(super) struct ScopedJob(tokio::task::JoinHandle<()>);
 
 impl ScopedJob {
-    fn spawn(work: impl Future<Output = ()> + Send + 'static) -> Option<Self> {
+    pub(super) fn spawn(work: impl Future<Output = ()> + Send + 'static) -> Option<Self> {
         Some(Self(tokio::spawn(work)))
     }
 }
@@ -65,7 +66,7 @@ impl Timers {
             maps: every(120, MissedTickBehavior::Delay),
             progress: every(20, MissedTickBehavior::Delay),
             drive_pose: every(3, MissedTickBehavior::Skip),
-            visible_pose: every(2, MissedTickBehavior::Skip),
+            visible_pose: every(1, MissedTickBehavior::Skip),
             refresh,
             freshness: every(5, MissedTickBehavior::Skip),
             shortcut: every(10, MissedTickBehavior::Skip),
@@ -108,7 +109,11 @@ struct Worker<'a> {
     id: Uuid,
     info: DeviceInfo,
     robot: Arc<Robot>,
-    events: Option<dreame::Events>,
+    events: Option<Notifications>,
+    /// The last report on this connection. An open connection can also stay silent.
+    heard: Option<Instant>,
+    /// Somebody looks at the map.
+    watched: bool,
     timers: Timers,
     activity: Activity,
     /// The last scope that was reported during this job.
@@ -189,10 +194,12 @@ pub(crate) async fn run_worker(
     let mut worker = Worker {
         app,
         epoch,
-        client,
         id,
         info,
-        events: robot.events().ok(),
+        events: listen(&client, &robot),
+        heard: None,
+        watched: false,
+        client,
         robot,
         timers: Timers::start().await,
         activity: Activity::default(),
@@ -363,22 +370,15 @@ impl Worker<'_> {
     }
 
     fn refresh(&mut self) {
-        let (mqtt, last_state) = {
-            let live = self.app.live.read().intact();
-            let freshness = &live.snapshot["freshness"];
-            (freshness["mqtt"] == "online", freshness["robotAt"].as_u64())
-        };
-        let seconds = match (self.activity.job, mqtt) {
-            (true, false) => 15,
-            (true, true) => 30,
-            (false, false) => 35,
-            (false, true) => 65,
-        };
-        self.timers
-            .refresh
-            .reset_after(Duration::from_secs(seconds));
+        let last_state = self.app.live.read().intact().snapshot["freshness"]["robotAt"].as_u64();
+        let heard = self.heard.map(|at| at.elapsed());
+        self.timers.refresh.reset_after(status_pause(
+            self.activity.job,
+            reports_arrive(self.activity.job, heard),
+            self.watched,
+        ));
         if self.events.is_none() {
-            self.events = self.robot.events().ok();
+            self.events = listen(&self.client, &self.robot);
         }
         if self.robot.capabilities().is_none()
             && Instant::now() >= self.next_discovery
@@ -425,7 +425,8 @@ impl Worker<'_> {
             self.timers.maps.reset_immediately();
         }
         self.pending_status = None;
-        self.events = candidate.events().ok();
+        self.events = listen(&self.client, &candidate);
+        self.heard = None;
         self.robot = candidate;
         self.app.update(self.epoch, |live| {
             live.robot = Some(self.robot.clone());
@@ -459,6 +460,12 @@ impl Worker<'_> {
     }
 
     fn event(&mut self, event: Option<Event>) {
+        if matches!(
+            event,
+            Some(Event::Status { .. } | Event::MapFrame(_) | Event::RobotEvent { .. })
+        ) {
+            self.heard = Some(Instant::now());
+        }
         match event {
             Some(Event::Status { status, changed }) => publish_status(
                 self.app,
@@ -484,7 +491,8 @@ impl Worker<'_> {
         }
     }
 
-    fn notifications(&self, on: bool, state: &str) {
+    fn notifications(&mut self, on: bool, state: &str) {
+        self.heard = None;
         self.app.update(self.epoch, |live| {
             live.telemetry.notifications(on);
             live.snapshot["freshness"]["mqtt"] = json!(state);
@@ -513,7 +521,34 @@ fn read_failed(app: &App, epoch: u64, error: &anyhow::Error) {
     });
 }
 
-async fn next_event(events: &mut Option<dreame::Events>) -> Option<Event> {
+fn listen(client: &Arc<CloudClient>, robot: &Robot) -> Option<Notifications> {
+    Notifications::listen(
+        Arc::clone(client),
+        &robot.cloud_link().device,
+        robot.status(),
+    )
+    .ok()
+}
+
+/// Whether the robot reports by itself. While it works it does so every few seconds. At rest it can be
+/// silent for hours, so there one report since the connection opened is enough.
+fn reports_arrive(job: bool, heard: Option<Duration>) -> bool {
+    heard.is_some_and(|age| !job || age < Duration::from_secs(60))
+}
+
+/// Between two reads of the state. They stand in for the reports of the robot when these do not arrive.
+fn status_pause(job: bool, reports: bool, watched: bool) -> Duration {
+    Duration::from_secs(match (job, reports, watched) {
+        (true, true, _) => 30,
+        (true, false, true) => 6,
+        (true, false, false) => 15,
+        (false, true, _) => 65,
+        (false, false, true) => 12,
+        (false, false, false) => 35,
+    })
+}
+
+async fn next_event(events: &mut Option<Notifications>) -> Option<Event> {
     match events {
         Some(events) => events.next().await,
         None => std::future::pending().await,
@@ -535,5 +570,22 @@ mod tests {
             assert!(!moving(phase, true), "{phase}");
         }
         assert!(!moving("unknown", false));
+    }
+
+    #[test]
+    fn a_silent_connection_does_not_slow_the_reads_of_the_state() {
+        let age = |seconds| Some(Duration::from_secs(seconds));
+        assert!(!reports_arrive(true, None));
+        assert!(!reports_arrive(false, None));
+        assert!(reports_arrive(true, age(30)));
+        assert!(!reports_arrive(true, age(60)));
+        assert!(reports_arrive(false, age(9000)));
+
+        let pause = |job, reports, watched| status_pause(job, reports, watched).as_secs();
+        for job in [true, false] {
+            assert!(pause(job, false, true) < pause(job, false, false));
+            assert!(pause(job, false, false) < pause(job, true, false));
+            assert_eq!(pause(job, true, true), pause(job, true, false));
+        }
     }
 }

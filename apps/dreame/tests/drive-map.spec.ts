@@ -224,6 +224,27 @@ test('driving map reuses the loaded saved floor while active floor is unknown, t
   await target.click();
   await expect(dialog.locator('.map-stage')).toHaveAttribute('data-picking', 'true');
 
+  // Between two reports the marker moves on instead of jumping, and it takes the short way around.
+  const marker = dialog.locator('.robot-marker');
+  const places = await marker.evaluateHandle(node => {
+    const seen = new Set<string>();
+    new MutationObserver(() => seen.add(node.getAttribute('transform')!)).observe(node, { attributes: true });
+    return seen;
+  });
+  const here = await marker.getAttribute('transform');
+  await publish({ activeMap: 'main', live: { id: 'main', robot: { x: 478, y: 115, angle: 350 }, activeRooms: [] } });
+  await expect.poll(() => places.evaluate(seen => seen.size)).toBeGreaterThan(8);
+  await page.waitForTimeout(1300);
+  const there = await marker.getAttribute('transform');
+  expect(there).not.toBe(here);
+  const count = await places.evaluate(seen => seen.size);
+  // A robot that was carried away is shown there at once.
+  await publish({ activeMap: 'main', live: { id: 'main', robot: { x: 4478, y: 115, angle: 90 }, activeRooms: [] } });
+  await expect(marker).not.toHaveAttribute('transform', there!);
+  await page.waitForTimeout(200);
+  expect(await places.evaluate(seen => seen.size)).toBe(count + 1);
+  await publish({ activeMap: 'main', live: { id: 'main', robot: { x: 378, y: 115, angle: 90 }, activeRooms: [] } });
+
   // Losing active-floor identity during selection immediately removes that
   // authority and the position overlay, but the preview remains available.
   await publish({ activeMap: undefined });

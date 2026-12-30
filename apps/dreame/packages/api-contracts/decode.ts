@@ -7,6 +7,7 @@ import type {
   CameraAlbum,
   CameraDiagnostic,
   CameraPhoto,
+  CameraTalk,
   Device,
   History,
   HistoryMap,
@@ -706,6 +707,7 @@ export const decodeCameraAccess: Decoder<CameraAccess> = checked(
   }),
   access => (access.state === 'open') === (access.session !== undefined),
 );
+export const decodeCameraTalk: Decoder<CameraTalk> = shape({ state: choice('open', 'ended') });
 export const decodeCameraPhoto: Decoder<CameraPhoto> = shape({ id: nonempty, takenAt: amount });
 export const decodeCameraAlbum: Decoder<CameraAlbum> = shape({
   photos: unique(list(decodeCameraPhoto), photo => photo.id),

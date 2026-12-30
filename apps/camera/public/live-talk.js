@@ -1,6 +1,6 @@
-import { captureFailure, cleanup, createMicrophone } from './talk-microphone.js';
+import { captureFailure, cleanup, createMicrophone, encodeALaw } from './talk-microphone.js';
 import { talkRequests } from './talk-lease.js';
-import { encodeALaw, encoded, maximumQueuedMs, speechQueue, speechShape } from './talk-speech.js';
+import { encoded, maximumQueuedMs, speechQueue, speechShape } from './talk-speech.js';
 
 /**
  * @typedef {import('./talk-lease.js').Lease} Lease
@@ -374,7 +374,7 @@ export function bindLiveTalk(
       shape,
       cancel,
       microphone: createMicrophone({
-        shape,
+        shape: shape.pcma ? { ...shape, encoder: undefined } : shape,
         worklet,
         signal: cancel.signal,
         frame: (samples, startFrame, age) => speak(turn, samples, startFrame, age),

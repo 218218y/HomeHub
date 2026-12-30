@@ -18,11 +18,13 @@ hmac = "0.12.1"
 httpdate = "1"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 md-5 = "0.10.6"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 sha1 = "0.10.6"
 sha2 = "0.10.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 tokio = { version = "1", features = ["io-util", "macros", "rt-multi-thread", "time", "net", "sync", "signal"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 uuid = { version = "1", features = ["v4", "v5", "serde"] }
 tower = { version = "0.5", features = ["util"] }
 
@@ -30,6 +32,8 @@ dreame = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628fdbaa
 dreame-cloud = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628fdbaa9b379454ff8c9365bd3e05cc5d1" }
 dreame-map = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628fdbaa9b379454ff8c9365bd3e05cc5d1" }
 dreame-model = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628fdbaa9b379454ff8c9365bd3e05cc5d1" }
+dreame-mqtt = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628fdbaa9b379454ff8c9365bd3e05cc5d1" }
+rustls-platform-verifier = "0.6"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }

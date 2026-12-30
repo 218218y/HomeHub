@@ -3,6 +3,7 @@ import type { Bounds, MapData, Point, Pose } from '../../../../packages/api-cont
 import type { TextKey } from '../../../../packages/i18n';
 import { ChosenRoom } from './ChosenRoom';
 import { localizedRoom } from './roomNames';
+import { useGlide } from './useGlide';
 
 const roomIcons = [Armchair, Soup, Utensils, BedDouble, Laptop, DoorOpen, Bath];
 
@@ -61,13 +62,17 @@ export function MapMarks(props: Props) {
           <circle r="3" />
         </g>
       )}
-      {robot && (
-        <g transform={posed(robot)} className="robot-marker">
-          <circle r="11" />
-          <circle r="7" />
-          <path d="M0 -8L-2.5 -4H2.5Z" />
-        </g>
-      )}
+      {robot && <RobotMarker robot={robot} scope={map.id} posed={posed} />}
+    </g>
+  );
+}
+
+function RobotMarker(props: { robot: Pose; scope: string; posed: (pose: Pose) => string }) {
+  return (
+    <g transform={props.posed(useGlide(props.robot, props.scope))} className="robot-marker">
+      <circle r="11" />
+      <circle r="7" />
+      <path d="M0 -8L-2.5 -4H2.5Z" />
     </g>
   );
 }

@@ -74,6 +74,8 @@ pub(super) enum Request {
     Photo { session: Uuid },
     Video { code: Option<String> },
     VideoKey { key: String },
+    Talk { session: Uuid },
+    TalkEnd { session: Uuid },
 }
 
 fn refused(status: StatusCode, reason: &'static str) -> IssueError {
@@ -84,22 +86,31 @@ pub(super) async fn command(
     State(app): State<App>,
     Json(request): Json<Request>,
 ) -> Result<Json<Value>, IssueError> {
-    let mut session = app
-        .camera
-        .session
-        .try_lock()
-        .map_err(|_| refused(StatusCode::CONFLICT, "cameraBusy"))?;
+    // Opening, photos and the start of a video wait for nobody. A conversation belongs to the video that runs.
+    let camera = || {
+        let session = app.camera.session.try_lock();
+        session.map_err(|_| refused(StatusCode::CONFLICT, "cameraBusy"))
+    };
     match request {
-        Request::Open { code } => open(&app, &mut session, code.as_deref()).await,
+        Request::Open { code } => open(&app, &mut *camera()?, code.as_deref()).await,
         Request::Photo { session: id } => {
+            let mut session = camera()?;
             let current = session
                 .as_mut()
                 .filter(|current| current.id == id && current.used.elapsed() < IDLE)
                 .ok_or_else(|| refused(StatusCode::CONFLICT, "cameraClosed"))?;
             photo(&app, current).await
         }
-        Request::Video { code } => video::start(&app, code.as_deref()).await,
-        Request::VideoKey { key } => video::save_key(&app, &key).await,
+        Request::Video { code } => {
+            let _camera = camera()?;
+            video::start(&app, code.as_deref()).await
+        }
+        Request::VideoKey { key } => {
+            let _camera = camera()?;
+            video::save_key(&app, &key).await
+        }
+        Request::Talk { session } => video::talk(&app, session).await,
+        Request::TalkEnd { session } => Ok(video::end_talk(&app, session)),
     }
 }
 

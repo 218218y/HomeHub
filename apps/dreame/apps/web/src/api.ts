@@ -60,6 +60,10 @@ const namedReasons: ReadonlySet<string> = new Set([
   'photoMissing',
   'videoRefused',
   'videoUnavailable',
+  'talkBusy',
+  'talkClosed',
+  'talkRefused',
+  'talkUnverified',
 ]);
 
 // An error answer is a few lines of JSON; the limit keeps a broken proxy page from filling memory.

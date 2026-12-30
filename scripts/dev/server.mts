@@ -25,6 +25,8 @@ const sharedAssets = [
   'bounded-json.js',
   'base.css',
   'camera-archive.css',
+  'talk-capture.js',
+  'talk-microphone.js',
   'theme.js',
   'icons.svg',
   'favicon.svg',
@@ -97,7 +99,6 @@ function staticFile(c: DevComponent, path: string, sharedDirectory: string) {
   if (c.id === 'hub' && hubInstallAssets.includes(name)) return join(sharedDirectory, name);
   if (sharedAssets.includes(name)) return join(sharedDirectory, name);
   if (c.id === 'camera' && cameraPublicAssets.includes(name)) return join(cameraPublic, name);
-  if (c.id === 'hub' && name === 'talk-capture.js') return join(cameraPublic, name);
   if (c.id === 'hub' && ['style.css', 'manage.css'].includes(name)) return join(c.source, name);
   return null;
 }

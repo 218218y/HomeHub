@@ -1,8 +1,9 @@
 import { useMemo, type RefObject } from 'react';
-import type { TextKey } from '../../../../packages/i18n';
+import type { Language, TextKey } from '../../../../packages/i18n';
 import { CameraNotice, CodeForm, KeyForm } from './CameraForms';
 import { cameraLink } from './cameraLink';
 import { useRobotVideo } from './useRobotVideo';
+import { VideoSound } from './VideoSound';
 
 /** What the robot sees now. It fills the drive window, with the map and the arrows at its side. */
 export function VideoPanel({
@@ -10,6 +11,7 @@ export function VideoPanel({
   csrf,
   code,
   backToDriving,
+  lang,
   t,
 }: {
   scopedPath: (path: string) => string;
@@ -17,6 +19,7 @@ export function VideoPanel({
   code: RefObject<string | undefined>;
   /** Gives the arrow keys back to the robot. */
   backToDriving: () => void;
+  lang: Language;
   t: (key: TextKey) => string;
 }) {
   const link = useMemo(() => cameraLink(scopedPath, csrf), [scopedPath, csrf]);
@@ -32,6 +35,7 @@ export function VideoPanel({
         {!live && !asks && phase !== 'closed' && (
           <p role="status">{t(drawn ? 'videoLate' : phase === 'open' ? 'videoStarting' : 'cameraOpening')}</p>
         )}
+        {drawn && !asks && <VideoSound link={link} video={video} backToDriving={backToDriving} lang={lang} t={t} />}
       </div>
       <CameraNotice camera={video} retry={() => void video.start()} t={t} />
     </section>

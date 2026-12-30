@@ -5,6 +5,7 @@
 //! app. Its key is not part of this repository: the owner enters it.
 //!
 //! Protocol: github.com/apocaliss92/nodedreame (MIT).
+use super::secret::Secret;
 use crate::activity::{self, Level};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -13,6 +14,7 @@ use dreame_cloud::{CloudClient, Region};
 use hmac::{Hmac, Mac};
 use md5::{Digest, Md5};
 use serde_json::{Value, json};
+use sha2::Sha256;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -21,6 +23,8 @@ const DELEGATION: &str = "/dreame-smarthome/aliIot/getAuthCodeV3";
 const LOGIN: &str = "/api/prd/loginbyoauth.json";
 const SESSION: &str = "/account/createSessionByAuthCode";
 const STREAM: &str = "/vision/customer/stream/query";
+const TALK: &str = "/vision/customer/voice/intercom/start";
+const REGISTER: &str = "/app/aepauth/handle";
 const JSON: &str = "application/json; charset=UTF-8";
 const FORM: &str = "application/x-www-form-urlencoded; charset=UTF-8";
 /// The camera of the robot is still starting.
@@ -38,7 +42,7 @@ pub(super) enum Reply {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Failed {
-    step: &'static str,
+    pub(super) step: &'static str,
     pub(super) reply: Reply,
 }
 
@@ -94,10 +98,17 @@ impl AppKey {
     }
 }
 
-/// Where one stream can be read, once.
+/// Where one stream can be read or sent, once.
 pub(super) struct Stream {
     pub(super) url: String,
-    pub(super) key: Option<([u8; 16], [u8; 16])>,
+    pub(super) secret: Option<Secret>,
+}
+
+/// This computer, as the video service knows it.
+pub(super) struct Identity {
+    pub(super) name: String,
+    pub(super) product: String,
+    pub(super) secret: String,
 }
 
 pub(super) struct Service<'a> {
@@ -220,6 +231,13 @@ fn sixteen(text: &str) -> Option<[u8; 16]> {
     STANDARD.decode(text).ok()?.try_into().ok()
 }
 
+fn hex_hmac(secret: &str, text: &str) -> String {
+    Hmac::<sha1::Sha1>::new_from_slice(secret.as_bytes())
+        .map(|mac| mac.chain_update(text.as_bytes()).finalize().into_bytes())
+        .map(|bytes| bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+        .unwrap_or_default()
+}
+
 fn failed(step: &'static str, reply: &Value) -> Failed {
     let code = reply["code"].as_i64();
     Failed::refusal(step, code.or_else(|| reply["data"]["code"].as_i64()))
@@ -281,13 +299,10 @@ impl<'a> Service<'a> {
             .as_str()
             .ok_or_else(|| failed(VIDEO_LOGIN, &reply))?;
         let request = json!({
-            "id": Uuid::new_v4().to_string().to_uppercase(), "version": "1.0.0",
-            "params": { "request": { "appKey": app, "authCode": account, "accountType": "OA_SESSION" } },
-            "request": { "apiVer": "1.0.4", "language": "en-US", "appKey": app },
+            "request": { "appKey": app, "authCode": account, "accountType": "OA_SESSION" },
         });
-        let host = self.gateway();
         let reply = self
-            .post("videoSession", host, SESSION, Body::Json(request))
+            .ask("videoSession", (SESSION, "1.0.4"), request, None)
             .await?;
         let token = reply["data"]["iotToken"].as_str();
         token
@@ -295,43 +310,123 @@ impl<'a> Service<'a> {
             .ok_or_else(|| failed("videoSession", &reply))
     }
 
-    fn gateway(&self) -> String {
-        format!("{}.api-iot.aliyuncs.com", self.region)
+    async fn ask(
+        &self,
+        step: &'static str,
+        (path, version): (&str, &str),
+        params: Value,
+        token: Option<&str>,
+    ) -> Result<Value, Failed> {
+        let mut request = json!({ "apiVer": version, "language": "en-US", "appKey": self.app.key });
+        if let Some(token) = token {
+            request["iotToken"] = json!(token);
+        }
+        let body = json!({
+            "id": Uuid::new_v4().to_string().to_uppercase(), "version": "1.0.0",
+            "params": params, "request": request,
+        });
+        let host = format!("{}.api-iot.aliyuncs.com", self.region);
+        self.post(step, host, path, Body::Json(body)).await
     }
 
-    /// Asks for one encrypted stream, as long as the camera is still starting.
-    pub(super) async fn stream(&self, token: &str, channel: &str) -> Result<Stream, Failed> {
+    /// Asks for the address of one stream, as long as the camera is still starting.
+    async fn address(
+        &self,
+        step: &'static str,
+        method: (&str, &str),
+        params: Value,
+        token: &str,
+        (url, keys): (&str, &str),
+    ) -> Result<Stream, Failed> {
         let started = Instant::now();
         loop {
-            let request = json!({
-                "id": Uuid::new_v4().to_string().to_uppercase(), "version": "1.0.0",
-                "params": {
-                    "iotId": channel, "streamType": 0, "clientType": "iOS", "cacheDuration": 3000,
-                    "relayEncrypted": true, "relayEncryptType": 0, "needDomainName": true,
-                    "enablePortPredict": true, "enableWebSocket": true, "forceIFrame": true,
-                },
-                "request": {
-                    "apiVer": "2.2.0", "language": "en-US", "appKey": self.app.key, "iotToken": token,
-                },
-            });
-            let host = self.gateway();
-            let reply = self
-                .post("videoStream", host, STREAM, Body::Json(request))
-                .await?;
+            let reply = self.ask(step, method, params.clone(), Some(token)).await?;
             let data = &reply["data"];
-            if let Some(url) = data["relayUrl"].as_str().filter(|url| !url.is_empty()) {
-                let part = |name: &str| sixteen(data["relayDecryptKey"][name].as_str()?);
+            if let Some(url) = data[url].as_str().filter(|url| !url.is_empty()) {
+                let part = |name: &str| sixteen(data[keys][name].as_str()?);
+                let secret = part("key").zip(part("iv"));
                 return Ok(Stream {
                     url: url.to_owned(),
-                    key: part("key").zip(part("iv")),
+                    secret: secret.map(|(key, iv)| Secret(key, iv)),
                 });
             }
             let waiting = matches!(reply["code"].as_i64(), Some(STARTING | 200 | 0));
             if !waiting || started.elapsed() > STREAM_WITHIN {
-                return Err(failed("videoStream", &reply));
+                return Err(failed(step, &reply));
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
+    }
+
+    /// The live stream of the robot, encrypted.
+    pub(super) async fn stream(&self, token: &str, channel: &str) -> Result<Stream, Failed> {
+        let params = json!({
+            "iotId": channel, "streamType": 0, "clientType": "iOS", "cacheDuration": 3000,
+            "relayEncrypted": true, "relayEncryptType": 0, "needDomainName": true,
+            "enablePortPredict": true, "enableWebSocket": true, "forceIFrame": true,
+        });
+        let answer = ("relayUrl", "relayDecryptKey");
+        self.address("videoStream", (STREAM, "2.2.0"), params, token, answer)
+            .await
+    }
+
+    /// The channel on which the robot hears, while its live stream runs. Sound on it is always encrypted.
+    pub(super) async fn talk(&self, token: &str, channel: &str) -> Result<Stream, Failed> {
+        let params = json!({ "iotId": channel, "enablePrePlay": false, "encryptType": 0 });
+        self.address(
+            "talkStream",
+            (TALK, "2.0.3"),
+            params,
+            token,
+            ("url", "cryptoKey"),
+        )
+        .await
+    }
+
+    /// Makes this computer known as a phone with the app would be. `computer` always gives the same identity.
+    pub(super) async fn register(&self, token: &str, computer: &str) -> Result<Identity, Failed> {
+        let computer = format!("{:x}", Sha256::digest(computer.as_bytes()));
+        let (client, serial) = (&computer[..8], &computer[8..40]);
+        let time = Moment::now().ms.to_string();
+        let text = format!(
+            "appKey{}clientId{client}deviceSn{serial}timestamp{time}",
+            self.app.key
+        );
+        let params = json!({ "authInfo": {
+            "clientId": client, "deviceSn": serial, "timestamp": time,
+            "sign": hex_hmac(&self.app.secret, &text),
+        }});
+        let step = "talkIdentity";
+        let reply = self
+            .ask(step, (REGISTER, "1.0.0"), params, Some(token))
+            .await?;
+        let part = |name: &str| reply["data"][name].as_str().map(str::to_owned);
+        let parts = part("deviceName")
+            .zip(part("productKey"))
+            .zip(part("deviceSecret"));
+        let ((name, product), secret) = parts.ok_or_else(|| failed(step, &reply))?;
+        Ok(Identity {
+            name,
+            product,
+            secret,
+        })
+    }
+
+    /// The server at which a phone with the app stays connected.
+    pub(super) fn presence_host(&self) -> String {
+        format!("public.itls.{}.aliyuncs.com", self.region)
+    }
+}
+
+impl Identity {
+    pub(super) fn id(&self) -> String {
+        format!("{}&{}", self.name, self.product)
+    }
+
+    pub(super) fn password(&self) -> String {
+        let Self { name, product, .. } = self;
+        let text = format!("clientId{}deviceName{name}productKey{product}", self.id());
+        hex_hmac(&self.secret, &text).to_uppercase()
     }
 }
 

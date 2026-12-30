@@ -103,6 +103,7 @@ const routes = {
       'POST /api/v1/default-device',
       'POST /api/v1/drive',
       'POST /api/v1/camera',
+      'POST /api/v1/camera/talk/{id}',
       'GET /api/v1/camera/photos',
       'GET /api/v1/camera/photos/{id}',
       'GET /api/v1/camera/video/{id}',

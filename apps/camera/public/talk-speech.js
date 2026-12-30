@@ -34,18 +34,6 @@ export function speechShape(features) {
   };
 }
 
-// Convert signed PCM16 to G.711 A-law, one byte per mono sample.
-/** @param {Float32Array} samples */
-export function encodeALaw(samples) {
-  return Uint8Array.from(samples, sample => {
-    const pcm = Math.max(-32768, Math.min(32767, Math.round(sample * 32768)));
-    const magnitude = pcm < 0 ? -pcm - 1 : pcm;
-    const segment = Math.max(0, 24 - Math.clz32(magnitude));
-    const step = (magnitude >> Math.max(4, segment + 3)) & 15;
-    return ((segment << 4) | step) ^ (pcm < 0 ? 0x55 : 0xd5);
-  });
-}
-
 /** @param {Uint8Array} data */
 export const encoded = data => btoa(String.fromCharCode(...data));
 

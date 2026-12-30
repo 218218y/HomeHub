@@ -37,8 +37,9 @@ test('Camera talk retries a lost stop reply without taking the microphone again'
   const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
   const commands = [];
   const server = createServer(async (req, res) => {
-    if (req.url === '/bounded-json.js')
-      return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await readFile('shared/ui/bounded-json.js'));
+    const shared = /\/((?:bounded-json|talk-microphone|talk-capture)\.js)$/.exec(req.url ?? '')?.[1];
+    if (shared)
+      return res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await readFile(join('shared/ui', shared)));
     const script = /\/((?:live-talk|talk-[a-z]+)\.js)$/.exec(req.url ?? '')?.[1];
     if (script)
       return res
@@ -1638,6 +1639,8 @@ test(
               'floating-notice.css',
               'home-shortcuts.js',
               'bounded-json.js',
+              'talk-capture.js',
+              'talk-microphone.js',
             ].includes(name)
           ? 'shared/ui'
           : 'apps/camera/public';

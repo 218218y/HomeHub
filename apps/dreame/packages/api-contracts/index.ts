@@ -239,6 +239,7 @@ export type CameraAccess = {
   session?: string;
   triesLeft?: number;
 };
+export type CameraTalk = { state: 'open' | 'ended' };
 /** `takenAt` is zero when the cloud does not tell the time. */
 export type CameraPhoto = { id: string; takenAt: number };
 export type CameraAlbum = { photos: CameraPhoto[]; storage: { used: number; total: number } | null };

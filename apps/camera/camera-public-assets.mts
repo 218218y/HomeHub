@@ -73,7 +73,6 @@ export const cameraPublicAssets = Object.freeze([
   'recording-state.js',
   'recordings.js',
   'style.css',
-  'talk-capture.js',
   'talk-lease.js',
   'talk-microphone.js',
   'talk-speech.js',

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { CameraLink } from './cameraLink';
 import { refusalText, useCameraAccess } from './useCameraAccess';
+import { soundPlayer } from './soundPlayer';
 import { canPlayVideo, playVideo } from './videoPlayer';
 
 // A video that breaks off is started again so many times in a row.
@@ -27,6 +28,10 @@ export function useRobotVideo({
   // Drawn: there is a picture on the screen. Live: it is of now.
   const [drawn, setDrawn] = useState(false);
   const [live, setLive] = useState(false);
+  /** The video on the screen, until it ends. */
+  const [session, setSession] = useState<string>();
+  const [soundState, setSoundState] = useState<'here' | 'unsupported'>();
+  const [sound] = useState(() => soundPlayer(setSoundState));
   const run = useRef<AbortController>(undefined);
   const whenOpened = useRef(opened);
   whenOpened.current = opened;
@@ -34,6 +39,7 @@ export function useRobotVideo({
   const stop = useCallback(() => {
     run.current?.abort();
     setLive(false);
+    setSession(undefined);
   }, []);
 
   const start = useCallback(
@@ -50,26 +56,30 @@ export function useRobotVideo({
           const sent = code.current ?? entered;
           const answer = await link.video(sent, signal);
           signal.throwIfAborted();
-          const session = answered(answer, sent);
-          if (!session) return;
+          const opened = answered(answer, sent);
+          if (!opened) return;
           if (!watched) whenOpened.current();
           const target = canvas.current;
           if (!target) return;
-          const reason = await playVideo(await link.pictures(session, signal), target, {
+          const reason = await playVideo(await link.pictures(opened, signal), target, {
             signal,
+            sound,
             shown: () => {
               since = Math.min(since, performance.now());
               watched = true;
               setDrawn(true);
               setLive(true);
+              setSession(opened);
             },
             late: late => setLive(!late && since < Infinity),
           });
           setLive(false);
+          setSession(undefined);
           if (reason === 'replaced') return close('videoReplaced');
         } catch (error) {
           if (signal.aborted) return;
           setLive(false);
+          setSession(undefined);
           // A video that never came does not come by asking again.
           if (!watched) return close(refusalText(error));
         }
@@ -77,7 +87,7 @@ export function useRobotVideo({
         if (!watched || failures > retries) return close('videoLost');
       }
     },
-    [answered, close, code, link, setNotice, setPhase, stop],
+    [answered, close, code, link, setNotice, setPhase, sound, stop],
   );
 
   const saveKey = useCallback(
@@ -126,5 +136,5 @@ export function useRobotVideo({
     };
   }, [code, start, stop]);
 
-  return { ...access, canvas, drawn, live, start, saveKey };
+  return { ...access, canvas, drawn, live, session, sound, soundState, start, saveKey };
 }

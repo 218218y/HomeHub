@@ -20,7 +20,7 @@ function fixture() {
       Processor = type;
     },
   });
-  runInContext(readFileSync(new URL('../public/talk-capture.js', import.meta.url), 'utf8'), context);
+  runInContext(readFileSync(new URL('../../../shared/ui/talk-capture.js', import.meta.url), 'utf8'), context);
   const capture = new Processor();
   return {
     capture,

@@ -113,8 +113,11 @@ pub(super) async fn observe(req: Request, next: Next) -> Response {
         .filter(|value| value.len() == 32)
         .and_then(|value| Uuid::try_parse(value).ok())
         .unwrap_or_else(Uuid::new_v4);
-    // Platform's own coordination asks many times a minute; only its failures are of interest.
-    let internal = req.uri().path().starts_with("/internal/");
+    // Platform's own coordination asks many times a minute, and a conversation sends its sound many times
+    // a second. Only their failures are of interest.
+    let routine = ["/internal/", "/api/v1/camera/talk/"]
+        .iter()
+        .any(|path| req.uri().path().starts_with(path));
     let action = format!("{} {}", req.method(), route_name(req.uri().path()));
     let started = Instant::now();
     let mut response = REQUEST.scope(request, next.run(req)).await;
@@ -131,7 +134,7 @@ pub(super) async fn observe(req: Request, next: Next) -> Response {
     };
     let code = format!("http{}", StatusCode::as_u16(&status));
     let ms = started.elapsed().as_millis();
-    if !internal || !matches!(level, Level::Info) {
+    if !routine || !matches!(level, Level::Info) {
         write(&line(level, &action, &code, Some(request), None, Some(ms)));
     }
     response

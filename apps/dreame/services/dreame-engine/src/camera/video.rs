@@ -1,12 +1,19 @@
 //! Live video from the robot's camera, for one page at a time.
 //!
 //! The robot sends its picture to a relay of the video service. This module asks the robot to start,
-//! reads the relay and passes the pictures on to the page, which decodes them. The robot is told to
-//! stop as soon as nobody watches. Nothing is stored. Sound arrives with the picture and is dropped.
+//! reads the relay and passes pictures and sound on to the page, which decodes them. The robot is told
+//! to stop as soon as nobody watches. Nothing is stored. The way back, for a conversation, is `talk.rs`.
 mod alibaba;
+mod presence;
 mod relay;
+mod secret;
+mod sound;
+mod talk;
 
-use super::cloud::{self, OPERATE, PREPARE};
+pub(crate) use talk::speak;
+pub(super) use talk::{end_talk, talk};
+
+use super::cloud::{self, OPERATE, PREPARE, TALK};
 use super::{refused, supported, unlock};
 use crate::activity::{self, Level};
 use crate::command_api::IssueError;
@@ -19,10 +26,12 @@ use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use dreame::{CloudRobot, Robot};
-use dreame_cloud::Result as CloudResult;
 use dreame_cloud::http::{HttpTransport, ReqwestTransport};
-use relay::{Address, Picture, Pictures, Relay, VIDEO};
+use dreame_cloud::{ActionId, Result as CloudResult};
+use relay::{AUDIO, Address, Picture, Pictures, Relay, VIDEO};
+use secret::Secret;
 use serde_json::{Value, json};
+use sound::{Form, Sounds};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::{OwnedMutexGuard, mpsc, oneshot, watch};
@@ -30,9 +39,12 @@ use tokio::time::{Duration, Instant};
 use uuid::Uuid;
 
 const PROFILE: &str = "/dreame-user-iot/iotuserbind/device/info";
-const VIDEO_STATE: u32 = 1;
-const KEEP_ALIVE: u32 = 6;
-const PREPARE_INPUT: u32 = 11;
+/// What the robot is asked to do, and the input that says how.
+type Order = (ActionId, u32);
+const VIDEO_STATE: Order = (OPERATE, 1);
+const KEEP_ALIVE: Order = (OPERATE, 6);
+const TALK_STATE: Order = (TALK, 2);
+const PREPARE_VIDEO: Order = (PREPARE, 11);
 /// The robot ends its video by itself when it hears nothing for longer.
 const KEEP_ALIVE_EVERY: Duration = Duration::from_secs(10);
 /// Measured: five to seven seconds from the code to the first picture.
@@ -44,11 +56,15 @@ const PICTURE_WITHIN: Duration = Duration::from_secs(10);
 const ACCOUNT_FOR: Duration = Duration::from_secs(30 * 60);
 /// About a second of video. A page that is further behind goes on from the next whole picture.
 const QUEUE: usize = 16;
+/// About a second of sound, which has a way of its own beside the pictures.
+const SOUND_QUEUE: usize = 32;
 const STALLED: Duration = Duration::from_secs(15);
 
 /// Kinds of the frames for the page. A picture is 0, or 1 when it does not need the one before it.
 const CODEC: u8 = 2;
 const END: u8 = 3;
+const SOUND_FORM: u8 = 4;
+const SOUND: u8 = 5;
 
 #[derive(Default)]
 pub(crate) struct Video {
@@ -62,8 +78,32 @@ pub(crate) struct Video {
 struct Current {
     id: Uuid,
     stop: watch::Sender<Option<&'static str>>,
-    /// Until the page takes them.
-    pictures: Option<mpsc::Receiver<Bytes>>,
+    /// Until the page takes it.
+    show: Option<ForPage>,
+    calls: mpsc::Sender<talk::Call>,
+    /// While the page talks through the robot.
+    speech: Option<mpsc::Sender<Bytes>>,
+}
+
+struct ForPage {
+    pictures: mpsc::Receiver<Bytes>,
+    sound: mpsc::Receiver<Bytes>,
+}
+
+impl ForPage {
+    async fn next(&mut self) -> Option<Bytes> {
+        tokio::select! {
+            biased;
+            Some(sound) = self.sound.recv() => Some(sound),
+            picture = self.pictures.recv() => picture,
+        }
+    }
+}
+
+/// What a page can ask of the running video.
+struct Wishes {
+    stopped: watch::Receiver<Option<&'static str>>,
+    calls: mpsc::Receiver<talk::Call>,
 }
 
 impl Video {
@@ -91,17 +131,21 @@ impl Video {
     }
 
     /// Takes the place of the video that is shown now, and returns when that one ended.
-    async fn replace(&self, id: Uuid) -> (watch::Receiver<Option<&'static str>>, Running) {
+    async fn replace(&self, id: Uuid) -> (Wishes, Running) {
         let (stop, stopped) = watch::channel(None);
+        let (sender, calls) = mpsc::channel(1);
         let next = Current {
             id,
             stop,
-            pictures: None,
+            show: None,
+            calls: sender,
+            speech: None,
         };
         if let Some(previous) = self.current.lock().intact().replace(next) {
             previous.stop.send_replace(Some("replaced"));
         }
-        (stopped, self.running.clone().lock_owned().await)
+        let wishes = Wishes { stopped, calls };
+        (wishes, self.running.clone().lock_owned().await)
     }
 
     fn with_current<T>(&self, id: Uuid, act: impl FnOnce(&mut Current) -> T) -> Option<T> {
@@ -178,7 +222,7 @@ pub(super) async fn start(app: &App, code: Option<&str>) -> Result<Json<Value>, 
     if let Some(answer) = unlock(robot.cloud_link(), id, code).await? {
         return Ok(answer);
     }
-    let (stopped, running) = app.camera.video.replace(id).await;
+    let (wishes, running) = app.camera.video.replace(id).await;
     let (ready, started) = oneshot::channel();
     let show = Show {
         app: app.clone(),
@@ -190,7 +234,7 @@ pub(super) async fn start(app: &App, code: Option<&str>) -> Result<Json<Value>, 
     tokio::spawn(async move {
         let region = show.robot.cloud_link().client.region();
         let service = Service::new(&*http, key, &region);
-        show.run(&service, stopped, ready).await;
+        show.run(&service, wishes, ready).await;
         drop(running);
     });
     match started.await.map_err(|_| unavailable())? {
@@ -203,17 +247,17 @@ pub(super) async fn start(app: &App, code: Option<&str>) -> Result<Json<Value>, 
     }
 }
 
-/// The pictures of a started video. One page reads them, once.
+/// The pictures and the sound of a started video. One page reads them, once.
 pub(crate) async fn watch(
     State(app): State<App>,
     Path(id): Path<Uuid>,
 ) -> Result<Response, StatusCode> {
     let video = &app.camera.video;
-    let pictures = video.with_current(id, |current| current.pictures.take());
-    let pictures = pictures.flatten().ok_or(StatusCode::GONE)?;
-    let frames = futures_util::stream::unfold(pictures, |mut pictures| async {
-        let frame = pictures.recv().await?;
-        Some((Ok::<_, std::convert::Infallible>(frame), pictures))
+    let show = video.with_current(id, |current| current.show.take());
+    let show = show.flatten().ok_or(StatusCode::GONE)?;
+    let frames = futures_util::stream::unfold(show, |mut show| async {
+        let frame = show.next().await?;
+        Some((Ok::<_, std::convert::Infallible>(frame), show))
     });
     Ok((
         [
@@ -223,6 +267,14 @@ pub(crate) async fn watch(
         Body::from_stream(frames),
     )
         .into_response())
+}
+
+/// What the robot and the video service gave for one video.
+struct Begun {
+    relay: Relay,
+    secret: Option<Secret>,
+    /// The robot at the video service.
+    channel: String,
 }
 
 /// One video, from the first request to the robot until its end.
@@ -238,38 +290,40 @@ impl Show {
         self.robot.cloud_link()
     }
 
-    async fn ask(&self, input: u32, mut value: Value) -> CloudResult<Value> {
+    async fn ask(&self, (action, input): Order, mut value: Value) -> CloudResult<Value> {
         value["session"] = json!(self.id.simple().to_string());
-        let action = if input == PREPARE_INPUT {
-            PREPARE
-        } else {
-            OPERATE
-        };
         cloud::ask(self.link(), action, input, value).await
     }
 
     async fn run(
         &self,
         service: &Service<'_>,
-        mut stopped: watch::Receiver<Option<&'static str>>,
+        Wishes { mut stopped, calls }: Wishes,
         ready: oneshot::Sender<Result<(), Failed>>,
     ) {
-        let mut asked = false;
+        let (mut asked, mut talking) = (false, false);
         let begun = tokio::select! {
             begun = tokio::time::timeout(START_WITHIN, self.begin(service, &mut asked)) =>
                 begun.unwrap_or(Err(Failed::silent("videoStartTimeout"))),
             _ = self.interrupted(&mut stopped) => Err(Failed::silent("videoStartInterrupted")),
         };
         match begun {
-            Ok((relay, pictures)) => {
-                let (page, received) = mpsc::channel(QUEUE);
+            Ok(Begun {
+                relay,
+                secret,
+                channel,
+            }) => {
+                let (page, pictures) = mpsc::channel(QUEUE);
+                let (sound_page, sound) = mpsc::channel(SOUND_QUEUE);
+                let show = ForPage { pictures, sound };
                 self.app
                     .camera
                     .video
-                    .with_current(self.id, |current| current.pictures = Some(received));
+                    .with_current(self.id, |current| current.show = Some(show));
                 let _ = ready.send(Ok(()));
                 let reason = tokio::select! {
-                    reason = self.forward(relay, pictures, &page) => reason,
+                    reason = self.forward(relay, secret, &page, sound_page) => reason,
+                    () = self.converse(service, &channel, calls, &mut talking) => "",
                     () = self.keep_alive() => "",
                     () = self.unclaimed() => "pageGone",
                     () = page.closed() => "pageClosed",
@@ -283,6 +337,7 @@ impl Show {
                 let _ = ready.send(Err(failed.recorded()));
             }
         }
+        self.end_conversation(&mut talking).await;
         if asked {
             let end = json!({ "operType": "monitor", "operation": "end" });
             if self.ask(VIDEO_STATE, end.clone()).await.is_err() {
@@ -309,11 +364,7 @@ impl Show {
     }
 
     /// Asks the robot for its video and finds where the video can be read.
-    async fn begin(
-        &self,
-        service: &Service<'_>,
-        asked: &mut bool,
-    ) -> Result<(Relay, Pictures), Failed> {
+    async fn begin(&self, service: &Service<'_>, asked: &mut bool) -> Result<Begun, Failed> {
         let (channel, area) = self.channel().await?;
         let start = json!({
             "token": "alify", "channelId": channel, "area": area,
@@ -333,7 +384,7 @@ impl Show {
         // Signing in takes longer than the robot needs to start, so both go on together.
         let (token, reply) = tokio::join!(sign_in, async {
             // The robot refuses this step, also when the video then works. The official app sends it.
-            let _ = self.ask(PREPARE_INPUT, json!({})).await;
+            let _ = self.ask(PREPARE_VIDEO, json!({})).await;
             self.ask(VIDEO_STATE, start).await
         });
         let mut token = token?;
@@ -352,10 +403,15 @@ impl Show {
         *account = Some((token, Instant::now()));
         drop(account);
         let address =
-            Address::read(&stream.url).ok_or(Failed::refusal("streamAddressUnknown", None))?;
+            Address::live(&stream.url).ok_or(Failed::refusal("streamAddressUnknown", None))?;
         let relay = Relay::open(&address).await;
-        let relay = relay.map_err(|_| Failed::silent("relayUnreachable"))?;
-        Ok((relay, Pictures::new(stream.key)))
+        let mut relay = relay.map_err(|_| Failed::silent("relayUnreachable"))?;
+        relay.ask_for_sound();
+        Ok(Begun {
+            relay,
+            secret: stream.secret,
+            channel,
+        })
     }
 
     /// The name of the robot's channel at the video service, and the area that goes with it.
@@ -390,20 +446,23 @@ impl Show {
     async fn unclaimed(&self) {
         tokio::time::sleep(PAGE_WITHIN).await;
         let video = &self.app.camera.video;
-        let waiting = video.with_current(self.id, |current| current.pictures.is_some());
+        let waiting = video.with_current(self.id, |current| current.show.is_some());
         if waiting != Some(true) {
             std::future::pending().await
         }
     }
 
-    /// Passes the pictures on, and returns why there are no more.
+    /// Passes pictures and sound on, and returns why there are no more.
     async fn forward(
         &self,
         mut relay: Relay,
-        mut pictures: Pictures,
+        secret: Option<Secret>,
         page: &mpsc::Sender<Bytes>,
+        sound_page: mpsc::Sender<Bytes>,
     ) -> &'static str {
+        let mut pictures = Pictures::new(secret);
         let mut queue = Queue::new(page);
+        let mut sound = SoundQueue::new(secret, sound_page);
         let mut last = Instant::now();
         loop {
             // The first pictures take a second longer than those after them.
@@ -412,6 +471,9 @@ impl Show {
                 Ok(Err(reason)) => return reason,
                 Ok(Ok(message)) => message,
             };
+            if message.kind == AUDIO {
+                sound.offer(message.time, &message.body);
+            }
             if message.kind != VIDEO {
                 continue;
             }
@@ -464,6 +526,51 @@ impl<'a> Queue<'a> {
             }
         }
         true
+    }
+}
+
+/// The way of the sound to the page. A slow page misses parts of it.
+struct SoundQueue {
+    sounds: Sounds,
+    page: mpsc::Sender<Bytes>,
+    /// What the page knows about the sound.
+    told: Option<Form>,
+}
+
+impl SoundQueue {
+    fn new(secret: Option<Secret>, page: mpsc::Sender<Bytes>) -> Self {
+        Self {
+            sounds: Sounds::new(secret),
+            page,
+            told: None,
+        }
+    }
+
+    fn offer(&mut self, time: u32, body: &[u8]) {
+        let Some(content) = self.sounds.read(time, body) else {
+            return;
+        };
+        let mut frame = framed(SOUND, time, &content);
+        let untold = self.sounds.form.as_ref();
+        let untold = untold.filter(|form| self.told.as_ref() != Some(form));
+        if let Some(form) = untold {
+            if self.told.is_none() {
+                activity::record(Level::Info, "camera-video", &form.code(), None);
+            }
+            let description = form.for_page().to_string();
+            frame = [framed(SOUND_FORM, time, description.as_bytes()), frame].concat();
+        }
+        if self.page.try_send(frame.into()).is_ok() && untold.is_some() {
+            self.told = untold.cloned();
+        }
+    }
+}
+
+impl Drop for SoundQueue {
+    fn drop(&mut self) {
+        if let Some(missing) = self.sounds.missing() {
+            activity::record(Level::Warn, "camera-video", &missing, None);
+        }
     }
 }
 

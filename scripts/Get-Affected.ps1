@@ -28,6 +28,7 @@ function CompareSource([string]$Revision) {
         '^shared/(ui/(react/|home-shortcuts\.js$|pointer-reorder\.js$|floating-notice\.css$|(vite-)?presentation\.(css|js|mts)$|heebo-\w+\.woff2$)|licenses/Heebo-OFL\.txt$)' {
             foreach ($id in 'climate','dreame','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
+        '^shared/ui/talk-' { $null = $selected.Add('dreame') }
         '^shared/ui/homehub(?:-192\.png|-512\.png|\.webmanifest)$' { $null = $selected.Add('platform'); $null = $selected.Add('hub') }
         '^shared/ui/favicon\.svg$' { $null = $selected.Add('platform'); $null = $selected.Add('switcher') }
         '^(platform/|windows/|config/(apps|home)\.json$|tsconfig\.platform\.json$|scripts/(Build-Tools|Common|Watch|Provision-FFprobe|Assert-FFprobe)\.ps1$|shared/node/(atomic-json|request-log)\.mts$|shared/licenses/(node|Heebo)-)' {

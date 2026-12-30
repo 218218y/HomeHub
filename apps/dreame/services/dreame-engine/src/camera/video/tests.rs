@@ -1,6 +1,9 @@
-use super::relay::tests::{AUDIO, HEADER, KEY, sent, unit, video};
+use super::relay::tests::{HEADER, KEY, listener, sent, unit, video};
+use super::sound::tests::sound;
 use super::*;
 use crate::camera::{self, MODEL};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use dreame_cloud::http::{BoxFuture, HttpRequest, HttpResponse};
 use dreame_cloud::{CloudClient, CloudConfig, DeviceInfo, Region};
 use futures_util::StreamExt;
@@ -15,6 +18,8 @@ const APP: &str = "1:secret";
 struct Simulated {
     start_reply: i64,
     relay: String,
+    /// The channel on which the robot hears.
+    talk: Mutex<Option<String>>,
     /// How many times the stream is asked for before the camera has started.
     starting: Mutex<u32>,
     /// The account that the video service knows now, and how many were given out.
@@ -44,7 +49,7 @@ impl Simulated {
                 assert_eq!(value["channelId"], "channel");
                 json!({ "code": self.start_reply })
             }
-            (1, 1) => out(json!("ok")),
+            (1, 1) | (2, 2) => out(json!(0)),
             other => panic!("unexpected action: {other:?}"),
         }
     }
@@ -102,6 +107,21 @@ impl Simulated {
                     "relayDecryptKey": { "key": text(KEY.0), "iv": text(KEY.1) },
                 }})
             }
+            // Without an identity there is no presence. This robot comes all the same.
+            "/app/aepauth/handle" => {
+                let identity = &sent["params"]["authInfo"];
+                assert_eq!(identity["clientId"].as_str().unwrap().len(), 8);
+                assert_eq!(identity["deviceSn"].as_str().unwrap().len(), 32);
+                assert_eq!(identity["sign"].as_str().unwrap().len(), 40);
+                json!({ "code": 403 })
+            }
+            "/vision/customer/voice/intercom/start" => {
+                let keys = json!({ "key": STANDARD.encode(KEY.0), "iv": STANDARD.encode(KEY.1) });
+                match self.talk.lock().unwrap().clone() {
+                    Some(url) => json!({ "code": 200, "data": { "url": url, "cryptoKey": keys } }),
+                    None => json!({ "code": 20004 }),
+                }
+            }
             path => {
                 assert_eq!(sent["data"]["method"], "action", "{path}");
                 json!({ "code": 0, "data": { "result": self.act(&sent["data"]["params"]) } })
@@ -138,7 +158,7 @@ async fn relay(rounds: Option<usize>) -> String {
                     };
                     let both = [
                         sent(VIDEO, n * 66, &picture),
-                        sent(AUDIO, n * 66, &[0x72; 80]),
+                        sent(AUDIO, n * 66, &sound(&[0x72, 1], &[0xd5; 1056], Some(0))),
                     ];
                     if link.write_all(&both.concat()).await.is_err() {
                         return;
@@ -166,6 +186,7 @@ impl Bench {
         let fake = Arc::new(Simulated {
             start_reply,
             relay: relay(rounds).await,
+            talk: Mutex::default(),
             starting: Mutex::new(1),
             accounts: Mutex::default(),
             asked: Mutex::default(),
@@ -255,7 +276,20 @@ async fn the_page_gets_every_picture_and_the_robot_is_told_to_stop() {
     // Only one page reads a video, once.
     assert_eq!(bench.page(&started).await.err(), Some(StatusCode::GONE));
     let body = rest(page).await;
-    let frames = frames(&body);
+    let (sound, frames): (Vec<_>, Vec<_>) = frames(&body)
+        .into_iter()
+        .partition(|(kind, ..)| *kind >= SOUND_FORM);
+    // The first messages show how the sound is hidden and how fast it is.
+    assert_eq!(sound[0].0, SOUND_FORM);
+    let form: Value = serde_json::from_slice(sound[0].2).unwrap();
+    assert_eq!(
+        (&form["codec"], &form["sampleRate"]),
+        (&json!("alaw"), &json!(16000))
+    );
+    let heard = sound[1..]
+        .iter()
+        .all(|(kind, _, sound)| *kind == SOUND && sound.len() == 1056);
+    assert!(heard && sound.len() > 15);
     let kinds: Vec<_> = frames.iter().map(|(kind, ..)| *kind).collect();
     let round = [&[CODEC, 1][..], &[0; 9]].concat();
     assert_eq!(kinds, [round.repeat(3), vec![END]].concat());
@@ -395,4 +429,71 @@ async fn a_slow_page_misses_pictures_and_is_never_shown_a_broken_one() {
     }
     tokio::time::advance(STALLED).await;
     assert!(!queue.offer(80, &picture(false)));
+}
+
+#[tokio::test]
+async fn the_robot_hears_the_page_until_the_conversation_ends() {
+    let bench = Bench::with_key(None, 0).await;
+    let (url, mut heard) = listener(true).await;
+    *bench.fake.talk.lock().unwrap() = Some(url);
+    let started = bench.start().await.unwrap();
+    let page = bench.page(&started).await.unwrap();
+    let session: Uuid = serde_json::from_value(started["session"].clone()).unwrap();
+    let say = |sound: Vec<u8>| speak(State(bench.app.clone()), Path(session), sound.into());
+    assert_eq!(say(vec![1; 640]).await, StatusCode::GONE);
+
+    let talk = json!({ "action": "talk", "session": session });
+    assert_eq!(
+        bench.ask(talk.clone()).await.unwrap(),
+        json!({ "state": "open" })
+    );
+    // The page sends parts of any length, and the robot gets whole frames.
+    for part in [1000, 1000, 80] {
+        assert_eq!(say(vec![part as u8; part]).await, StatusCode::NO_CONTENT);
+    }
+    let mut frames = Vec::new();
+    while frames.len() < 3 {
+        match heard.recv().await.unwrap() {
+            (0, sound) if sound == [0x72, 0, 0x80, 0] => {}
+            frame => frames.push(frame),
+        }
+    }
+    for (at, (time, sound)) in frames.iter().enumerate() {
+        assert_eq!((*time, sound.len()), (at as u32 * 40, 642));
+        assert_eq!(sound[..2], [0x72, 1]);
+    }
+    let end = json!({ "action": "talkEnd", "session": session });
+    assert_eq!(bench.ask(end).await.unwrap(), json!({ "state": "ended" }));
+    assert_eq!(say(vec![1; 640]).await, StatusCode::GONE);
+
+    // Another conversation, which ends with the video. The robot is told of both ends.
+    while bench.asked().last().unwrap() != "2.2 end" {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    bench.ask(talk.clone()).await.unwrap();
+    drop(page);
+    bench.ended().await;
+    assert_eq!(
+        bench.asked()[4..],
+        ["2.2 start", "2.2 end", "2.2 start", "2.2 end", "1.1 end"]
+    );
+    let closed = Err((StatusCode::CONFLICT, Some("talkClosed")));
+    assert_eq!(bench.ask(talk).await, closed);
+}
+
+#[tokio::test]
+async fn a_conversation_that_does_not_open_leaves_the_video_running() {
+    let bench = Bench::with_key(None, 0).await;
+    let started = bench.start().await.unwrap();
+    let mut page = bench.page(&started).await.unwrap();
+    let talk = json!({ "action": "talk", "session": started["session"] });
+    let refused = (StatusCode::UNPROCESSABLE_ENTITY, Some("talkRefused"));
+    assert_eq!(bench.ask(talk.clone()).await, Err(refused));
+
+    // The robot was asked and did not join.
+    *bench.fake.talk.lock().unwrap() = Some(listener(false).await.0);
+    let silent = (StatusCode::BAD_GATEWAY, Some("talkRefused"));
+    assert_eq!(bench.ask(talk).await, Err(silent));
+    assert_eq!(bench.asked()[4..], ["2.2 start", "2.2 end"]);
+    assert!(page.next().await.is_some());
 }

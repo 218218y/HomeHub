@@ -1,6 +1,8 @@
-// Reads the live video of the engine and draws it. The frames: apps/dreame/docs/robot-camera.md.
+// Reads the live video of the engine, draws it and passes its sound on. The frames: apps/dreame/docs/robot-camera.md.
 
-const kinds = { picture: 0, whole: 1, codec: 2, end: 3 } as const;
+import type { soundPlayer } from './soundPlayer';
+
+const kinds = { picture: 0, whole: 1, codec: 2, end: 3, soundForm: 4, sound: 5 } as const;
 const headLength = 9;
 type Frame = { kind: number; time: number; content: Uint8Array<ArrayBuffer> };
 
@@ -50,11 +52,18 @@ export function pictureDelay() {
 
 export const canPlayVideo = () => typeof VideoDecoder !== 'undefined';
 
+type PlayOptions = {
+  shown: () => void;
+  late: (late: boolean) => void;
+  sound: Pick<ReturnType<typeof soundPlayer>, 'describe' | 'play'>;
+  signal: AbortSignal;
+};
+
 /** Draws until the video ends, and returns why it ended. `signal` stops it with an error. */
 export async function playVideo(
   body: ReadableStream<Uint8Array>,
   canvas: HTMLCanvasElement,
-  { shown, late, signal }: { shown: () => void; late: (late: boolean) => void; signal: AbortSignal },
+  { shown, late, sound, signal }: PlayOptions,
 ): Promise<string> {
   const context = canvas.getContext('2d');
   const stop = new AbortController();
@@ -73,6 +82,8 @@ export async function playVideo(
     },
   });
   const show = ({ kind, time, content }: Frame) => {
+    if (kind === kinds.soundForm) return sound.describe(new TextDecoder().decode(content));
+    if (kind === kinds.sound) return sound.play(time, content);
     if (kind === kinds.codec) {
       const next = new TextDecoder().decode(content);
       if (next !== codec) decoder.configure({ codec: next, optimizeForLatency: true });

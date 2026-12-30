@@ -116,13 +116,12 @@ async function serveFile(req: IncomingMessage, res: ServerResponse, path: string
   const [file, type] = assetRoute;
   if (!file || !type) return json(res, 404, { error: 'notFound' });
   const asset = await readFile(new URL('./frontend/' + file, import.meta.url)).catch(error => {
-    if (error.code === 'ENOENT' && file === 'talk-capture.js')
-      return readFile(new URL('../apps/camera/public/talk-capture.js', import.meta.url));
     if (
       error.code === 'ENOENT' &&
       [
         'base.css',
         'camera-archive.css',
+        'talk-capture.js',
         'theme.js',
         'icons.svg',
         'favicon.svg',

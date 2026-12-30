@@ -63,14 +63,10 @@ export function DriveControl(props: {
               views: snapshot.device.video ? ['video', 'photos'] : ['photos'],
               available: access.canControl && !session.streamLost,
               show: ({ view, moving, ...options }) => {
-                const shared = { ...options, scopedPath, csrf: controlled.csrf, t };
+                const shared = { ...options, scopedPath, csrf: controlled.csrf, lang, t };
                 return (
                   <LazySection t={t} key={view}>
-                    {view === 'video' ? (
-                      <VideoPanel {...shared} />
-                    ) : (
-                      <CameraPanel {...shared} moving={moving} lang={lang} />
-                    )}
+                    {view === 'video' ? <VideoPanel {...shared} /> : <CameraPanel {...shared} moving={moving} />}
                   </LazySection>
                 );
               },

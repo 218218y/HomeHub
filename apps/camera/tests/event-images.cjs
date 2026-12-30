@@ -39,7 +39,9 @@ async function servePage(page) {
     }
     const name = /^\/assets\/([a-z-]+\.js)$/.exec(path)?.[1];
     if (!name) return route.fulfill({ status: 404 });
-    const file = name === 'bounded-json.js' ? '../../../shared/ui/' + name : '../public/' + name;
+    const file = ['bounded-json.js', 'talk-microphone.js'].includes(name)
+      ? '../../../shared/ui/' + name
+      : '../public/' + name;
     return route.fulfill({ contentType: 'text/javascript', body: read(file) });
   });
   return { asked, most: () => most };

@@ -1,3 +1,4 @@
+mod notifications;
 mod worker;
 pub(super) use worker::run_worker;
 

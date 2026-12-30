@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 const CAMERA: u32 = 10001;
 pub(super) const OPERATE: ActionId = ActionId::new(CAMERA, 1);
+pub(super) const TALK: ActionId = ActionId::new(CAMERA, 2);
 const ACCESS_CODE: ActionId = ActionId::new(CAMERA, 4);
 pub(super) const PREPARE: ActionId = ActionId::new(CAMERA, 7);
 const TAKE_PHOTO: u32 = 5;

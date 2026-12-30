@@ -48,16 +48,19 @@ export const sites = {
     await page.goto('/');
     return page.mainFrame();
   },
-  // The page that holds the frame has another origin, and the frame has the sandbox of the real site.
+  // The page that holds the frame has another origin, and the frame has the sandbox and the permissions of the real site.
   // A real server answers, because a browser keeps a page of an unknown network away from local addresses.
   'in the frame of the cloud site': async (page: Page) => {
     const cloudPage = await readFile(new URL('../../../../cloud-web/index.html', import.meta.url), 'utf8');
     const sandbox = /<iframe id="gateway"[^>]* sandbox="([^"]+)"/.exec(cloudPage)![1]!;
+    const siteCode = await readFile(new URL('../../../../cloud-web/site.js', import.meta.url), 'utf8');
+    const permitted = /\['microphone',[^\]]+\]/.exec(siteCode)![0].match(/[a-z-]+/g)!;
     const application = test.info().project.use.baseURL!;
+    const allow = permitted.map(feature => `${feature} ${application}`).join('; ');
     const server = createServer((_, response) =>
       response
         .writeHead(200, { 'Content-Type': 'text/html', Connection: 'close' })
-        .end(`<iframe src="${application}" sandbox="${sandbox}" width="1380" height="880"></iframe>`),
+        .end(`<iframe src="${application}" sandbox="${sandbox}" allow="${allow}" width="1380" height="880"></iframe>`),
     );
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
     await page.goto(`http://localhost:${(server.address() as AddressInfo).port}/`);
