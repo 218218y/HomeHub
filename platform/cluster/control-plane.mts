@@ -10,7 +10,6 @@ import { isRecord } from '../record.mts';
 export { projectOrigin };
 
 export const protocol = 1;
-export const productionDreamePilotDevice = '00000000-0000-8000-8000-0000000000d1';
 
 export const isUuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
@@ -655,9 +654,8 @@ export class ControlPlane {
   }
 
   #requireDreameRunTarget(device: string) {
-    const lan = localAuthorityHost.test(new URL(this.origin).hostname) && isUuid(device);
-    const cloudFixture = this.origin === homeSettings.cloudProject && device === productionDreamePilotDevice;
-    if (!lan && !cloudFixture) throw new Error('Dreame run target is unavailable on this project');
+    if (!localAuthorityHost.test(new URL(this.origin).hostname) || !isUuid(device))
+      throw new Error('Dreame run target is unavailable on this project');
   }
 
   publishInitialImport(config: ReturnType<typeof initialImport>) {

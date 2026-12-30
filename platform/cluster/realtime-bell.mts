@@ -47,6 +47,10 @@ export class RealtimeBell {
     this.#connect = connect;
   }
 
+  /** The last moment at which the connection was certainly alive, by performance.now. */
+  get heard() {
+    return this.#heard;
+  }
   // A bell that has not been heard from recently is not trusted to announce anything.
   get healthy() {
     return this.#joined && performance.now() - this.#heard < heartbeatEvery + heartbeatGrace * 2;

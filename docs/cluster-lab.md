@@ -224,23 +224,7 @@ Whether the L20 reports the whole emptying transition and attributes a job after
 
 ### Exercise Dreame handoff with simulated stages
 
-The cloud pilot uses one reserved synthetic device per home. It can run on the existing approved replica PCs with the Dreame service stopped. The pilot sends only ledger RPCs and works without a browser. Use owner MFA to grant the fixture to each of the two distinct node UUIDs:
-
-```powershell
-.\Manage.cmd cluster-owner dreame-cloud-pilot-node production HOME_UUID PUBLISHABLE_KEY OWNER_EMAIL PRIMARY_NODE_UUID allow STANDBY_NODE_UUID
-```
-
-On the second PC, run `Manage.cmd cluster-dreame-cloud-pilot enable standby`. On the first PC, run the following:
-
-```powershell
-.\Manage.cmd cluster-dreame-cloud-pilot enable primary
-.\Manage.cmd cluster-dreame-cloud-pilot prepare 3
-.\Manage.cmd cluster-dreame-cloud-pilot status
-```
-
-The first PC confirms stage 1 and releases ownership. The standby claims the next epoch and confirms stages 2 and 3. The status includes the owner UUID and confirmed stage count. To test an interrupted stage, repeat with `enable lose-ack` on the first PC. The standby claims after the 15-second lease expires and displays `review` at the same stage. The pilot refuses to advance a stage in review. Use `disable` on each PC at the end of the rehearsal, and `revoke` in the owner command to withdraw its grant. A fixture intentionally left in review remains reserved.
-
-For a separate, isolated LAN rehearsal, use the dedicated coordinator and two approved shadow installations from the LAN qualification procedure. Apply the same migrations. Generate a synthetic device UUID and grant both nodes access on the **LAN** project. The `cluster-dreame-handoff` manual commands use the dedicated `.home.arpa` coordinator.
+Use the dedicated coordinator and two approved shadow installations from the LAN qualification procedure. Apply the same migrations. Generate a synthetic device UUID and grant both nodes access on the **LAN** project. The `cluster-dreame-handoff` manual commands use the dedicated `.home.arpa` coordinator.
 
 ```powershell
 .\Manage.cmd cluster-owner dreame-lan-node https://coordinator.home.arpa LAN_HOME_UUID LAN_PUBLISHABLE_KEY OWNER_EMAIL SYNTHETIC_DEVICE_UUID NODE_UUID allow

@@ -370,13 +370,13 @@ test(
     agent.gate.started('camera');
     assert.equal(agent.gate.due('camera'), false, 'unchanged heads leave a recently read scope idle');
 
-    await agent.tick(start + 5000);
+    await agent.tick(start + 6000);
     assert.deepEqual(calls, { snapshot: 1, heads: 2 }, 'a quiet turn asks only for the heads');
     assert.ok(agent.configuration(), 'contact stays current while the heads are unchanged');
     assert.equal(agent.gate.due('camera'), false);
 
     heads = headsFixture({ camera: 'c2', 'dreame-run': 'i2' });
-    await agent.tick(start + 10000);
+    await agent.tick(start + 12000);
     assert.deepEqual(calls, { snapshot: 1, heads: 3 });
     assert.equal(agent.gate.due('camera'), true, 'a changed head makes exactly that scope due');
     assert.equal(agent.gate.due('dreame-run'), true);
@@ -386,9 +386,9 @@ test(
     assert.ok(wakes > 0, 'a changed head wakes the supervisor loop');
 
     heads = headsFixture({ camera: 'c2', 'dreame-run': 'i2', catalog: '2' });
-    await agent.tick(start + 15000);
+    await agent.tick(start + 18000);
     assert.equal(calls.snapshot, 1);
-    await agent.tick(start + 15500);
+    await agent.tick(start + 18500);
     assert.equal(calls.snapshot, 2, 'a changed catalogue head triggers a snapshot read at once');
 
     for (const scope of scopes) agent.gate.started(scope);
@@ -403,5 +403,72 @@ test(
     );
     assert.ok(agent.configuration(), 'one failed question does not end the contact');
     await agent.close();
+  },
+);
+
+test(
+  'with a bell the agent asks every five minutes, and at once when the bell rings or is lost',
+  {
+    skip: process.platform !== 'win32',
+    timeout: 30000,
+  },
+  async t => {
+    const root = await testWorkspace(t, 'shadow-agent-bell');
+    const installed = join(root, 'installed');
+    await fs.mkdir(installed);
+    const calls = { snapshot: 0, heads: 0 };
+    let bell;
+    const agent = new ShadowAgent(root, installed, async (_address, handlers) => {
+      assert.equal(bell, undefined, 'one connection is enough');
+      bell = handlers;
+      return { send() {}, close() {} };
+    });
+    t.after(() => agent.close());
+    t.mock.method(globalThis, 'fetch', async (uri, request) => {
+      const { pathname } = new URL(uri);
+      if (pathname === '/auth/v1/token')
+        return Response.json({ access_token: access, refresh_token: 'refresh_fixture_0', expires_in: 3600 });
+      if (pathname.endsWith('/homehub_request_pairing')) return new Response(null, { status: 204 });
+      if (pathname.endsWith('/homehub_sync_heads')) {
+        calls.heads++;
+        return Response.json({ state: 'approved', rank: 1, heads: headsFixture() });
+      }
+      calls.snapshot++;
+      const first = !JSON.parse(request.body).p_known;
+      return Response.json({ state: 'approved', revisions: known, snapshot: first ? snapshot : null });
+    });
+    await agent.configureReplica(
+      shadowConfiguration(homeSettings.cloudProject, home, 'sb_publishable_fixture', 'Replica'),
+    );
+    await agent.pair('node@example.test', 'fixture password');
+    await agent.tick();
+    while (!bell) await new Promise(resolve => setTimeout(resolve, 5));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const topic = `realtime:home:${home}`;
+    bell.message(JSON.stringify({ topic, event: 'phx_reply', payload: { status: 'ok' } }));
+    assert.equal(agent.bell.healthy, true);
+    await agent.tick();
+    assert.deepEqual(calls, { snapshot: 1, heads: 2 }, 'a new connection asks only what changed meanwhile');
+    assert.equal(agent.rank, 1);
+
+    for (let minute = 1; minute < 5; minute++) await agent.tick(performance.now() + minute * 60_000);
+    assert.deepEqual(calls, { snapshot: 1, heads: 2 }, 'nothing is asked while the bell is silent');
+    await agent.tick(performance.now() + 320_000);
+    assert.deepEqual(calls, { snapshot: 1, heads: 3 });
+
+    const ring = { event: 'bell', payload: { scope: 'climate-timers' } };
+    for (const scope of scopes) agent.gate.started(scope);
+    bell.message(JSON.stringify({ topic, event: 'broadcast', payload: ring }));
+    assert.deepEqual(
+      scopes.filter(scope => agent.gate.due(scope)),
+      ['climate-timers'],
+    );
+    await agent.tick();
+    assert.deepEqual(calls, { snapshot: 1, heads: 4 });
+
+    bell.close('gone');
+    await agent.tick();
+    assert.deepEqual(calls, { snapshot: 1, heads: 5 }, 'a lost bell is no evidence, so the cloud is asked');
+    assert.ok(agent.replicaApi(), 'and the contact continues without it');
   },
 );

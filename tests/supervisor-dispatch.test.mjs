@@ -209,7 +209,6 @@ test('cluster handlers retain shadow and identity checks without invoking hardwa
   const handlers = clusterCommands({
     agent,
     dreame,
-    dreamePilot: {},
     dreameHistory: dreame,
     ids: ['hub', 'lighting'],
     runMaintenance: async () => {

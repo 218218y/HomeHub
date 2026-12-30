@@ -54,7 +54,6 @@ const actions: Readonly<Record<string, string>> = {
   'platform-selection': 'קריאת גרסת הפלטפורמה',
   'operations-journal': 'יומן המשימות',
   'cloud-agent': 'חיבור לענן',
-  'dreame-pilot': 'ניסוי ריצה בענן',
   'dreame-history': 'ריצות Dreame',
   'dreame-manual': 'שליטה ידנית ב־Dreame',
   diagnostics: 'יומן התקלות',

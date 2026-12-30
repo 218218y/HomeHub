@@ -76,7 +76,7 @@ foreach ($id in $targets) {
                     "$root/tests/cluster/dreame-alias.test.mjs", "$root/tests/cluster/aircare-schedules.test.mjs",
                     "$root/tests/cluster/dreame-cleaning-defaults.test.mjs",
                     "$root/tests/cluster/household-schedules.test.mjs",
-                    "$root/tests/cluster/dreame-replica.test.mjs", "$root/tests/cluster/dreame-lan.test.mjs", "$root/tests/cluster/dreame-cloud-pilot.test.mjs",
+                    "$root/tests/cluster/dreame-replica.test.mjs", "$root/tests/cluster/dreame-lan.test.mjs",
                     "$root/tests/cluster/dreame-run-decision.test.mjs", "$root/tests/cluster/dreame-history-run.test.mjs",
                     "$root/tests/cluster/realtime-bell.test.mjs", "$root/tests/cluster/sync-gate.test.mjs")
                 Invoke-HomeHubNodeTests $NodeBinary ($nodeReport + $testFiles)

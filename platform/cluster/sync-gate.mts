@@ -39,12 +39,11 @@ export function parseHeads(value: unknown): Heads | null {
 
 // The heads are digests of the data itself, so while they are trusted a read without a change is only a
 // guard against a mistake here.
-const readSafety = 30 * 60_000;
+export const readSafety = 2 * 60 * 60_000;
 
 export class SyncGate {
   #heads: Heads | null = null;
-  #seen = -Infinity;
-  #trust = 0;
+  #trustedUntil = -Infinity;
   #dirty = new Set<string>();
   #ran = new Map<string, number>();
   #local = new Map<string, string>();
@@ -57,10 +56,6 @@ export class SyncGate {
   setPace(milliseconds: number) {
     this.#pace = milliseconds;
   }
-  // Heads older than this are not evidence that nothing changed.
-  setTrust(milliseconds: number) {
-    this.#trust = milliseconds;
-  }
   onWake(wake: (() => void) | null) {
     this.#wake = wake;
   }
@@ -70,13 +65,11 @@ export class SyncGate {
   }
 
   get known() {
-    return this.#heads !== null && performance.now() - this.#seen < this.#trust;
-  }
-  get age() {
-    return performance.now() - this.#seen;
+    return this.#heads !== null && performance.now() < this.#trustedUntil;
   }
 
-  observe(heads: Heads) {
+  // For the given time the heads are evidence that nothing changed.
+  observe(heads: Heads, trust: number) {
     const changed: Scope[] = [];
     if (this.#heads)
       for (const scope of scopes)
@@ -85,15 +78,20 @@ export class SyncGate {
           this.#dirty.add(scope);
         }
     this.#heads = heads;
-    this.#seen = performance.now();
+    this.#trustedUntil = performance.now() + trust;
     if (changed.length) this.#wake?.();
     return changed;
+  }
+
+  // What stood behind the trust is gone: it ends at this moment (by performance.now) if not sooner.
+  doubt(moment: number) {
+    this.#trustedUntil = Math.min(this.#trustedUntil, moment);
   }
 
   // The cloud could not be asked: nothing is known to be unchanged any more.
   forget() {
     this.#heads = null;
-    this.#seen = -Infinity;
+    this.#trustedUntil = -Infinity;
   }
 
   ring(scope: Scope) {

@@ -7,7 +7,7 @@ import { DreameHistoryWorker } from '../../platform/cluster/dreame-history-run.m
 import { dreameRunEndpoint } from '../../platform/cluster/dreame-run-endpoint.mts';
 import { mapHoldPlan, planProgram, dreameRunAccess } from '../../platform/cluster/dreame-run-protocol.mts';
 import { ControlPlane } from '../../platform/cluster/control-plane.mts';
-import { scopes, SyncGate } from '../../platform/cluster/sync-gate.mts';
+import { readSafety, scopes, SyncGate } from '../../platform/cluster/sync-gate.mts';
 import { RunLedger } from '../../platform/cluster/dreame-run-ledger.mts';
 import { testWorkspace } from '../workspace.mjs';
 import { homeSettings } from '../../platform/home-settings.mts';
@@ -2081,7 +2081,7 @@ test('the app hears within seconds that a robot that was busy is free again', as
       now += 2500;
     }
   };
-  // The interval grows from 5 to 30 seconds; stop right where the longest one begins.
+  // The interval grows; stop right where a long one begins.
   for (let turn = 0; turn < 60 && !(asked.length > 1 && asked.at(-1) - asked.at(-2) >= 20_000); turn++) await turns(1);
   assert.ok(asked.at(-1) - asked.at(-2) >= 20_000);
   bridge.readiness = ready;
@@ -2109,15 +2109,14 @@ async function heldMap(t) {
   return { executor, cancel: () => controller.worker.command(controller.context, 'cancel', id) };
 }
 
-// Ten simulated minutes of supervisor turns, seen from the local app and from the cloud.
+// Simulated minutes of supervisor turns, seen from the local app and from the cloud.
 async function idleHousehold(t, { minutes = 10, fail = () => false, held = false } = {}) {
   const executor = held ? (await heldMap(t)).executor : await (await scenario(t)).makeNode('executor');
   const { api, bridge } = executor.context;
   let now = 1_000_000;
   t.mock.method(performance, 'now', () => now);
   const gate = new SyncGate();
-  gate.setTrust(150_000);
-  executor.context.quiet = () => gate.current('dreame-run', 300_000);
+  executor.context.quiet = () => gate.current('dreame-run', readSafety);
   executor.context.readLedger = task => gate.read('dreame-run', task);
   let requests = 0;
   for (const [name, call] of Object.entries(api))
@@ -2134,15 +2133,22 @@ async function idleHousehold(t, { minutes = 10, fail = () => false, held = false
   bridge.projectUnknown = async () => {
     unknown.push(now);
   };
-  const settle = () => new Promise(resolve => setTimeout(resolve, 1));
+  const settle = async () => {
+    for (let step = 0; step < 5; step++) await new Promise(setImmediate);
+  };
   const started = now;
-  // The agent asks once a minute what changed, and nothing did.
+  // The agent asks every five minutes what changed, and nothing did.
   let asked = -Infinity;
   while (now - started < minutes * 60_000) {
-    if (now - asked >= 60_000) {
+    if (now - asked >= 300_000) {
       asked = now;
       requests++;
-      if (!fail(now, 'syncHeads')) gate.observe(Object.fromEntries(scopes.map(scope => [scope, '1'])));
+      if (!fail(now, 'syncHeads')) gate.observe(Object.fromEntries(scopes.map(scope => [scope, '1'])), 720_000);
+      else {
+        // As the agent does: the question is repeated soon, and the trust ends a while after it failed.
+        asked = now - 270_000;
+        gate.doubt(now + 90_000);
+      }
     }
     await executor.tick();
     await settle();
@@ -2153,18 +2159,19 @@ async function idleHousehold(t, { minutes = 10, fail = () => false, held = false
 }
 
 test("an idle household keeps the app's view fresh with few cloud requests", async t => {
-  const { requests, unknown, longest } = await idleHousehold(t);
+  const { requests, unknown, longest } = await idleHousehold(t, { minutes: 60 });
   assert.ok(longest <= 7500, `the view was once ${longest} ms old; the app gives up after 15 seconds`);
   assert.deepEqual(unknown, []);
-  // Each minute one report and one question of what changed; the rest are the first reads and the safety.
-  assert.ok(requests / 10 <= 6, `${requests / 10} requests a minute`);
+  // Every five minutes one report and one question of what changed; the rest are the first
+  // reads, repeated with a growing pause because no computer is ready.
+  assert.ok(requests <= 55, `${requests} requests in an hour`);
 });
 
 test('a map that is held for hours costs as little as an idle household', async t => {
-  const { requests, unknown, longest } = await idleHousehold(t, { held: true });
+  const { requests, unknown, longest } = await idleHousehold(t, { minutes: 60, held: true });
   assert.ok(longest <= 7500, `the view was once ${longest} ms old`);
   assert.deepEqual(unknown, []);
-  assert.ok(requests / 10 <= 6, `${requests / 10} requests a minute`);
+  assert.ok(requests <= 55, `${requests} requests in an hour`);
 });
 
 test('a run in play is reported every few seconds, and a computer that is closed says so', async t => {
@@ -2177,7 +2184,7 @@ test('a run in play is reported every few seconds, and a computer that is closed
     calls.push(query.operation);
     return original(id, query);
   };
-  let now = performance.now() + 60_000;
+  let now = performance.now() + 300_000;
   t.mock.method(performance, 'now', () => now);
   executor.context.quiet = () => true;
   const reports = async seconds => {
@@ -2207,9 +2214,10 @@ test('one failed request never reaches the app as a lost ledger', async t => {
 
 test('a real outage is reported, is not met with a storm of requests and ends by itself', async t => {
   const from = 1_000_000 + 120_000,
-    to = from + 300_000;
+    to = from + 600_000;
   let during = 0;
   const { unknown, updates } = await idleHousehold(t, {
+    minutes: 15,
     fail: now => {
       if (now < from || now >= to) return false;
       during++;
@@ -2217,14 +2225,14 @@ test('a real outage is reported, is not met with a storm of requests and ends by
     },
   });
   assert.ok(
-    unknown.length > 0 && unknown[0] >= from && unknown[0] < from + 180_000,
+    unknown.length > 0 && unknown[0] >= from && unknown[0] < to,
     'the app learns that the ledger is unverified',
   );
   assert.ok(
     unknown[0] - updates.filter(at => at < unknown[0]).at(-1) > 12_000,
     'but only when its last proven view has aged',
   );
-  assert.ok(during / 5 <= 25, `${during / 5} requests a minute during the outage`);
+  assert.ok(during / 10 <= 25, `${during / 10} requests a minute during the outage`);
   assert.ok(
     updates.some(at => at >= to && at < to + 20_000),
     'the view returns soon after the cloud does',

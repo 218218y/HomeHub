@@ -5,14 +5,16 @@ import { planProgram } from './dreame-run-protocol.mts';
 import type { Context, Run } from './dreame-run-protocol.mts';
 import type { RunState } from './dreame-run-state.mts';
 import type { RunStore } from './dreame-run-store.mts';
+import { readSafety } from './sync-gate.mts';
 
 type View = Parameters<Context['bridge']['project']>;
 // The app treats a view older than about 15 seconds as unknown, so a proven view is repeated well
 // inside that time, and one failed request is not reported as a lost ledger before it.
 export const viewRepeat = 4_000;
 const viewGrace = 12_000;
-// The cloud announces a change of the run or of the computers that are ready. Without one it is asked
-// again only as a safety.
+// The cloud announces a change of the run or of the computers that are ready. Only a computer that lost its
+// power leaves without a word. Where this computer is ready itself that changes nothing for the person, and
+// elsewhere the cloud is asked now and then.
 const viewSafety = 300_000;
 
 // The name is presentation only: a plan that cannot be opened here must not hide the run.
@@ -33,7 +35,7 @@ export class RunView {
   // true, and when the cloud should be asked again.
   #shown: { view: View; device: string; at: number } | null = null;
   #viewAfter = 0;
-  #viewPause = 0;
+  #lonely = 0;
   #viewStale = false;
   #view: Promise<void> | null = null;
 
@@ -102,11 +104,11 @@ export class RunView {
     track(
       this.#publish(context).then(
         ready => {
-          // A computer that has just dropped out is looked for again soon, then less and less often.
-          this.#viewPause = ready
-            ? viewSafety
-            : Math.min(viewSafety, this.#viewPause && this.#viewPause < viewSafety ? this.#viewPause * 2 : 5_000);
-          this.#viewAfter = performance.now() + this.#viewPause;
+          // A computer that becomes ready is announced. While nobody is, the cloud is asked soon and
+          // then less and less often.
+          this.#lonely = ready ? 0 : Math.min(readSafety, (this.#lonely || 1_250) * 4);
+          this.#viewAfter =
+            performance.now() + (this.#lonely || (this.#state.health === null ? viewSafety : readSafety));
         },
         async () => {
           this.#viewAfter = performance.now() + 5_000;

@@ -31,29 +31,36 @@ computers when something changed, and a computer reads only what changed.
 
 | Situation | Catalogue snapshot | Heads | Replicas |
 | --- | --- | --- | --- |
-| Bell healthy | every 5 min (presence) or on a ring | every 60 s or on a ring | on a ring, a local change or every 30 min |
-| No bell (blocked WebSocket, Realtime down) | every 5 min or on a changed head | every 4 s | on a changed head, a local change or every 30 min |
+| Bell healthy | on a ring or every 30 min | on a ring or every 5 min | on a ring, a local change or every 2 h |
+| No bell (blocked WebSocket, Realtime down) | on a changed head or every 30 min | every 5 s | on a changed head, a local change or every 2 h |
 | Old server without the heads call | every 2.5 s | never (retried after 10 min) | as before |
 
-An AirCare schedule fires in the first seconds of its minute, so that minute always reads the
-cloud.
+The slow intervals are only a guard: against an announcement that was lost (5 min), and against a
+mistake in the digests (30 min, 2 h). The heads stand for 12 minutes while the bell is healthy, but no
+longer than 60 seconds after the last sign of a lost connection and 90 seconds after a question that
+failed. A computer that slept therefore trusts nothing until it has asked.
+
+An AirCare schedule fires in the first seconds of its minute, so the cloud is read then.
 
 **Dreame at rest.** There is no run, or a map is only held while the robot cleans by itself, which can
 take hours. A computer then asks its own engine every few seconds and tells the cloud that it is ready
-once a minute, or at once when something changed. That report stands for 90 seconds
+every 5 minutes, or at once when something changed. That report stands for a little longer
 (`dreame_executor_readiness.observed_at` lies ahead of the clock). The ledger and the view of who is
-ready are read when the `dreame-run` head moves, and otherwise every 5 minutes. A computer that is
-closed reports "unavailable".
+ready are read when the `dreame-run` head moves, and otherwise every 2 hours; a computer whose own engine
+is not ready looks every 5 minutes whether the ready one is still there. A computer that is closed
+reports "unavailable".
 
 **A run in play.** The start of a run, or the request to remove a held map, brings every report back to
 the present (`dreame_run_needs_presence`) and rings. Each computer reports again at once and then every
-3 s, and one that is silent for 10 seconds is passed over. A computer that lost its power up to 90
-seconds before a start can therefore still be chosen, and the start waits about ten seconds for the
-next one. The run's owner polls and renews its lease on every turn.
+3 s, and one that is silent for 10 seconds is passed over. A computer that lost its power up to six
+minutes before a start can therefore still be chosen, and the start waits about ten seconds for the
+next one. This part takes about twenty seconds of a cleaning. The run's owner polls and renews its lease on every turn.
 
 Measured on 30.12.2026 before this change: one idle computer made about 1,550 requests an hour, and a
-map held for three and a half hours raised the whole home to 12,000. A test simulates ten minutes of an
-idle household and of a held map, and fails above 6 requests a minute for the Dreame part.
+map held for three and a half hours raised the whole home to 12,000. A test simulates an hour of an idle
+household and of a held map, from the start of the computer, and fails above 55 requests for the heads
+and the Dreame part. At this cost the computers that wait need no quieter mode of their own: each one is
+current and can take over at once.
 
 ## Who acts first
 

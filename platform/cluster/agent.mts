@@ -45,7 +45,16 @@ function errorStatus(error: unknown) {
 }
 
 // The heads tell when the catalogue changed. Without a change it is read again only as a safety.
-const snapshotSafety = 300_000;
+const snapshotSafety = 30 * 60_000;
+// The bell announces every change, so with it the heads only guard against an announcement that was
+// lost. Without it they are the way in which this computer hears of a change, and the start of a run gives
+// every computer only ten seconds to show itself.
+const headsEvery = { bell: 300_000, alone: 5_000 };
+const headsTrusted = { bell: 720_000, alone: 20_000 };
+// How long the last heads stand after the bell was heard for the last time, and after a question that failed.
+const bellGrace = 60_000;
+const failureGrace = 90_000;
+const snapshotTrusted = 15_000;
 
 export class ShadowAgent {
   #folder: string;
@@ -61,7 +70,6 @@ export class ShadowAgent {
   #next = 0;
   #failures = 0;
   #lastSync: string | null = null;
-  #lastContact = -Infinity;
   #lastSnapshot = -Infinity;
   #connectionIssue: 'timeout' | 'service' | 'transport' | null = null;
   #connectionPhase: 'auth' | 'catalogue' | null = null;
@@ -133,15 +141,9 @@ export class ShadowAgent {
     this.#gate.onWake(wake);
   }
 
-  // Contact is current while the bell is connected (it announces changes) or while recent
-  // heads show nothing changed; without either, the old short window applies.
-  #contactWindow() {
-    return this.#bell?.healthy ? 90_000 : 15_000;
-  }
-
   #ring(scope: string) {
     this.#wakeHeads = true;
-    if (scope === '*' || scope === 'catalog' || scope === 'climate' || scope === 'lighting') this.#wakeSnapshot = true;
+    if (scope === 'catalog' || scope === 'climate' || scope === 'lighting') this.#wakeSnapshot = true;
     if (isScope(scope)) this.#gate.ring(scope);
     this.#wake?.();
   }
@@ -183,10 +185,10 @@ export class ShadowAgent {
     this.#next = 0;
   }
 
+  // The catalogue is current while trusted heads say so, and for a moment after it was read.
   #freshSnapshot() {
-    return !this.#paused && this.#state === 'synced' && performance.now() - this.#lastContact <= this.#contactWindow()
-      ? this.#snapshot
-      : null;
+    const current = this.#gate.known || performance.now() - this.#lastSnapshot <= snapshotTrusted;
+    return !this.#paused && this.#state === 'synced' && current ? this.#snapshot : null;
   }
 
   configuration() {
@@ -259,22 +261,6 @@ export class ShadowAgent {
     )
       return null;
     return new ControlPlane({ ...settings, accessToken: session.accessToken });
-  }
-
-  dreameCloudPilotContext() {
-    const settings = this.#settings;
-    const session = this.#session;
-    const node = this.#identity?.nodeId;
-    if (
-      !node ||
-      settings?.origin !== homeSettings.cloudProject ||
-      !session ||
-      !this.#freshSnapshot() ||
-      this.#closing ||
-      performance.now() >= session.refreshAt
-    )
-      return null;
-    return { node, api: new ControlPlane({ ...settings, accessToken: session.accessToken }) };
   }
 
   dreameHistoryContext() {
@@ -475,10 +461,13 @@ export class ShadowAgent {
     if (!settings || this.#paused || this.#work || this.#closing || this.#state === 'denied') return;
     const snapshotDue =
       now >= this.#next || this.#wakeSnapshot || (this.#session !== null && now >= this.#session.refreshAt);
-    // Losing the bell ends its long-lived evidence, so the heads are asked at once instead of at
-    // the end of the slow interval that the bell had allowed.
+    // Losing the bell ends the long trust that it allowed, counted from the last sign of it: a computer
+    // that slept trusts nothing until it has asked. The heads are asked at once.
     const heard = this.#bell?.healthy === true;
-    if (this.#heard && !heard) this.#wakeHeads = true;
+    if (this.#heard && !heard) {
+      this.#wakeHeads = true;
+      this.#gate.doubt((this.#bell?.heard ?? -Infinity) + bellGrace);
+    }
     this.#heard = heard;
     const headsDue = now >= this.#headsAfter || this.#wakeHeads;
     if (!snapshotDue && !headsDue) return;
@@ -536,7 +525,7 @@ export class ShadowAgent {
         });
       if (update.snapshot) this.#snapshot = update.snapshot;
       this.#revisions = update.revisions;
-      this.#lastContact = this.#lastSnapshot = performance.now();
+      this.#lastSnapshot = performance.now();
       this.#lastSync = new Date().toISOString();
       this.#state = 'synced';
       this.#ensureBell(settings);
@@ -582,8 +571,9 @@ export class ShadowAgent {
 
   // One cheap question replaces every per-scope poll: what changed since the last answer?
   async #headsPass(settings: Config, session: Session, node: string) {
-    const bell = this.#bell?.healthy === true;
-    this.#headsAfter = performance.now() + (bell ? 60_000 : 4_000) + Math.random() * 250;
+    const source = this.#bell?.healthy === true ? 'bell' : 'alone';
+    // The spread keeps the home's computers from asking together.
+    this.#headsAfter = performance.now() + headsEvery[source] * (1 + Math.random() * 0.05);
     try {
       const reply = jsonObject(
         await new ControlPlane({ ...settings, accessToken: session.accessToken }).syncHeads(node),
@@ -596,24 +586,22 @@ export class ShadowAgent {
       this.#headsFailures = 0;
       this.#rank = isRevision(reply.rank) ? reply.rank : 0;
       this.#gate.setPace(10_000);
-      const changed = this.#gate.observe(heads);
-      this.#gate.setTrust(bell ? 150_000 : 15_000);
+      const changed = this.#gate.observe(heads, headsTrusted[source]);
       if (changed.some(scope => scope === 'catalog' || scope === 'climate' || scope === 'lighting')) {
         this.#wakeSnapshot = true;
         this.#wake?.();
       } else if (this.#state === 'synced') {
-        this.#lastContact = performance.now();
         this.#lastSync = new Date().toISOString();
-        // Unchanged heads are the evidence that the last snapshot is current; it is re-read for
-        // node presence and as a safety net, not to find changes.
+        // Unchanged heads are the evidence that the last snapshot is current; it is read again only as
+        // a safety net, not to find changes.
         if (this.#failures === 0) this.#next = Math.max(this.#next, this.#lastSnapshot + snapshotSafety);
       }
     } catch (error) {
       // The snapshot tells a computer that was removed from the home, or that lost the cloud, what it is.
       const status = errorStatus(error);
+      this.#gate.doubt(performance.now() + failureGrace);
       if (status === 401 || status === 403 || !this.#gate.known) this.#next = 0;
-      // A failure says nothing about the data: the last heads stay valid for the time they were
-      // trusted for, and the question is repeated with a growing pause. Reading everything instead
+      // A failure says nothing about the data: the last heads stay valid for a while, and the question is repeated with a growing pause. Reading everything instead
       // would answer a struggling project with its heaviest load.
       this.#headsFailures++;
       this.#headsAfter =

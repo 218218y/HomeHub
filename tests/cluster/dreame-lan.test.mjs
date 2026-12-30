@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
+import { ControlPlane } from '../../platform/cluster/control-plane.mts';
 import { simulateDreameHandoff } from '../../platform/cluster/dreame-lan.mts';
+import { homeSettings } from '../../platform/home-settings.mts';
 
 const device = randomUUID();
 const envelope = { v: 1, keyId: 'A'.repeat(43), nonce: 'B'.repeat(16), tag: 'A'.repeat(22), ciphertext: 'abcd' };
@@ -81,4 +83,16 @@ test('a late or inconsistent settle reply does not confirm a simulated stage', a
   const request = apiFor([ready, dispatching, wrong]);
   await assert.rejects(simulateDreameHandoff(request.api, device, 'step'), /not confirmed/);
   assert.equal(request.calls.filter(call => call.operation === 'begin').length, 1);
+});
+
+test('the household project never accepts a simulated run', async () => {
+  const claims = Buffer.from(JSON.stringify({ role: 'authenticated', sub: randomUUID() })).toString('base64url');
+  const api = new ControlPlane({
+    origin: homeSettings.cloudProject,
+    home: randomUUID(),
+    publishableKey: 'sb_publishable_fixture',
+    accessToken: `test.${claims}.test`,
+  });
+  assert.throws(() => api.dreameLanRun(device, { operation: 'read' }), /unavailable on this project/);
+  await assert.rejects(api.dreameLanBind(device, randomUUID(), true), /unavailable on this project/);
 });

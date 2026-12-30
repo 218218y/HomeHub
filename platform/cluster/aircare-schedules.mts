@@ -161,8 +161,12 @@ function minuteMatches(value: Schedule, at: number) {
 }
 
 // A schedule fires only in the first seconds of its minute, so the replica must read the cloud
-// then even if nothing changed. This looks at the last cloud copy on disk, with no request.
+// then even if nothing changed. This looks at the last cloud copy on disk, with no request. Three
+// seconds on each side absorb a clock that differs a little from the server's.
+const clockSlack = 3;
 export async function aircareScheduleMinute(directory: string, now = Date.now()) {
+  const soon = now + clockSlack * 1000;
+  if (Math.floor(soon / 1000) % 60 >= claimWindow + 2 * clockSlack) return false;
   let items: unknown;
   try {
     const cached = await optional(join(directory, 'aircare-schedule-cloud.json'), undefined);
@@ -175,8 +179,7 @@ export async function aircareScheduleMinute(directory: string, now = Date.now())
   for (const input of Object.values(items as Record<string, unknown>)) {
     try {
       const value = schedule(jsonObject(input).value);
-      // Three seconds early absorbs a clock that is a little behind the server's.
-      if (value && (minuteMatches(value, now) || minuteMatches(value, now + 3000))) return true;
+      if (value && minuteMatches(value, soon)) return true;
     } catch {
       /* an invalid cached row is handled by the next real read */
     }

@@ -72,9 +72,9 @@ import { openActivityLog, readActivity } from './activity.mts';
 import { beginTransaction, endTransaction, init, metadata, readTransaction, state, token } from './state.mts';
 import { ShadowAgent } from './cluster/agent.mts';
 import { DreameReplica, dreameReplicaEndpoint } from './cluster/dreame-replica.mts';
-import { DreameCloudPilot } from './cluster/dreame-cloud-pilot.mts';
 import { DreameHistoryWorker } from './cluster/dreame-history-run.mts';
 import { applicationTasks } from './cluster/application-tasks.mts';
+import { readSafety } from './cluster/sync-gate.mts';
 
 import { componentPort, componentSpec } from './runtime-contract.mts';
 
@@ -90,7 +90,6 @@ enablePortReader();
 const ids = Object.keys(registry.apps);
 const agent = new ShadowAgent(stateDir, install);
 const dreameReplica = new DreameReplica(join(stateDir, 'dreame-replica'));
-const dreamePilot = new DreameCloudPilot(join(stateDir, 'dreame-cloud-pilot.json'));
 const dreameHistory = new DreameHistoryWorker(join(stateDir, 'dreame-history-run.json'));
 const platformBuildId = basename(runtime);
 let trial = process.env.HOMEHUB_PLATFORM_TRIAL === platformBuildId;
@@ -202,7 +201,7 @@ function historyContext() {
       access.scope.floor,
     ),
     // The run ledger is read again now and then even when its cloud head has not moved.
-    quiet: () => agent.gate.current('dreame-run', 300_000),
+    quiet: () => agent.gate.current('dreame-run', readSafety),
     readLedger: <T,>(task: () => Promise<T>) => agent.gate.read('dreame-run', task),
   };
 }
@@ -665,7 +664,6 @@ async function shutdown() {
   await webUi.close();
   await dreameHistory.close();
   await dreameReplica.close();
-  await dreamePilot.close();
   await agent.close();
   await Promise.all(ids.map(id => stop(id).catch(error => event(id, 'shutdown', faultCode(error), 'error'))));
   closePortReader();
@@ -685,7 +683,6 @@ const dispatch = createSupervisorDispatcher(
     ...clusterCommands({
       agent,
       dreame: dreameReplica,
-      dreamePilot,
       dreameHistory,
       historyContext,
       ids,
@@ -747,7 +744,6 @@ async function checkMaintenanceJournal() {
 await init();
 await agent.load();
 await dreameReplica.load();
-await dreamePilot.load();
 await dreameHistory.load();
 await lightingPreparation.load();
 await events();
@@ -801,14 +797,6 @@ const turn = new SupervisorTurn(
     recovery: { name: 'recovery', run: initializeRecovery },
     ordinary: [
       { name: 'cloud-agent', run: () => worker('cloud-agent', agent.tick()) },
-      {
-        name: 'dreame-pilot',
-        run: () =>
-          worker(
-            'dreame-pilot',
-            dreamePilot.tick(() => agent.dreameCloudPilotContext()),
-          ),
-      },
       { name: 'dreame-history', run: () => worker('dreame-history', dreameHistory.tick(historyContext())) },
       ...applicationSync.steps(),
       {

@@ -5,7 +5,6 @@ import { previewWindow, schedulePreview } from './schedule-preview.mts';
 import { isUuid } from './control-plane.mts';
 import { dreameKey, dreameScope } from './dreame-sync.mts';
 import type { DreameReplica } from './dreame-replica.mts';
-import type { DreameCloudPilot } from './dreame-cloud-pilot.mts';
 import type { DreameHistoryWorker } from './dreame-history-run.mts';
 import { hostname } from 'node:os';
 import { simulateDreameHandoff } from './dreame-lan.mts';
@@ -16,7 +15,6 @@ import type { CommandHandlers } from '../supervisor-dispatch.mts';
 type Services = {
   agent: ShadowAgent;
   dreame: DreameReplica;
-  dreamePilot: DreameCloudPilot;
   dreameHistory: DreameHistoryWorker;
   historyContext: () => Parameters<DreameHistoryWorker['command']>[0];
   ids: string[];
@@ -29,7 +27,6 @@ type Services = {
 export function clusterCommands({
   agent,
   dreame,
-  dreamePilot,
   dreameHistory,
   historyContext,
   ids,
@@ -124,15 +121,6 @@ export function clusterCommands({
         return await simulateDreameHandoff(api, device, operation, total);
       } catch {
         throw rejected('Dreame LAN handoff simulation could not advance. Check the binding and current run state.');
-      }
-    },
-    'cluster-dreame-cloud-pilot': async args => {
-      try {
-        return await dreamePilot.command(agent.dreameCloudPilotContext(), args[0], args[1]);
-      } catch {
-        throw rejected(
-          'Dreame cloud simulation could not advance. Check the migration, node grant, pilot role and current state.',
-        );
       }
     },
     'cluster-dreame-run': async args => {

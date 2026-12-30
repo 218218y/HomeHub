@@ -6,8 +6,8 @@ import type { RunState } from './dreame-run-state.mts';
 import type { RunView } from './dreame-run-view.mts';
 
 // While a run is in play the cloud counts a computer as ready for ten seconds after its report. At rest
-// a report stands for a minute and a half, and the start of a run asks every computer to report again.
-const reportEvery = { inPlay: 3_000, atRest: 60_000 };
+// a report stands for more than five minutes, and the start of a run asks every computer to report again.
+const reportEvery = { inPlay: 3_000, atRest: 300_000 };
 type Report = { context: Context; engine: string; event: string | undefined; at: number };
 
 /** Tells the cloud what this computer's engine can do, and renews the lease of the run it owns. */

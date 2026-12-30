@@ -1,11 +1,4 @@
-import {
-  clientKey,
-  ControlPlane,
-  isPublicKey,
-  isUuid,
-  productionDreamePilotDevice,
-  projectOrigin,
-} from './control-plane.mts';
+import { clientKey, ControlPlane, isPublicKey, isUuid, projectOrigin } from './control-plane.mts';
 import {
   definitionAdapter,
   definitionMutation,
@@ -25,7 +18,6 @@ import {
 import { initialImportReceipt, reviewedInitialImport } from './initial-import.mts';
 import { AuthRejected, NodeAuth } from './node-auth.mts';
 import { reviewedJson } from './reviewed-json.mts';
-import { homeSettings } from '../home-settings.mts';
 
 export async function setupOwnerMfa(args: string[], input: unknown) {
   const [action, address, key, email, accountId, factorId] = args;
@@ -92,7 +84,6 @@ function ownerCommand(args: string[]) {
     ['dreame-pass-writer', 9],
     ['dreame-replica-writer', 9],
     ['dreame-lan-node', 8],
-    ['dreame-cloud-pilot-node', 7],
     ['dreame-history-node', 8],
   ]);
   const count = counts.get(action ?? '');
@@ -100,7 +91,6 @@ function ownerCommand(args: string[]) {
   const dreameWriter =
     action === 'dreame-writer' || action === 'dreame-pass-writer' || action === 'dreame-replica-writer';
   const dreameLan = action === 'dreame-lan-node';
-  const cloudPilot = action === 'dreame-cloud-pilot-node';
   const dreameHistory = action === 'dreame-history-node';
   const dreameOrder = action === 'dreame-history-order';
   const dreameNodes = args.slice(6);
@@ -110,7 +100,7 @@ function ownerCommand(args: string[]) {
       orderedNodes.length <= 8 &&
       orderedNodes.every(isUuid) &&
       new Set(orderedNodes).size === orderedNodes.length
-    : args.length === count || (cloudPilot && args.length === 8 && isUuid(revision) && revision !== target);
+    : args.length === count;
   if (
     !validCount ||
     !address ||
@@ -123,7 +113,6 @@ function ownerCommand(args: string[]) {
       (!target || !proof || !/^[a-f0-9]{64}$/i.test(proof))) ||
     (dreameWriter && (!isUuid(revision) || (permission !== 'allow' && permission !== 'revoke'))) ||
     (dreameLan && (!isUuid(target) || !isUuid(proof) || (revision !== 'allow' && revision !== 'revoke'))) ||
-    (cloudPilot && (!isUuid(target) || (proof !== 'allow' && proof !== 'revoke'))) ||
     (dreameHistory &&
       (!isUuid(target) || !isUuid(proof) || !revision || !['controller', 'executor', 'revoke'].includes(revision))) ||
     (dreameOrder && !isUuid(target))
@@ -143,7 +132,6 @@ function ownerCommand(args: string[]) {
     dreame,
     dreameWriter,
     dreameLan,
-    cloudPilot,
     dreameHistory,
     dreameOrder,
     orderedNodes,
@@ -152,20 +140,8 @@ function ownerCommand(args: string[]) {
 type OwnerCommand = ReturnType<typeof ownerCommand>;
 
 async function performOwnerCommand(command: OwnerCommand, input: unknown) {
-  const {
-    action,
-    address,
-    home,
-    key,
-    email,
-    target,
-    proof,
-    dreame,
-    dreameWriter,
-    cloudPilot,
-    dreameHistory,
-    dreameOrder,
-  } = command;
+  const { action, address, home, key, email, target, proof, dreame, dreameWriter, dreameHistory, dreameOrder } =
+    command;
   if (!Array.isArray(input) || input.length !== (action === 'approve' || dreame ? 3 : 2))
     throw new Error('Invalid owner credentials.');
   const [password, totp, code] = input as unknown[];
@@ -175,11 +151,7 @@ async function performOwnerCommand(command: OwnerCommand, input: unknown) {
 
   const scope = action === 'dreame-view' || dreameWriter ? dreameScope(address, home, target, proof) : null;
   const origin =
-    dreame || dreameWriter || cloudPilot || dreameHistory || dreameOrder
-      ? dreameOrigin(address)
-      : projectOrigin(address);
-  if (cloudPilot && origin !== homeSettings.cloudProject)
-    throw new Error('The cloud pilot requires HomeHub Production');
+    dreame || dreameWriter || dreameHistory || dreameOrder ? dreameOrigin(address) : projectOrigin(address);
   const publishableKey = clientKey(key);
   const seed =
     action === 'import' && target && proof ? await reviewedInitialImport(target, proof, { origin, home }) : null;
@@ -237,7 +209,6 @@ async function changeHome(
     permission,
     dreameWriter,
     dreameLan,
-    cloudPilot,
     dreameHistory,
     dreameOrder,
     orderedNodes,
@@ -254,12 +225,6 @@ async function changeHome(
     const allow = revision === 'allow';
     await api.dreameLanBind(target, proof, allow);
     return { device: target, nodeId: proof, canSimulateHandoff: allow };
-  }
-  if (cloudPilot && isUuid(target)) {
-    const allow = proof === 'allow';
-    const nodes = isUuid(revision) ? [target, revision] : [target];
-    for (const node of nodes) await api.dreameLanBind(productionDreamePilotDevice, node, allow);
-    return { simulation: true, nodes, allowed: allow };
   }
   if (dreameHistory && isUuid(target) && isUuid(proof) && revision) {
     await api.dreameHistoryBind(target, proof, revision);

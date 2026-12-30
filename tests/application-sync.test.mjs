@@ -20,7 +20,6 @@ async function fixture(t, tasks, workers = []) {
   const failures = [];
   const state = { folder, api };
   const gate = new SyncGate();
-  gate.setTrust(60_000);
   gate.setPace(60_000);
   gate.onOutcome((scope, error) => error && failures.push(scope));
   const coordinator = new OperationCoordinator(() => false);
@@ -44,13 +43,13 @@ test('a task reads once, and again when its application or the cloud changes som
   let reads = 0;
   const { folder, gate, pass } = await fixture(t, [{ read: async () => void reads++ }]);
   await pass();
-  gate.observe(heads);
+  gate.observe(heads, 60_000);
   await pass();
   assert.equal(reads, 1);
   await writeFile(join(folder, 'edits.json'), '{}');
   await pass();
   assert.equal(reads, 2);
-  gate.observe({ ...heads, camera: 'b' });
+  gate.observe({ ...heads, camera: 'b' }, 60_000);
   await pass();
   await pass();
   assert.equal(reads, 3);
@@ -68,12 +67,12 @@ test('work that is left over continues in the next pass, and a failed read is re
       },
     },
   ]);
-  gate.observe(heads);
+  gate.observe(heads, 60_000);
   await pass();
   await pass();
   await pass();
   assert.equal(reads, 2);
-  gate.observe({ ...heads, camera: 'b' });
+  gate.observe({ ...heads, camera: 'b' }, 60_000);
   await pass();
   assert.deepEqual([reads, failures], [3, ['camera']]);
 });
@@ -135,12 +134,12 @@ test('an urgent task reads without a known change, but keeps its spacing', async
   const { gate, pass } = await fixture(t, [
     { read: async () => void reads++, urgent: async () => true, spacing: 60_000 },
   ]);
-  gate.observe(heads);
+  gate.observe(heads, 60_000);
   await pass();
   await pass();
   assert.equal(reads, 1);
   const eager = await fixture(t, [{ read: async () => void reads++, urgent: async () => true }]);
-  eager.gate.observe(heads);
+  eager.gate.observe(heads, 60_000);
   await eager.pass();
   await eager.pass();
   assert.equal(reads, 3);
@@ -155,7 +154,7 @@ test('a timed copy is renewed only while the cloud is known not to have changed'
   gate.started('camera');
   await pass();
   assert.equal(await readAt(), 1);
-  gate.observe(heads);
+  gate.observe(heads, 60_000);
   await pass();
   const renewed = await readAt();
   assert.ok(renewed > 1);

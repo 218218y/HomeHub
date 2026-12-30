@@ -85,10 +85,15 @@ begin
     perform test.check((select count(*) from realtime.sent) = 1, 'a computer that becomes ready rings');
     delete from realtime.sent;
     perform test.rearm(h,'dreame-run');
-    update homehub_private.dreame_executor_readiness set observed_at = clock_timestamp() + interval '80 seconds' where home_id = h;
+    update homehub_private.dreame_executor_readiness set observed_at = clock_timestamp() + interval '330 seconds' where home_id = h;
     perform test.check((select count(*) from realtime.sent) = 0, 'executor heartbeats never ring');
     update homehub_private.dreame_executor_readiness set generation = 'h' where home_id = h;
     perform test.check((select count(*) from realtime.sent) = 1, 'a new engine rings');
+    update homehub_private.dreame_executor_readiness set observed_at = clock_timestamp() - interval '11 seconds' where home_id = h;
+    perform test.rearm(h,'dreame-run');
+    delete from realtime.sent;
+    update homehub_private.dreame_executor_readiness set observed_at = clock_timestamp() where home_id = h;
+    perform test.check((select count(*) from realtime.sent) = 1, 'a computer that was silent and returned rings');
     perform test.rearm(h,'dreame-run');
 
     -- A failing broadcast must not block the change that caused it.

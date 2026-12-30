@@ -17,9 +17,9 @@ begin
 
     perform homehub_private.dreame_engine_presence(home,device,node,node::text,'area-plan-v1');
     select observed_at-clock_timestamp() into ahead from homehub_private.dreame_executor_readiness where home_id=home;
-    perform test.check(ahead between interval '75 seconds' and interval '80 seconds', 'at rest one report stands for a while');
-    perform test.check(homehub_private.dreame_ready_map_holder(home,device,null,clock_timestamp()+interval '85 seconds')=node
-        and homehub_private.dreame_ready_map_holder(home,device,null,clock_timestamp()+interval '95 seconds') is null, 'and not longer');
+    perform test.check(ahead between interval '325 seconds' and interval '330 seconds', 'at rest one report stands for a while');
+    perform test.check(homehub_private.dreame_ready_map_holder(home,device,null,clock_timestamp()+interval '335 seconds')=node
+        and homehub_private.dreame_ready_map_holder(home,device,null,clock_timestamp()+interval '345 seconds') is null, 'and not longer');
 
     insert into homehub_private.dreame_lan_runs(home_id,device_id,run_id,owner_node,lease_until,total,checkpoint)
         values(home,device,run,node,clock_timestamp(),1,'{}');
@@ -32,7 +32,7 @@ begin
     update homehub_private.dreame_lan_runs set state='review',history_protocol=2,map_hold=true,map_held_at=clock_timestamp() where home_id=home;
     perform homehub_private.dreame_engine_presence(home,device,node,node::text,'area-plan-v1');
     select observed_at-clock_timestamp() into ahead from homehub_private.dreame_executor_readiness where home_id=home;
-    perform test.check(ahead>interval '75 seconds', 'a map that is only held waits for nobody');
+    perform test.check(ahead>interval '325 seconds', 'a map that is only held waits for nobody');
     update homehub_private.dreame_lan_runs set cancel_requested=true where home_id=home;
     select observed_at-clock_timestamp() into ahead from homehub_private.dreame_executor_readiness where home_id=home;
     perform test.check(ahead<=interval '0 seconds', 'its removal needs a computer that is there now');

@@ -41,13 +41,12 @@ test('without trusted heads every scope is polled at a steady pace and is never 
   assert.equal(gate.due('camera'), false, 'the same turn does not read twice');
   pass(5000);
   assert.equal(gate.due('camera'), true);
-  gate.setTrust(1000);
-  gate.observe(heads());
+  gate.observe(heads(), 1000);
   gate.started('camera');
   assert.equal(gate.current('camera'), true);
   pass(1001);
   assert.equal(gate.current('camera'), false, 'the proof expires with the heads');
-  gate.observe(heads());
+  gate.observe(heads(), 1000);
   assert.equal(gate.current('camera'), true);
   gate.forget();
   assert.equal(gate.current('camera'), false);
@@ -56,8 +55,7 @@ test('without trusted heads every scope is polled at a steady pace and is never 
 test('a failing scope backs off up to a minute, and new evidence or a success ends the wait', async t => {
   const pass = clock(t);
   const gate = new SyncGate();
-  gate.setTrust(Infinity);
-  gate.observe(heads());
+  gate.observe(heads(), Infinity);
   let attempts = 0;
   const outage = async () => {
     attempts++;
@@ -97,8 +95,7 @@ test('a repeated bell costs one read, and a computer that slept proves nothing u
   let woken = 0;
   let reads = 0;
   gate.onWake(() => woken++);
-  gate.setTrust(150_000);
-  gate.observe(heads());
+  gate.observe(heads(), 150_000);
   const read = () => gate.read('climate', async () => void reads++);
   await read();
   for (let count = 0; count < 20; count++) gate.ring('climate');
@@ -112,7 +109,7 @@ test('a repeated bell costs one read, and a computer that slept proves nothing u
   assert.equal(gate.due('climate'), true);
   await read();
   assert.equal(gate.current('climate'), false, 'a read alone does not prove that the heads are known');
-  gate.observe(heads({ climate: 'climate-2' }));
+  gate.observe(heads({ climate: 'climate-2' }), 150_000);
   assert.equal(gate.due('climate'), true, 'what another computer changed meanwhile is read');
   await read();
   assert.equal(gate.current('climate'), true);
@@ -151,16 +148,32 @@ test('every application freshness limit leaves room for at least two refreshes a
     assert.ok((await limit(path, pattern)) * unit >= 2 * (refresh + turn), path);
 });
 
+test('losing what stood behind the trust shortens it and never extends it', t => {
+  const pass = clock(t);
+  const gate = new SyncGate();
+  gate.observe(heads(), 720_000);
+  gate.started('camera');
+  pass(1000);
+  gate.doubt(performance.now() + 60_000);
+  gate.doubt(performance.now() + 90_000);
+  pass(59_999);
+  assert.equal(gate.current('camera'), true, 'a short break of the connection does not read everything again');
+  pass(1);
+  assert.equal(gate.current('camera'), false);
+  gate.observe(heads(), 720_000);
+  gate.doubt(performance.now() - 1);
+  assert.equal(gate.known, false, 'a computer that slept trusts nothing until it has asked');
+});
+
 test('a changed head, a ring and a local change each make only their own scope due', () => {
   const wakes = [];
   const gate = new SyncGate();
   gate.onWake(() => wakes.push('wake'));
-  gate.setTrust(60_000);
-  assert.deepEqual(gate.observe(heads()), [], 'the first answer is only a baseline');
+  assert.deepEqual(gate.observe(heads(), 60_000), [], 'the first answer is only a baseline');
   for (const scope of scopes) gate.started(scope);
   assert.ok(scopes.every(scope => !gate.due(scope)));
 
-  assert.deepEqual(gate.observe(heads({ camera: 'camera-2', aircare: 'aircare-2' })), ['camera', 'aircare']);
+  assert.deepEqual(gate.observe(heads({ camera: 'camera-2', aircare: 'aircare-2' }), 60_000), ['camera', 'aircare']);
   assert.equal(wakes.length, 1);
   assert.deepEqual(
     scopes.filter(scope => gate.due(scope)),
@@ -187,8 +200,7 @@ test('a changed head, a ring and a local change each make only their own scope d
 
 test('a change that lands while a read is running stays due', () => {
   const gate = new SyncGate();
-  gate.setTrust(60_000);
-  gate.observe(heads());
+  gate.observe(heads(), 60_000);
   gate.started('camera');
   gate.ring('camera');
   assert.equal(gate.due('camera'), true);
@@ -200,8 +212,7 @@ test('a change that lands while a read is running stays due', () => {
 
 test('the safety interval re-reads a scope whose head never moved', async () => {
   const gate = new SyncGate();
-  gate.setTrust(60_000);
-  gate.observe(heads());
+  gate.observe(heads(), 60_000);
   gate.started('camera');
   assert.equal(gate.due('camera', 20), false);
   await new Promise(resolve => setTimeout(resolve, 40));
@@ -243,8 +254,8 @@ test('an AirCare schedule makes its own minute due and no other', async t => {
     revision: 1,
     last: null,
   });
-  // 2026-12-22 06:30:20 in Jerusalem (UTC+2).
-  const now = Date.UTC(2026, 11, 22, 4, 30, 20);
+  // 2026-12-22 06:30:08 in Jerusalem (UTC+2).
+  const now = Date.UTC(2026, 11, 22, 4, 30, 8);
   await fs.writeFile(
     join(root, 'aircare-schedule-cloud.json'),
     JSON.stringify({
@@ -255,9 +266,10 @@ test('an AirCare schedule makes its own minute due and no other', async t => {
       },
     }),
   );
-  assert.equal(await aircareScheduleMinute(root, now), true, 'the schedule minute');
+  assert.equal(await aircareScheduleMinute(root, now), true, 'the start of the schedule minute');
+  assert.equal(await aircareScheduleMinute(root, now + 12_000), false, 'no computer may start it any more');
   assert.equal(await aircareScheduleMinute(root, now - 60_000), false, 'the minute before');
-  assert.equal(await aircareScheduleMinute(root, now - 60_000 + 58_000), true, 'a clock a few seconds behind');
+  assert.equal(await aircareScheduleMinute(root, now - 10_000), true, 'a clock a few seconds behind');
   assert.equal(await aircareScheduleMinute(root, now + 60_000), false, 'the minute after');
   await fs.writeFile(
     join(root, 'aircare-schedule-cloud.json'),
@@ -314,8 +326,7 @@ test(
     const home = randomUUID(),
       device = randomUUID();
     const gate = new SyncGate();
-    gate.setTrust(Infinity);
-    gate.observe(heads());
+    gate.observe(heads(), Infinity);
     const rows = [];
     let cursor = 0,
       reads = 0;
