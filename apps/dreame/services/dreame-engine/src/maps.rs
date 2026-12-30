@@ -612,11 +612,19 @@ fn overlay_revision(map: &Map) -> String {
         }
     }
     if !map.furniture.is_empty() {
-        "furniture".hash(&mut hash);
+        "furnitureItems".hash(&mut hash);
         for item in &map.furniture {
-            item.corners()
-                .map(|point| [point.x.to_bits(), point.y.to_bits()])
-                .hash(&mut hash);
+            item.kind.hash(&mut hash);
+            [
+                item.center.x,
+                item.center.y,
+                item.width,
+                item.height,
+                item.angle,
+                item.scale,
+            ]
+            .map(f64::to_bits)
+            .hash(&mut hash);
         }
     }
     format!("{:016x}", hash.finish())
@@ -627,6 +635,41 @@ mod tests {
     use super::*;
     use dreame::maplist::SavedMap;
     use dreame_map::trailer::Trailer;
+
+    #[tokio::test]
+    #[ignore = "requires an authorized robot; reads its saved catalogue only"]
+    async fn hardware_saved_furniture() -> anyhow::Result<()> {
+        let data = std::env::var_os("DREAME_MAP_QUALIFICATION_DATA")
+            .ok_or_else(|| anyhow::anyhow!("qualification data directory required"))?;
+        let model = std::env::var("DREAME_MAP_QUALIFICATION_MODEL")?;
+        let (_, robot) = crate::account::qualification_robot(std::path::Path::new(&data), &model)
+            .await
+            .map_err(|_| anyhow::anyhow!("selected robot unavailable"))?;
+        let saved = robot
+            .saved_maps()
+            .await
+            .map_err(|_| anyhow::anyhow!("no saved catalogue"))?;
+        for floor in saved.maps {
+            let frame = Frame::decode(&floor.envelope, None, None)?;
+            let map = Map::from_frame(&frame, map_version(&robot), true)?;
+            let count = map.furniture.len();
+            let output = geometry(Floor {
+                id: floor.map_id,
+                name: String::new(),
+                map,
+            });
+            let items = output["furnitureItems"]
+                .as_array()
+                .expect("furniture layer");
+            assert_eq!(items.len(), count);
+            println!("saved furniture: {} items", items.len());
+            assert!(items.iter().all(|item| item["kind"].is_i64()
+                && item["width"].as_f64().is_some_and(|w| w > 0.)
+                && item["height"].as_f64().is_some_and(|h| h > 0.)
+                && item["angle"].is_number()));
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     #[ignore = "requires an authorized real robot; reads map metadata and requests a full map without movement"]

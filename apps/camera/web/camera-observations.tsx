@@ -17,10 +17,6 @@ const statusLabels = {
   incompatible: 'כרטיס לא תואם',
 };
 
-function clockLabel(value: string) {
-  return value.endsWith(':00') && value.length === 8 ? value.slice(0, 5) : value;
-}
-
 function capacity(kib: number) {
   if (kib === 0) return '0 B';
   const unit = kib >= 1048576 ? 'GiB' : kib >= 1024 ? 'MiB' : 'KiB';
@@ -28,21 +24,20 @@ function capacity(kib: number) {
   return size.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ' + unit;
 }
 
-type Props = { report: CameraObservations; modeControl: boolean; monitoring?: ReactNode; children?: ReactNode };
+type Props = { report: CameraObservations; modeControl: boolean; children?: ReactNode };
 
 /** What the camera reports. `modeControl` says that the controls below already show the recording mode. */
-export function ObservationCards({ report, modeControl, monitoring, children }: Props) {
-  const { recordingMode, localStorage, sdStatus, sdFreePercent, surveillanceStart, surveillanceEnd } = report;
+export function ObservationCards({ report, modeControl, children }: Props) {
+  const { recordingMode, localStorage, sdStatus, sdFreePercent } = report;
   const storage =
     Boolean(children) ||
     [recordingMode, localStorage, sdStatus, sdFreePercent, report.sdStatusCode].some(value => value !== undefined);
-  const time = surveillanceStart && surveillanceEnd;
   const types = [
     ['זיהוי אנשים', report.detectPeople],
     ['זיהוי תנועה', report.detectMotion],
     ['זיהוי קול', report.detectSound],
   ] as const;
-  const alerts = time || types.some(([, enabled]) => enabled !== undefined);
+  const alerts = types.some(([, enabled]) => enabled !== undefined);
   if (!storage && !alerts) return null;
   return (
     <div className="camera-observations" aria-label="מידע מהמצלמה">
@@ -112,14 +107,6 @@ export function ObservationCards({ report, modeControl, monitoring, children }: 
             מצב הניטור
           </h3>
           <dl>
-            {surveillanceStart && surveillanceEnd && (
-              <div>
-                <dt>חלון ניטור מוגדר</dt>
-                <dd dir="ltr">
-                  {clockLabel(surveillanceStart)}–{clockLabel(surveillanceEnd)}
-                </dd>
-              </div>
-            )}
             {types.map(([label, enabled]) =>
               enabled === undefined ? null : (
                 <div key={label}>
@@ -129,7 +116,6 @@ export function ObservationCards({ report, modeControl, monitoring, children }: 
               ),
             )}
           </dl>
-          {monitoring && <div className="camera-monitoring-actions">{monitoring}</div>}
         </section>
       )}
     </div>

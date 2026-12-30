@@ -339,7 +339,17 @@ const mapFields = {
   thresholds: optional(list(tuple4)),
   impassableThresholds: optional(list(tuple4)),
   ramps: optional(list(shape({ bounds: rectangle, angle: number }))),
-  furniture: optional(list(checked(list(point), corners => corners.length === 4))),
+  furnitureItems: optional(
+    list(
+      shape({
+        kind: integer,
+        center: point,
+        width: checked(number, n => n > 0),
+        height: checked(number, n => n > 0),
+        angle: number,
+      }),
+    ),
+  ),
   dock: optional(pose),
   savedRobot: optional(pose),
 };

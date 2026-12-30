@@ -69,7 +69,7 @@ export type MapData = {
   thresholds?: [number, number, number, number][];
   impassableThresholds?: [number, number, number, number][];
   ramps?: { bounds: Bounds; angle: number }[];
-  furniture?: Point[][];
+  furnitureItems?: { kind: number; center: Point; width: number; height: number; angle: number }[];
   dock?: Pose;
   savedRobot?: Pose;
 };

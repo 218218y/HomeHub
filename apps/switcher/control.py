@@ -19,6 +19,7 @@ from aioswitcher.device import (
     SwitcherTimedBase,
 )
 
+from energy import Meter
 from local_home.command_state import CommandAttempt, verify_readback
 from local_home.contracts import Json
 from protocol import (
@@ -86,6 +87,7 @@ class Control:
     ) -> None:
         self.store, self.token, self.api_factory = store, token, api_factory
         self.live: dict[str, Live] = {}
+        self.meter = Meter(store, STALE_AFTER)
         self.bridge = bridge_factory(self.observe)
         self.discovery = "starting"
         self.discovery_restarts = 0
@@ -131,6 +133,12 @@ class Control:
             live.device, live.seen, live.broadcast = device, now, reading
             if not live.defer_broadcast:
                 live.reading = reading
+        # The broadcast is the regular meter stream. Page views and manual TCP refreshes never add samples.
+        if isinstance(device, SwitcherPowerBase) and uid not in self.dirty_devices:
+            try:
+                self.meter.sample(uid, None if self.live[uid].defer_broadcast else reading.watts, now)
+            except sqlite3.Error:
+                self.storage_failed()
         self.notify()
 
     def storage_failed(self) -> None:
@@ -176,6 +184,7 @@ class Control:
                 busy=False,
                 state=None,
                 watts=None,
+                energy=live is None and self.store.has_energy(view["id"]),
                 remaining=None,
                 power=False,
                 timer=False,
@@ -208,6 +217,7 @@ class Control:
                 busy=live.busy,
                 state=live.reading.state if fresh else None,
                 watts=live.reading.watts if fresh else None,
+                energy=isinstance(live.device, SwitcherPowerBase),
                 remaining=live.reading.remaining if fresh else None,
                 power=live.controllable and not auth_required,
                 auth_required=bool(auth_required),

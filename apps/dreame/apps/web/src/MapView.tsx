@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Map as MapIcon, ScanLine } from 'lucide-react';
+import { Armchair, Eye, EyeOff, Map as MapIcon, ScanLine } from 'lucide-react';
 import type {
   Bounds,
   LiveDock,
@@ -12,6 +12,7 @@ import type {
 } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { mapTransform, normalize } from '../../../packages/map-renderer/transform';
+import { useFurnitureLayer } from './map/useFurnitureLayer';
 import { BaseMap } from './map/BaseMap';
 import { exclusionArea, zoneAreaId, zoneAreas, type AreaResize, type EditableArea } from './map/editableAreas';
 import { EditConfirmation, MapEditor } from './map/MapEditor';
@@ -235,6 +236,7 @@ export function MapView(props: Props) {
   const { map, live, t, demo, mapState } = props;
   const { panel, fullscreen, toggle } = useFullscreen();
   const scene = useMapScene(props);
+  const furniture = useFurnitureLayer(props.deviceId, map?.id);
   const { readOnly, saved, size, editor, editing, zones, pointer } = scene;
   const dock = props.liveDock ? props.liveDock.pose : map?.dock;
   const heading = readOnly && !props.drivePreview ? 'historyMap' : 'map';
@@ -260,7 +262,7 @@ export function MapView(props: Props) {
         data-picking={props.driveTarget?.selecting || undefined}
       >
         {readOnly && map && <CoverageLegend coverage={cleaned} t={t} />}
-        {readOnly && map && <MapLayersLegend map={map} t={t} />}
+        {readOnly && map && <MapLayersLegend map={map} furniture={furniture} t={t} />}
         {props.refresh && <MapRefresh {...props.refresh} t={t} />}
         {!map || !scene.measured || saved.pending ? (
           <MapPlaceholder
@@ -277,7 +279,14 @@ export function MapView(props: Props) {
         ) : (
           <>
             <Orientation angle={scene.angle} reset={() => saved.update({ ...saved.view, rotation: 0 })} t={t} />
-            <MapCanvas map={map} scene={scene} props={props} heading={t(heading)} dock={dock} />
+            <MapCanvas
+              showFurniture={furniture.visible}
+              map={map}
+              scene={scene}
+              props={props}
+              heading={t(heading)}
+              dock={dock}
+            />
             <MapTools
               saved={saved}
               zoomTo={next => pointer.zoomAt(next, [size[0] / 2, size[1] / 2])}
@@ -309,7 +318,7 @@ export function MapView(props: Props) {
           t={t}
         >
           {map && <CoverageLegend coverage={cleaned} t={t} />}
-          {map && <MapLayersLegend map={map} t={t} />}
+          {map && <MapLayersLegend map={map} furniture={furniture} t={t} />}
           <ViewSaving saved={saved} t={t} />
         </MapFooter>
       )}
@@ -348,7 +357,14 @@ function MapHeader({ props, heading, dock }: PartProps) {
   );
 }
 
-function MapCanvas({ map, scene, props, heading, dock }: PartProps & { map: MapData; scene: Scene }) {
+function MapCanvas({
+  map,
+  scene,
+  props,
+  heading,
+  dock,
+  showFurniture,
+}: PartProps & { map: MapData; scene: Scene; showFurniture: boolean }) {
   const { demo, t } = props;
   const { editor, editing, areas, transform, size, pointer, shownZones, focused, selected } = scene;
   return (
@@ -362,6 +378,7 @@ function MapCanvas({ map, scene, props, heading, dock }: PartProps & { map: MapD
     >
       <g transform={transform.svg}>
         <BaseMap
+          showFurniture={showFurniture}
           map={map}
           selected={selected}
           focused={focused}
@@ -426,16 +443,41 @@ function robotPose({ map, live, liveDock, dockedOnMap, readOnly, drivePreview, .
 }
 
 /** What the drawn lines mean: below the map, or in the corner of a map that has nothing below it. */
-function MapLayersLegend({ map, t }: { map: MapData; t: Props['t'] }) {
+function MapLayersLegend({
+  map,
+  furniture,
+  t,
+}: {
+  map: MapData;
+  furniture: ReturnType<typeof useFurnitureLayer>;
+  t: Props['t'];
+}) {
   const layers = [
     [map.thresholds, 'mapThresholds', 'map-threshold'],
     [map.impassableThresholds, 'mapImpassableThresholds', 'map-impassable'],
     [map.ramps, 'mapRamps', 'map-ramp'],
-    [map.furniture, 'mapFurniture', 'map-furniture'],
   ] as const;
-  if (!layers.some(([items]) => items?.length)) return null;
+  const hasFurniture = !!map.furnitureItems?.length;
+  if (!hasFurniture && !layers.some(([items]) => items?.length)) return null;
+  const toggleLabel = t(furniture.visible ? 'hideFurniture' : 'showFurniture');
   return (
     <ul className="map-layers-legend">
+      {hasFurniture && (
+        <li>
+          <button
+            type="button"
+            className="map-furniture-toggle"
+            aria-pressed={furniture.visible}
+            title={toggleLabel}
+            aria-label={t('mapFurniture')}
+            onClick={furniture.toggle}
+          >
+            <Armchair size={16} aria-hidden="true" />
+            {t('mapFurniture')}
+            {furniture.visible ? <Eye size={15} aria-hidden="true" /> : <EyeOff size={15} aria-hidden="true" />}
+          </button>
+        </li>
+      )}
       {layers.map(([items, label, style]) =>
         items?.length ? (
           <li key={label}>

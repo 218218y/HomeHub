@@ -236,6 +236,7 @@ const routes = {
       'GET /api/history',
       'GET /api/devices/{uid}/state',
       'GET /api/devices/{uid}/auto-shutdown',
+      'GET /api/devices/{uid}/energy',
       'GET /api/devices/{uid}/schedules',
     ],
     control: [

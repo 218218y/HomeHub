@@ -657,6 +657,8 @@ export const he = {
   mapImpassableThresholds: 'ספים ללא מעבר',
   mapRamps: 'רמפות',
   mapFurniture: 'רהיטים',
+  hideFurniture: 'הסתרת רהיטים',
+  showFurniture: 'הצגת רהיטים',
   date: 'תאריך',
   completion: 'תוצאה',
   complete: 'הושלם',

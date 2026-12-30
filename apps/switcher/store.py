@@ -10,6 +10,7 @@ from models import BackupDevice
 
 class Store(SQLiteStore):
     def __init__(self, path: Path) -> None:
+        self._pruned_at = 0
         super().__init__(
             path,
             (
@@ -24,6 +25,13 @@ class Store(SQLiteStore):
                 id INTEGER PRIMARY KEY, device_id TEXT NOT NULL, action TEXT NOT NULL,
                 result TEXT NOT NULL, at REAL NOT NULL
             )""",
+                """
+            CREATE TABLE IF NOT EXISTS energy_minutes (
+                device_id TEXT NOT NULL, minute INTEGER NOT NULL,
+                watt_seconds REAL NOT NULL, seconds REAL NOT NULL, peak INTEGER NOT NULL,
+                PRIMARY KEY (device_id, minute)
+            ) WITHOUT ROWID""",
+                "CREATE INDEX IF NOT EXISTS energy_retention ON energy_minutes(minute)",
             ),
             timeout=0.15,
             rows=True,
@@ -40,6 +48,20 @@ class Store(SQLiteStore):
                 "UPDATE events SET result=?, finished=? WHERE result=?",
                 (recovery_status("pending", "unverified"), time.time(), "pending"),
             )
+
+    def add_energy(self, uid: str, rows: list[tuple[int, float, float, int]]) -> None:
+        with self.transaction():
+            self.db.executemany(
+                """
+                INSERT INTO energy_minutes (device_id, minute, watt_seconds, seconds, peak) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(device_id, minute) DO UPDATE SET
+                    watt_seconds=watt_seconds+excluded.watt_seconds, seconds=seconds+excluded.seconds,
+                    peak=max(peak,excluded.peak) WHERE seconds+excluded.seconds <= 60.0001""",
+                [(uid, *row) for row in rows],
+            )
+            if rows[-1][0] - self._pruned_at >= 3600:
+                self.db.execute("DELETE FROM energy_minutes WHERE minute<?", (rows[-1][0] - 604800,))
+                self._pruned_at = rows[-1][0]
 
     def remember(self, uid: str, name: str, model: str) -> None:
         with self.transaction():
@@ -64,6 +86,9 @@ class Store(SQLiteStore):
                 ).rowcount
                 == 1
             )
+
+    def has_energy(self, uid: str) -> bool:
+        return self.db.execute("SELECT 1 FROM energy_minutes WHERE device_id=? LIMIT 1", (uid,)).fetchone() is not None
 
     def devices(self) -> list[Json]:
         return [dict(row) for row in self.db.execute("SELECT * FROM devices ORDER BY favorite DESC, room, name, id")]

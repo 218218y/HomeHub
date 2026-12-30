@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { FurnitureLayer } from './FurnitureLayer';
 import type { MapData } from '../../../../packages/api-contracts';
 
 /** `job`: the stronger colour of a room that the robot cleans now, beside rooms that lost theirs. */
@@ -17,6 +18,7 @@ const colorFor = (id: number) => palette[(((id - 1) % palette.length) + palette.
 /** The floor itself: rooms, carpets and restrictions, in the map's own coordinates. */
 export const BaseMap = memo(function BaseMap({
   map,
+  showFurniture,
   selected,
   focused,
   demo,
@@ -25,6 +27,7 @@ export const BaseMap = memo(function BaseMap({
   toggleRoom,
 }: {
   map: MapData;
+  showFurniture: boolean;
   selected: number[];
   focused?: number[];
   demo: boolean;
@@ -75,26 +78,8 @@ export const BaseMap = memo(function BaseMap({
           />
         );
       })}
-      {demo && map.id === 'main' && (
-        <g className="furniture" fill="none" strokeWidth="2.5" pointerEvents="none">
-          <rect x="121" y="184" width="33" height="113" rx="9" />
-          <path d="M130 187V293 M130 223H154 M130 260H154" />
-          <rect x="212" y="257" width="108" height="34" rx="6" />
-          <path d="M254 259V289 M284 259V289" />
-          <rect x="526" y="240" width="99" height="18" rx="3" />
-          <path d="M601 242V255 M570 242V255" />
-          <rect x="578" y="61" width="112" height="77" rx="7" />
-          <path d="M578 109H690 M590 113H626V131H590Z M641 113H677V131H641Z" />
-          <rect x="124" y="491" width="70" height="48" rx="17" />
-          <path d="M138 487V477H181V487" />
-          <rect x="687" y="484" width="52" height="32" rx="4" />
-          <rect x="713" y="230" width="28" height="39" rx="8" />
-        </g>
-      )}
       <g pointerEvents="none">
-        {map.furniture?.map((corners, index) => (
-          <polygon key={index} points={corners.map(([x, y]) => `${x},${y}`).join(' ')} className="map-furniture" />
-        ))}
+        {showFurniture && !!map.furnitureItems?.length && <FurnitureLayer items={map.furnitureItems} />}
         {map.ramps?.map(({ bounds: [x, y, x1, y1] }, index) => (
           <rect key={index} x={x} y={y} width={x1 - x} height={y1 - y} className="map-ramp" />
         ))}

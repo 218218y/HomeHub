@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Bounds, MapData, Point } from '../../../packages/api-contracts';
 import type { TextKey } from '../../../packages/i18n';
 import { mapTransform } from '../../../packages/map-renderer/transform';
+import { useFurnitureLayer } from './map/useFurnitureLayer';
 import { BaseMap } from './map/BaseMap';
 import { ChosenRoom } from './map/ChosenRoom';
 import { localizedRoom } from './map/roomNames';
@@ -49,6 +50,7 @@ export function ShortcutMapPreview({
     return () => observer.disconnect();
   }, [map]);
 
+  const furniture = useFurnitureLayer(deviceId, map?.id);
   const angle = map ? savedMapAngle(map, deviceId) : 0;
   const bounds = map ? (map.contentBounds ?? map.bounds) : undefined;
   const transform = useMemo(
@@ -74,6 +76,7 @@ export function ShortcutMapPreview({
         <svg viewBox={`0 0 ${size[0]} ${size[1]}`} width={size[0]} height={size[1]}>
           <g transform={transform.svg}>
             <BaseMap
+              showFurniture={furniture.visible}
               map={map}
               selected={rooms as number[]}
               focused={rooms.length ? (rooms as number[]) : undefined}

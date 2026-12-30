@@ -18,6 +18,7 @@ import { api, connect, mount, result, snapshot } from './contracts.ts';
 import type { Device } from './contracts.ts';
 import { Devices, filters, type Filter } from './Devices.tsx';
 import { endpoint, heading, resultText, showState } from './format.ts';
+import { Energy } from './Energy.tsx';
 import { Icon } from './icons.tsx';
 import { Log } from './Log.tsx';
 import { Schedules } from './Schedules.tsx';
@@ -55,7 +56,7 @@ export function App() {
   const [tab, setTab] = useState<Tab>('devices');
   /** The device that a card sent to the schedules or to the settings. */
   const [chosen, choose] = useState<string>();
-  const [dialog, setDialog] = useState<{ kind: 'timer' | 'auto'; id: string }>();
+  const [dialog, setDialog] = useState<{ kind: 'timer' | 'auto' | 'energy'; id: string }>();
   const [asked, setAsked] = useState<{ id: string; on: boolean }>();
   const operation = useOperation();
   const { theme, setTheme } = useTheme();
@@ -139,7 +140,8 @@ export function App() {
                 void operation.perform(() =>
                   api(endpoint(device, 'preferences'), result, 'PATCH', { favorite: !device.favorite }),
                 ),
-              open: (kind, id) => (kind === 'timer' || kind === 'auto' ? setDialog({ kind, id }) : show(kind, id)),
+              open: (kind, id) =>
+                kind === 'timer' || kind === 'auto' || kind === 'energy' ? setDialog({ kind, id }) : show(kind, id),
             }}
           />
         )}
@@ -208,7 +210,7 @@ function TimeDialog({
   start,
   close,
 }: {
-  kind: 'timer' | 'auto';
+  kind: 'timer' | 'auto' | 'energy';
   device: Device | undefined;
   connected: boolean;
   viewOnly: boolean;
@@ -219,6 +221,7 @@ function TimeDialog({
   const { ask, confirmation } = useConfirmation();
   const [minutes, setMinutes] = useState(30);
   if (!device) return null;
+  if (kind === 'energy') return <Energy key={device.id} device={device} close={close} />;
   const reachable = connected && device.online;
   return (
     <DeviceDialog

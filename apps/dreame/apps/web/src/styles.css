@@ -251,7 +251,6 @@ select { color: inherit; }
 .room-shape[data-selected] { fill: #afcff2; }
 .room-shape[role="button"] { cursor: pointer; }
 .room-shape:focus-visible { outline: none; stroke: #275d8b; stroke-width: 3; }
-.furniture { stroke: #45695a36; }
 .carpet { fill: #4c696d44; stroke: #4e6973; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .no-go, .no-mop, .zone-draft { fill: #d980794d; stroke: #ac514a; stroke-dasharray: 4 3; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .no-mop { fill: #9ca7e046; stroke: #626bb0; }
@@ -1177,12 +1176,35 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
   vector-effect: non-scaling-stroke;
 }
 .map-furniture {
-  --layer: #685a4c;
-  fill: #82695028;
-  stroke: var(--layer);
-  stroke-width: 1;
-  vector-effect: non-scaling-stroke;
+  stroke: #625b50;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  fill: #f9f6ed;
+  opacity: .87;
 }
+.map-furniture :is(path,rect,circle,ellipse) {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.1;
+}
+.map-furniture-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  min-block-size: 32px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.map-furniture-toggle[aria-pressed="true"] {
+  color: #246351;
+  background: #e0f2ea;
+  border-color: #a5cbbd;
+}
+.map-furniture-toggle:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .map-layers-legend {
   display: flex;
   flex-wrap: wrap;

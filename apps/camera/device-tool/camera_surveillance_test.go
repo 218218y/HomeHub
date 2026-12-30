@@ -89,3 +89,24 @@ func TestSurveillanceWindowComparesBothBoundsAndReconcilesOneWrite(t *testing.T)
 		})
 	}
 }
+
+func TestSurveillanceBoundsAreQualifiedPerProfile(t *testing.T) {
+	for _, model := range []string{
+		"chuangmi.camera.046c04",
+		"chuangmi.camera.061a03",
+		"mxiang.camera.c301",
+		"mxiang.camera.moc006",
+		"mxiang.camera.c500os",
+	} {
+		_, bounds := cameraObservationProperties(model)
+		if !supportsSurveillanceWindow(model) || bounds["surveillanceStart"].Siid != 5 ||
+			bounds["surveillanceEnd"].Siid != 5 || bounds["surveillanceStart"].Piid != 4 || bounds["surveillanceEnd"].Piid != 5 {
+			t.Errorf("inconsistent surveillance properties for %s", model)
+		}
+	}
+	for _, model := range []string{"isa.camera.hlc7", "isa.camera.hlc9a", "unknown"} {
+		if supportsSurveillanceWindow(model) {
+			t.Errorf("unexpected writable surveillance window for %s", model)
+		}
+	}
+}

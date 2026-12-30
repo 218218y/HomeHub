@@ -5,7 +5,7 @@ import json
 from collections.abc import Coroutine
 from contextlib import suppress
 from importlib.metadata import version
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from aioswitcher.bridge import SWITCHER_UDP_BROADCAST_PORTS
 from fastapi import FastAPI, HTTPException
@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import Field
 
 from control import DeviceError
+from energy import history as energy_history
 from local_home.command_state import command_outcome
 from local_home.contracts import Json
 from models import AutoShutdown, Backup, Body, Power, Preferences, Schedule, ScheduleRevision, ScheduleState, Uid
@@ -115,6 +116,13 @@ def register_overview_routes(app: FastAPI, *, preflight: bool) -> None:
 
 
 def register_device_routes(app: FastAPI) -> None:
+    @app.get("/api/devices/{uid}/energy")
+    async def energy(uid: Uid, period: Literal["day", "week"] = "day") -> Json:
+        store = app.state.control.store
+        if not any(device["id"] == uid for device in store.devices()):
+            raise HTTPException(404, "unknown_device")
+        return energy_history(store.db, uid, 24 if period == "day" else 168)
+
     @app.patch("/api/devices/{uid}/preferences")
     async def preferences(uid: Uid, body: Preferences):
         control = app.state.control

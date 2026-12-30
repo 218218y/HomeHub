@@ -16,7 +16,12 @@ type surveillanceWindow struct {
 // These profiles document both bounds as writable. Other cameras can still
 // report a window even when HomeHub has no supported edit for their model.
 func supportsSurveillanceWindow(model string) bool {
-	return model == "mxiang.camera.c301" || model == "chuangmi.camera.061a03"
+	switch model {
+	case "chuangmi.camera.046c04", "chuangmi.camera.061a03", "mxiang.camera.c301", "mxiang.camera.moc006", "mxiang.camera.c500os":
+		return true
+	default:
+		return false
+	}
 }
 
 func readWindowChange(raw json.RawMessage) (surveillanceWindow, bool) {

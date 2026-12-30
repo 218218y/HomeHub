@@ -5,6 +5,50 @@ import { mapTransform, orderedBounds } from '../packages/map-renderer/transform'
 import type { Bounds, Point } from '../packages/api-contracts';
 import { device, mockBridge } from './support/dreame-page';
 
+test('saved L20 furniture keeps the reported axes, turns with the floor and can be hidden across reload', async ({
+  page,
+}) => {
+  await mockBridge(page, { activeMap: '1', maps: [{ id: '1', name: 'Main', revision: 'a' }] });
+  await page.route('**/api/v1/maps/1?*', route =>
+    route.fulfill({
+      json: {
+        ...demoMaps.main,
+        deviceId: device.id,
+        id: '1',
+        revision: 'a',
+        rotation: 0,
+        furnitureItems: [
+          { kind: 6, center: [180, 240], width: 80, height: 150, angle: 90 },
+          { kind: 1, center: [550, 120], width: 200, height: 100, angle: 270 },
+          { kind: 3, center: [550, 320], width: 70, height: 80, angle: 0 },
+          { kind: 7, center: [220, 450], width: 50, height: 40, angle: 180 },
+        ],
+      },
+    }),
+  );
+  await page.goto('/');
+  const layer = page.locator('.map-canvas .map-furniture');
+  const button = page.getByRole('button', { name: 'Furniture', exact: true });
+  await expect(button).toHaveAttribute('aria-pressed', 'true');
+  const ratio = (type: number) =>
+    layer.locator(`[data-furniture="${type}"]`).evaluate(node => {
+      const { width, height } = node.getBoundingClientRect();
+      return width / height;
+    });
+  expect(await ratio(6)).toBeCloseTo(80 / 150, 1);
+  expect(await ratio(1)).toBeCloseTo(2, 1);
+  await page.getByRole('button', { name: 'Rotate clockwise' }).click();
+  await expect.poll(() => ratio(6)).toBeCloseTo(150 / 80, 1);
+  expect(await ratio(1)).toBeCloseTo(0.5, 1);
+  await button.click();
+  await expect(layer).toHaveCount(0);
+  await page.reload();
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(layer).toHaveCount(0);
+  await button.click();
+  await expect(layer.locator('[data-furniture]')).toHaveCount(4);
+});
+
 test('map transforms round-trip through each rotation, resize, zoom and pan', () => {
   const bounds: Bounds = [-6500, -10104, 3094, 8412];
   const a: Point = [-2350, -3981],

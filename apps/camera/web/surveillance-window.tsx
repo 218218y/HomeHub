@@ -19,7 +19,7 @@ export function SurveillanceEditor({
     return (
       <button
         type="button"
-        className="button"
+        className="button surveillance-edit"
         disabled={disabled}
         onClick={() => setDraft({ start: inputTime(window.start), end: inputTime(window.end) })}
       >

@@ -5,7 +5,7 @@ import { heading, showState } from './format.ts';
 import { lengthText, remainingText, wattsText } from './words.ts';
 import { Icon, type IconName } from './icons.tsx';
 
-type Open = (kind: 'timer' | 'auto' | 'schedules' | 'settings' | 'log') => void;
+type Open = (kind: 'timer' | 'auto' | 'energy' | 'schedules' | 'settings' | 'log') => void;
 type Props = {
   device: Device;
   connected: boolean;
@@ -144,7 +144,8 @@ const Fact = ({
 
 function Facts({ device, connected, online, open }: Props & { online: boolean }) {
   const { auto_seconds: seconds, schedule_summary: summary } = device;
-  if (!device.auto_shutdown && !device.schedules) return null;
+  const metered = device.energy === true || device.watts !== null;
+  if (!device.auto_shutdown && !device.schedules && !metered) return null;
   const auto = !online || seconds === null ? 'טרם נקרא' : seconds ? lengthText(Math.ceil(seconds / 60)) : 'ללא הגבלה';
   const schedules =
     !summary || summary.stale || !connected
@@ -154,6 +155,9 @@ function Facts({ device, connected, online, open }: Props & { online: boolean })
         : 'אין תזמון קרוב';
   return (
     <div className="facts">
+      {metered && (
+        <Fact icon="energy" label="צריכת חשמל" value="יממה ושבוע" disabled={false} press={() => open('energy')} />
+      )}
       {device.schedules && (
         <Fact
           icon="schedules"

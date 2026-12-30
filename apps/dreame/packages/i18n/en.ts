@@ -699,6 +699,8 @@ export const en: Record<keyof typeof he, string> = {
   mapImpassableThresholds: 'Impassable thresholds',
   mapRamps: 'Ramps',
   mapFurniture: 'Furniture',
+  hideFurniture: 'Hide furniture',
+  showFurniture: 'Show furniture',
   date: 'Date',
   completion: 'Outcome',
   complete: 'Completed',

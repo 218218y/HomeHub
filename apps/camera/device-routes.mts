@@ -235,7 +235,7 @@ export function createDeviceRoutes({
       plainRequest(call);
       if (req.method === 'GET') {
         const report = await settings.read(target, abort.signal);
-        json(canSwitchPower(target) ? report : { ...report, writable: [] });
+        json(canSwitchPower(target) ? report : { ...report, writable: [], surveillanceWindowWritable: undefined });
       } else if (req.method === 'POST') {
         const request = await input(req);
         if (request && typeof request === 'object' && Object.hasOwn(request, 'action')) {

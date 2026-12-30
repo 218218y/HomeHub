@@ -170,7 +170,7 @@ const policy = {
     headers: ['x-switcher-client'],
     read: [
       route('/|/dashboard\\.js|/style\\.css|' + file),
-      route('/api/(?:devices(?:/' + segment + '/(?:state|auto-shutdown|schedules))?|summary|events|history)'),
+      route('/api/(?:devices(?:/' + segment + '/(?:state|auto-shutdown|schedules|energy))?|summary|events|history)'),
     ],
     control: [
       route('/api/devices/' + segment + '/(?:power|schedules)', 'POST'),

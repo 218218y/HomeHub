@@ -351,6 +351,7 @@ const plug = {
   alias: '',
   room: 'מטבח',
   model: 'plug',
+  energy: true,
   favorite: 0,
   busy: false,
   online: true,
@@ -802,6 +803,17 @@ async function exerciseSwitcher(page, clients, actions) {
   await scheduleSwitcher(page, actions, agree);
 
   await openSwitcher(page, 'מכשירים');
+  const beforeReport = actions.length;
+  await page.getByRole('button', { name: /^צריכת חשמל/ }).click();
+  const energy = page.getByRole('dialog');
+  await energy.getByText('1.25 קוט״ש', { exact: true }).waitFor();
+  await energy.getByRole('button', { name: '7 ימים' }).click();
+  await energy.getByText('2.75 קוט״ש', { exact: true }).waitFor();
+  await energy.locator('summary').click();
+  assert.equal(await energy.locator('tbody tr').count(), 7);
+  assert.equal(await energy.getByText('אין נתונים', { exact: true }).count(), 6);
+  await button('סגירה').click();
+  assert.equal(actions.length, beforeReport);
   await button('הפעלה ל־15 דק׳').click();
   await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
   assert.deepEqual(actions.at(-1).body, { on: true, minutes: 15 });
@@ -909,6 +921,22 @@ test(
               return;
             }
             if (path === '/api/lighting/overview') return reachable ? json(lamp) : json({}, 503);
+            if (path.endsWith('/energy')) {
+              const week = url.searchParams.get('period') === 'week';
+              const interval = week ? 86400 : 3600;
+              const until = 1800000000;
+              const count = week ? 7 : 24;
+              return json({
+                until,
+                interval,
+                series: Array.from({ length: count }, (_, i) => ({
+                  at: until - (count - i) * interval,
+                  kwh: i === 0 ? (week ? 2.75 : 1.25) : null,
+                  seconds: i === 0 ? 3600 : 0,
+                  peak: i === 0 ? 2000 : null,
+                })),
+              });
+            }
             if (path.endsWith('/schedules'))
               return json({ items: [weeklySlot, oneTimeSlot], revision, read_at: Date.now() / 1000 });
             if (path.endsWith('/timer')) return json({ timers: [], verified: true });

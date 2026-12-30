@@ -447,14 +447,7 @@ test('optional map layers carry their own revision and reject malformed coordina
     overlayRevision: 'draw-v2',
     thresholds: [[1, 2, 3, 4]],
     impassableThresholds: [[5, 6, 7, 8]],
-    furniture: [
-      [
-        [0, 0],
-        [1, 0],
-        [1, 1],
-        [0, 1],
-      ],
-    ],
+    furnitureItems: [{ kind: 1, center: [12, 15], width: 2000, height: 1000, angle: 270 }],
     ramps: [{ bounds: [1, 2, 4, 5], angle: 90 }],
   };
   const result = d.decodeMap({ ...map, ...overlays });
@@ -462,13 +455,7 @@ test('optional map layers carry their own revision and reject malformed coordina
   rejects(d.decodeMap, [
     {
       ...map,
-      furniture: [
-        [
-          [0, 0],
-          [1, 0],
-          [1, 1],
-        ],
-      ],
+      furnitureItems: [{ kind: 6, center: [12, 15], width: 0, height: 1000, angle: 90 }],
     },
     { ...map, ramps: [{ bounds: [4, 2, 1, 5], angle: 90 }] },
     { ...map, thresholds: [[0, 0, Infinity, 1]] },

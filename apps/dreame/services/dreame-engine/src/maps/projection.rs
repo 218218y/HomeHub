@@ -1,6 +1,6 @@
 use super::{Floor, Floors, map_revision, overlay_revision};
 use dreame_map::grid::PixelClass;
-use dreame_map::model::{CarpetShape, Rect, WorldPose};
+use dreame_map::model::{CarpetShape, Furniture, Rect, WorldPose};
 use dreame_map::path::{Path, PathMode};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -27,6 +27,54 @@ pub fn listing(floors: &Floors) -> Vec<Value> {
         "id": floor.id.to_string(), "name": name(floor), "revision": map_revision(&floor.map),
         "overlayRevision": overlay_revision(&floor.map),
     })).collect()
+}
+
+// Saved floor dimensions already describe the footprint along the map axes.
+// The heading turns the drawing inside it, not the measured footprint again.
+fn furniture_pose(item: &Furniture) -> Option<Value> {
+    let (width, height) = (item.width * item.scale, item.height * item.scale);
+    let center = [item.center.x, item.center.y];
+    if width <= 0.
+        || height <= 0.
+        || ![width, height, center[0], center[1], item.angle]
+            .iter()
+            .all(|n| n.is_finite())
+    {
+        return None;
+    }
+    Some(json!({ "kind": item.kind, "center": center, "width": width,
+        "height": height, "angle": item.angle }))
+}
+
+#[test]
+fn saved_furniture_keeps_the_map_axes_and_heading_separate() {
+    use dreame_map::model::Point;
+    for (kind, width, height, angle) in [(6, 800., 1500., 90.), (1, 2000., 1000., 270.)] {
+        let mut item = Furniture {
+            id: 1,
+            kind,
+            segment: 1,
+            width,
+            height,
+            angle,
+            scale: 1.,
+            center: Point::new(-120., 30.),
+            edit_type: 0,
+            modified: 0,
+            stored: Default::default(),
+        };
+        assert_eq!(
+            furniture_pose(&item),
+            Some(json!({
+                "kind": kind, "center": [-120.,30.], "width":width, "height":height, "angle":angle
+            }))
+        );
+        item.width = 0.;
+        assert!(furniture_pose(&item).is_none());
+        item.width = width;
+        item.angle = f64::NAN;
+        assert!(furniture_pose(&item).is_none());
+    }
 }
 
 pub fn geometry(floor: Floor) -> Value {
@@ -121,11 +169,7 @@ pub fn geometry(floor: Floor) -> Value {
             (bounds.iter().all(|value| value.is_finite()) && bounds[0] < bounds[2] && bounds[1] < bounds[3])
                 .then(|| json!({ "bounds": bounds, "angle": ramp.angle }))
         }).collect::<Vec<_>>(),
-        "furniture": map.furniture.iter().filter_map(|item| {
-            let corners = item.corners();
-            corners.iter().all(|point| point.x.is_finite() && point.y.is_finite())
-                .then(|| corners.map(|point| [point.x, point.y]))
-        }).collect::<Vec<_>>(),
+        "furnitureItems": map.furniture.iter().filter_map(furniture_pose).collect::<Vec<_>>(),
         "dock": map.dock.map(pose), "savedRobot": map.robot.map(pose),
     })
 }

@@ -34,6 +34,14 @@ export const demoMaps: Record<string, MapData> & { main: MapData; upper: MapData
     bounds: [100, 8, 763, 578],
     gridSize: 5,
     shapes: [...shapes],
+    furnitureItems: [
+      { kind: 5, center: [137, 240], width: 33, height: 113, angle: 90 },
+      { kind: 4, center: [266, 274], width: 108, height: 34, angle: 0 },
+      { kind: 2, center: [634, 99], width: 112, height: 77, angle: 180 },
+      { kind: 6, center: [159, 515], width: 70, height: 48, angle: 0 },
+      { kind: 7, center: [713, 500], width: 52, height: 32, angle: 0 },
+      { kind: 3, center: [727, 249], width: 28, height: 39, angle: 0 },
+    ],
     rooms: [
       { id: 1, name: 'Living room', center: [277, 224], order: 1 },
       { id: 2, name: 'Kitchen', center: [544, 297], order: 2 },

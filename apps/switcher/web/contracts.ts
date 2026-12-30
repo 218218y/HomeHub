@@ -25,6 +25,7 @@ export type Device = {
   auth_required: boolean;
   state: string | null;
   watts: number | null;
+  energy?: boolean;
   remaining: string | null;
   reading_age: number | null;
   source: string | null;
@@ -76,6 +77,7 @@ const device = (x: unknown): x is Device =>
   bool(x.auth_required) &&
   nullable(x.state, str) &&
   nullable(x.watts, num) &&
+  (x.energy === undefined || bool(x.energy)) &&
   nullable(x.remaining, str) &&
   nullable(x.reading_age, num) &&
   nullable(x.source, str) &&

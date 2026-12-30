@@ -15,7 +15,7 @@ type CardActions = {
   power: (device: Device, on: boolean, minutes?: number) => void;
   refresh: (id: string) => void;
   favorite: (device: Device) => void;
-  open: (kind: 'timer' | 'auto' | 'schedules' | 'settings' | 'log', id: string) => void;
+  open: (kind: 'timer' | 'auto' | 'energy' | 'schedules' | 'settings' | 'log', id: string) => void;
 };
 
 /** The first screen: what works now in the house, and a card for each device. */

@@ -76,6 +76,18 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.control.observe(plug())
         self.uid = self.control.snapshot()["devices"][0]["id"]
 
+    async def test_meter_collects_broadcasts_for_the_right_device(self):
+        self.control.meter = type(self.control.meter)(self.store, 55)
+        with patch("energy.time.time", return_value=1000):
+            self.control.observe(plug())
+        with (
+            patch("energy.time.time", return_value=1030),
+            patch("control.time.monotonic", return_value=self.control.live[self.uid].seen + 30),
+        ):
+            self.control.observe(plug())
+        row = self.store.db.execute("SELECT SUM(seconds), SUM(watt_seconds) FROM energy_minutes").fetchone()
+        self.assertEqual(tuple(row), (30, 0))
+
     async def test_state_verification_after_ack_loss_without_repeating_write(self):
         calls = []
 
@@ -450,6 +462,11 @@ class ApiTests(unittest.TestCase):
                 self.assertNotIn("192.168.1.20", response.text)
                 self.assertNotIn("fake-id", response.text)
                 uid = response.json()["devices"][0]["id"]
+                energy_url = f"/api/devices/{uid}/energy"
+                self.assertEqual(len(client.get(energy_url).json()["series"]), 24)
+                self.assertEqual(len(client.get(energy_url + "?period=week").json()["series"]), 7)
+                self.assertEqual(client.get(energy_url + "?period=month").status_code, 422)
+                self.assertEqual(client.get("/api/devices/" + "0" * 24 + "/energy").status_code, 404)
                 route = f"/api/devices/{uid}/power"
                 self.assertEqual(client.get("/api/devices", headers={"Host": "example.com:38735"}).status_code, 403)
                 self.assertEqual(client.post(route, json={"on": True}).status_code, 403)
