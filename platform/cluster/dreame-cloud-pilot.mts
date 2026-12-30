@@ -128,7 +128,7 @@ export class DreameCloudPilot {
           http === 401 || http === 403 ? 'waitingForApproval' : http === 404 ? 'migrationRequired' : 'retrying';
       } finally {
         // With no simulated run to drive the fixture is read once a minute instead of every turn.
-        this.#next = performance.now() + (this.#state !== 'ready' ? 2500 : this.#quiet ? 60_000 : 0);
+        this.#next = performance.now() + (this.#state !== 'ready' ? 2500 : this.#quiet ? 300_000 : 0);
       }
     });
   }

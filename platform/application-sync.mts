@@ -16,8 +16,11 @@ export interface SyncTask {
   scope: Scope;
   /** What the application writes for this task. A change makes the task due at once. */
   files: readonly string[];
-  /** Answers false when work is left for another pass. */
-  read(folder: string, api: ControlPlane): Promise<unknown>;
+  /**
+   * Answers false when work is left for another pass. rank is how many computers of the home carry out
+   * something shared before this one tries: the home computer has 0, and each of the others waits a little.
+   */
+  read(folder: string, api: ControlPlane, rank: number): Promise<unknown>;
   /** The cloud's copy, if the application trusts it only for a few seconds after its readAt. */
   timed?: string;
   /** Whether the cloud must be read now even if nothing is known to have changed. */
@@ -41,6 +44,7 @@ export interface SyncServices {
   folder(id: ComponentId): string | null;
   /** Null without a fresh approval, and always in shadow mode. */
   api(): ControlPlane | null;
+  rank(): number;
 }
 
 /** How long the cloud may be unreachable before a failed read is worth reporting. */
@@ -99,7 +103,7 @@ export class ApplicationSync {
   #read(task: SyncTask, directory: string, api: ControlPlane) {
     this.#earliest.set(task.scope, performance.now() + (task.spacing ?? 0));
     return this.#services.gate.read(task.scope, async () => {
-      const complete = await task.read(directory, api);
+      const complete = await task.read(directory, api, this.#services.rank());
       this.#confirmed.set(task.scope, performance.now());
       return complete;
     });
@@ -113,10 +117,10 @@ export class ApplicationSync {
   }
 
   #confirm({ component, scope, timed = '' }: SyncTask, directory: string, api: ControlPlane) {
-    const { gate, incidents } = this.#services;
+    const { gate, incidents, rank } = this.#services;
     const renew = async () => {
       // Asked again under the application's lock: a change may have been announced meanwhile.
-      if (gate.current(scope) && (await confirmProjection(join(directory, timed), replicaScope(api))))
+      if (gate.current(scope) && (await confirmProjection(join(directory, timed), replicaScope(api), rank())))
         this.#confirmed.set(scope, performance.now());
     };
     return incidents.watch(component, 'confirm:' + scope, renew, syncPatience);

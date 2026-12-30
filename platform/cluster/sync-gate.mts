@@ -11,6 +11,7 @@ export const scopes = [
   'catalog',
   'climate',
   'lighting',
+  'climate-timers',
   'camera',
   'dreame-default',
   'dreame-cleaning',
@@ -35,6 +36,10 @@ export function parseHeads(value: unknown): Heads | null {
   }
   return heads as Heads;
 }
+
+// The heads are digests of the data itself, so while they are trusted a read without a change is only a
+// guard against a mistake here.
+const readSafety = 30 * 60_000;
 
 export class SyncGate {
   #heads: Heads | null = null;
@@ -109,7 +114,7 @@ export class SyncGate {
     if (before !== undefined && before !== fingerprint) this.touch(scope);
   }
 
-  due(scope: Scope, safety = 300_000) {
+  due(scope: Scope, safety = readSafety) {
     const now = performance.now();
     if (now < (this.#failures.get(scope)?.until ?? 0)) return false;
     if (this.#dirty.has(scope)) return true;

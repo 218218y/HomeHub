@@ -15,7 +15,7 @@ type Api = Pick<
   | 'finishHouseholdSchedule'
 >;
 
-export async function syncHouseholdSchedules(directory: string, adapter: Adapter, api: Api) {
+export async function syncHouseholdSchedules(directory: string, adapter: Adapter, api: Api, rank = 0) {
   const scope = replicaScope(api);
   const file = join(directory, 'household-schedules-cloud.json');
   const snapshot = jsonObject(await api.householdSchedules(adapter));
@@ -46,7 +46,7 @@ export async function syncHouseholdSchedules(directory: string, adapter: Adapter
   ) {
     throw new Error('Invalid household schedule projection');
   }
-  await write(file, { scope, revision: view.revision, items, processed, readAt: Date.now() });
+  await write(file, { scope, revision: view.revision, items, processed, rank, readAt: Date.now() });
   return complete;
 }
 

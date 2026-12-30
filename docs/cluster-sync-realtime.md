@@ -7,13 +7,14 @@ computers when something changed, and a computer reads only what changed.
 ## The parts
 
 - **Heads.** `homehub_sync_heads(home, protocol, node)` returns one short digest per scope:
-  `catalog`, `climate`, `lighting`, `camera`, `dreame-default`, `dreame-cleaning`, `dreame-alias`,
+  `catalog`, `climate`, `lighting`, `climate-timers`, `camera`, `dreame-default`, `dreame-cleaning`, `dreame-alias`,
   `dreame-shortcuts`, `aircare` and `dreame-run`. Digests are computed from the data (revisions,
   run state, readiness assignments), take no lock and are always correct. A head that differs from
-  the last one means "read that scope".
+  the last one means "read that scope". The same answer carries `rank`: how many computers of the home
+  carry out something shared before this one (see "Who acts first").
 - **Bell.** Row triggers call `realtime.send` on the private channel `home:<household id>` once per
-  transaction and scope. Heartbeats (`dreame_executor_readiness`, node presence) and lease renewals
-  never ring. A failing or absent Realtime service cannot block the write that caused the ring.
+  transaction and scope. Repeated reports of readiness, node presence and lease renewals never ring; a
+  computer that appears, leaves, returns or changes what it can do rings `dreame-run`. A failing or absent Realtime service cannot block the write that caused the ring.
   A policy on `realtime.messages` lets approved nodes (and aal2 owners) of that household listen,
   nobody else.
 - **Client.** `RealtimeBell` keeps one connection per computer (Phoenix protocol, heartbeat every
@@ -30,16 +31,44 @@ computers when something changed, and a computer reads only what changed.
 
 | Situation | Catalogue snapshot | Heads | Replicas |
 | --- | --- | --- | --- |
-| Bell healthy | about every 25 s (presence) or on a ring | every 60 s or on a ring | on a ring, a local change or every 5 min |
-| No bell (blocked WebSocket, Realtime down) | about every 25 s | every 4 s | on a changed head, a local change or every 5 min |
+| Bell healthy | every 5 min (presence) or on a ring | every 60 s or on a ring | on a ring, a local change or every 30 min |
+| No bell (blocked WebSocket, Realtime down) | every 5 min or on a changed head | every 4 s | on a changed head, a local change or every 30 min |
 | Old server without the heads call | every 2.5 s | never (retried after 10 min) | as before |
 
 An AirCare schedule fires in the first seconds of its minute, so that minute always reads the
-cloud. An idle Dreame executor keeps its presence heartbeat (every 5 s) but stops reading the run
-ledger until the `dreame-run` head moves; a computer with a run to drive polls as before. Who is
-ready is asked again every 30 s (sooner while nobody is), and whether the schema supports a protocol
-every 5 minutes. A computer whose Dreame engine is not ready reports "unavailable" once a minute: a
-missing readiness row means the same. The Dreame cloud-handoff fixture is read once a minute.
+cloud.
+
+**Dreame at rest.** There is no run, or a map is only held while the robot cleans by itself, which can
+take hours. A computer then asks its own engine every few seconds and tells the cloud that it is ready
+once a minute, or at once when something changed. That report stands for 90 seconds
+(`dreame_executor_readiness.observed_at` lies ahead of the clock). The ledger and the view of who is
+ready are read when the `dreame-run` head moves, and otherwise every 5 minutes. A computer that is
+closed reports "unavailable".
+
+**A run in play.** The start of a run, or the request to remove a held map, brings every report back to
+the present (`dreame_run_needs_presence`) and rings. Each computer reports again at once and then every
+3 s, and one that is silent for 10 seconds is passed over. A computer that lost its power up to 90
+seconds before a start can therefore still be chosen, and the start waits about ten seconds for the
+next one. The run's owner polls and renews its lease on every turn.
+
+Measured on 30.12.2026 before this change: one idle computer made about 1,550 requests an hour, and a
+map held for three and a half hours raised the whole home to 12,000. A test simulates ten minutes of an
+idle household and of a held map, and fails above 6 requests a minute for the Dreame part.
+
+## Who acts first
+
+The owner's order of computers for the robot (`dreame_executor_priority`) is the order for everything
+that the home's computers share. The first one is the home computer, which is always on. The order only
+says who tries first; every other computer covers for it after a pause:
+
+| Shared action | Pause for each computer that comes before |
+| --- | --- |
+| Climate, lighting and AirCare schedules | 3 s, inside the 12 s in which a start is allowed; one computer gets the permit |
+| End of an air conditioner's timer | 20 s; turning off twice is harmless, so no permit is needed |
+| Constant time after turning on | 15 s, after 5 s in which a time chosen by a person arrives |
+
+A computer acts on a shared timer only while its copy is confirmed. Without the cloud it waits 90
+seconds, counted also from the moment it woke, and then acts alone on what it knows.
 
 ## Data that must look fresh to an application
 
@@ -49,6 +78,7 @@ own limits, and past them they stop working, not only warn:
 | Consumer | Limit | Past the limit |
 | --- | --- | --- |
 | Climate and lighting shared schedules (`readAt`) | 15 s | the occurrence is cancelled and not retried |
+| Climate timers (`readAt`) | 15 s | the computer acts only after 90 s |
 | AirCare schedules (`readAt`) | 20 s | shown as waiting for sync |
 | Dreame run ledger view (`coordinationUpdatedAt`) | 16 s in the page, 15 s in the engine | "ledger not verified"; automatic map release waits |
 
@@ -80,6 +110,7 @@ background reconcile does not disconnect the Dreame run worker; maintenance does
 
 ## Verified
 
+`tests/cluster/dreame-presence.sql` and `tests/cluster/climate-timers.sql`,
 `tests/cluster/sync-heads.sql` (heads, ring once per scope and transaction, silence for
 heartbeats, failure isolation, authorization), `tests/cluster/realtime-bell.test.mjs` (a fake
 Phoenix server), `tests/cluster/sync-gate.test.mjs` and `tests/cluster/shadow-agent.test.mjs`.

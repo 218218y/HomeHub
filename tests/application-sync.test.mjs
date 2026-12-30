@@ -31,7 +31,7 @@ async function fixture(t, tasks, workers = []) {
   const sync = new ApplicationSync(
     tasks.map(task => ({ component: 'camera', scope: 'camera', files: ['edits.json'], ...task })),
     workers,
-    { gate, coordinator, incidents, folder: () => state.folder, api: () => state.api },
+    { gate, coordinator, incidents, folder: () => state.folder, api: () => state.api, rank: () => 1 },
   );
   const pass = async () => {
     for (const step of sync.steps()) await step.run();

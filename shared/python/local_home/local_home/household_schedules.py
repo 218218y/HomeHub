@@ -5,18 +5,29 @@ admission replies. Only a consumed cloud permit can authorize a shared run.
 """
 
 import asyncio
-import os
 from collections.abc import Callable, Iterable
-from copy import deepcopy
 from pathlib import Path
 from time import monotonic, time
 from uuid import UUID, uuid4
 
 from .contracts import Action, Json, ResolveAction, ScheduleController, ScheduleStore
 from .json_files import read_json, write_json
+from .shared_rows import merge_rows, rank, shared_home, trusted
+
+# Each computer lets the one before it claim an occurrence first. A start is only sent in its first
+# twelve seconds, so the last computer still has time to cover for the others.
+CLAIM_STEP = 3
 
 # Builds the saved form of a schedule from its fields and the devices it commands.
 type Normalize = Callable[[Json, list[str]], Json]
+
+
+def is_schedule(identity: str) -> bool:
+    try:
+        UUID(identity)
+    except ValueError:
+        return False
+    return True
 
 
 def schedule_source(store: ScheduleStore, identity: str) -> str:
@@ -42,18 +53,10 @@ class HouseholdSchedules:
         self.cloud = directory / "household-schedules-cloud.json"
         self.edits = directory / "household-schedules-edits.json"
         self.requests = directory / "household-schedule-requests"
-        self.cluster_state = os.getenv("HOMEHUB_CLUSTER_STATE")
 
     @property
     def enabled(self) -> bool:
-        if self.cloud.exists():
-            return True
-        if not self.cluster_state:
-            return False
-        return any(
-            (Path(self.cluster_state) / name).exists()
-            for name in ("cluster-replica.json", "cluster-enrollment.json", "cluster-shadow.json")
-        )
+        return shared_home(self.cloud)
 
     def definition(self, item: Json | None) -> Json | None:
         if item is None:
@@ -109,76 +112,27 @@ class HouseholdSchedules:
         projection = read_json(self.cloud, {})
         if not isinstance(projection.get("scope"), str):
             return
-        scope = projection["scope"]
-        current = projection["items"]
-        processed = projection["processed"]
-        changed = False
         with self.store.transaction():
             state = self.store.get("settings", "household_schedule_sync") or {}
-            if state.get("scope") not in (None, scope):
-                # Never publish a former home's definitions into a new home.
-                return
-            baseline = deepcopy(state.get("baseline", {}))
-            pending = deepcopy(state.get("pending", {}))
-            conflicts = deepcopy(state.get("conflicts", {}))
-            schedules = self.store.all("schedules")
-            for identity in sorted(set(schedules) | set(baseline) | set(current) | set(pending)):
-                try:
-                    UUID(identity)
-                except ValueError:
-                    continue
-                local = self.definition(schedules.get(identity))
-                previous = baseline.get(identity)
-                remote = current.get(identity, {"revision": 0, "value": None})
-                remote = {**remote, "value": self.current_value(remote["value"])}
-                edit = pending.get(identity)
-                receipt = processed.get(identity, {})
-                # Ignore a skip marker once its scheduled occurrence is in the past.
-                if previous and previous.get("skipUtc") and previous["skipUtc"] <= time():
-                    previous = {**previous, "skipUtc": None}
-                if local != previous and (identity in baseline or local is not None):
-                    if edit is None and local == remote["value"]:
-                        pass
-                    else:
-                        pending[identity] = edit = {
-                            "value": local,
-                            "editId": str(uuid4()),
-                            "baseRevision": edit["baseRevision"]
-                            if edit
-                            else state.get("revisions", {}).get(
-                                identity, remote["revision"] if previous is None else 0
-                            ),
-                            "priorEdit": edit["editId"] if edit else None,
-                            "editScope": scope,
-                        }
-                        conflicts.pop(identity, None)
-                if edit and receipt.get("editId") == edit["editId"]:
-                    if receipt.get("conflict"):
-                        conflicts[identity] = edit["value"]
-                    pending.pop(identity, None)
-                    edit = None
-                if not edit and remote["value"] != local:
-                    if remote["value"] is None:
-                        self.store.remove("schedules", identity)
-                    else:
-                        self.store.put("schedules", identity, self.record(remote["value"]))
-                    local = remote["value"]
-                    changed = True
-                baseline[identity] = local
-            revisions = {key: row["revision"] for key, row in current.items()}
-            next_state = {
-                "scope": scope,
-                "baseline": baseline,
-                "pending": pending,
-                "conflicts": conflicts,
-                "revisions": revisions,
+            local = {
+                identity: value
+                for identity, item in self.store.all("schedules").items()
+                if is_schedule(identity) and (value := self.definition(item)) is not None
             }
-            if state != next_state:
-                self.store.put("settings", "household_schedule_sync", next_state)
-                changed = True
-        if read_json(self.edits, {}) != pending:
-            write_json(self.edits, pending)
-        if changed:
+            # A skip marker is ignored once its scheduled occurrence is in the past.
+            merged = merge_rows(state, projection, local, is_schedule, self.current_value)
+            if merged is None:
+                return
+            for identity, value in merged.taken.items():
+                if value is None:
+                    self.store.remove("schedules", identity)
+                else:
+                    self.store.put("schedules", identity, self.record(value))
+            if state != merged.state:
+                self.store.put("settings", "household_schedule_sync", merged.state)
+        if read_json(self.edits, {}) != merged.state["pending"]:
+            write_json(self.edits, merged.state["pending"])
+        if merged.taken or state != merged.state:
             self.controller.changed()
 
     async def claim(
@@ -187,13 +141,12 @@ class HouseholdSchedules:
         """No permit (including a lost reply) means no physical dispatch."""
         if not self.controller.reachable(device):
             return None
+        turn = stamp + CLAIM_STEP * rank(read_json(self.cloud, {}))
+        if turn > time():
+            await asyncio.sleep(turn - time())
         projection = read_json(self.cloud, {})
         state = self.store.get("settings", "household_schedule_sync") or {}
-        if (
-            not projection.get("scope")
-            or state.get("scope") != projection["scope"]
-            or abs(time() * 1000 - projection.get("readAt", 0)) > 15000
-        ):
+        if not projection.get("scope") or state.get("scope") != projection["scope"] or not trusted(projection):
             return None
         for receipt, _, _ in relevant:
             identity = receipt["schedule"]

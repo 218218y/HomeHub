@@ -6,13 +6,12 @@ from pathlib import Path
 from time import time
 from unittest.mock import AsyncMock, patch
 
-from backend.controller import Controller
 from backend.scheduler import Scheduler
 from backend.store import Store
 from local_home.backup import backup_database
 from local_home.scheduler import ZONE
 from local_home.supervision import Worker
-from test_climate import DEVICE, rule, saved
+from test_climate import DEVICE, controller_of, rule, saved
 
 
 class Reliability(unittest.IsolatedAsyncioTestCase):
@@ -21,7 +20,7 @@ class Reliability(unittest.IsolatedAsyncioTestCase):
         self.path = Path(temporary) / "data.sqlite3"
         self.store = Store(self.path)
         self.addCleanup(self.store.db.close)
-        self.controller = Controller(self.store)
+        self.controller = controller_of(self.store)
         self.controller.command = AsyncMock(return_value="verified")
         self.engine = Scheduler(self.store, self.controller)
 
@@ -105,7 +104,7 @@ class Reliability(unittest.IsolatedAsyncioTestCase):
         fake.version = 2
         fake.read.return_value = {"Pow": 1, "Mod": 1, "SetTem": 23}
         self.controller.sessions[DEVICE] = fake
-        self.controller.command = Controller.command.__get__(self.controller)
+        del self.controller.command
         now = time()
         self.once("off", now - 1, {"power": 0})
         await self.tick(now)

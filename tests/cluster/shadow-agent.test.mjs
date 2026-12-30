@@ -302,6 +302,7 @@ const headsFixture = (overrides = {}) => ({
   catalog: '1',
   climate: '1:a',
   lighting: '0:b',
+  'climate-timers': 'j1',
   camera: 'c1',
   'dreame-default': 'd1',
   'dreame-cleaning': 'e1',

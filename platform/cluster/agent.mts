@@ -11,6 +11,7 @@ import type { ShadowRevisions } from './shadow-snapshot.mts';
 import type { DreameScope } from './dreame-sync.mts';
 import { localAuthorityHost } from './project-transport.mts';
 import { RealtimeBell, type Connect } from './realtime-bell.mts';
+import { isRevision } from './settings-replica.mts';
 import { isScope, parseHeads, SyncGate } from './sync-gate.mts';
 import { homeSettings } from '../home-settings.mts';
 
@@ -43,6 +44,9 @@ function errorStatus(error: unknown) {
   return error instanceof Error && 'status' in error ? error.status : null;
 }
 
+// The heads tell when the catalogue changed. Without a change it is read again only as a safety.
+const snapshotSafety = 300_000;
+
 export class ShadowAgent {
   #folder: string;
   #marker: string;
@@ -58,6 +62,7 @@ export class ShadowAgent {
   #failures = 0;
   #lastSync: string | null = null;
   #lastContact = -Infinity;
+  #lastSnapshot = -Infinity;
   #connectionIssue: 'timeout' | 'service' | 'transport' | null = null;
   #connectionPhase: 'auth' | 'catalogue' | null = null;
   #snapshot: Snapshot | null = null;
@@ -71,6 +76,7 @@ export class ShadowAgent {
   #wakeHeads = false;
   #heard = false;
   #headsFailures = 0;
+  #rank = 0;
   #wake: (() => void) | null = null;
   #connect: Connect | undefined;
 
@@ -112,6 +118,10 @@ export class ShadowAgent {
   }
   get gate() {
     return this.#gate;
+  }
+  /** How many computers of the home come before this one, in the order that the owner chose. */
+  get rank() {
+    return this.#rank;
   }
   get bell() {
     return this.#bell?.status() ?? null;
@@ -526,7 +536,7 @@ export class ShadowAgent {
         });
       if (update.snapshot) this.#snapshot = update.snapshot;
       this.#revisions = update.revisions;
-      this.#lastContact = performance.now();
+      this.#lastContact = this.#lastSnapshot = performance.now();
       this.#lastSync = new Date().toISOString();
       this.#state = 'synced';
       this.#ensureBell(settings);
@@ -563,7 +573,7 @@ export class ShadowAgent {
         (this.#failures
           ? Math.min(60000, 2500 * 2 ** Math.min(this.#failures, 5))
           : this.#gate.known
-            ? 25_000
+            ? snapshotSafety
             : 2_500) +
         Math.random() * 250;
       if (this.#state === 'signInRequired') this.#next = performance.now() + 30000;
@@ -584,6 +594,7 @@ export class ShadowAgent {
         return;
       }
       this.#headsFailures = 0;
+      this.#rank = isRevision(reply.rank) ? reply.rank : 0;
       this.#gate.setPace(10_000);
       const changed = this.#gate.observe(heads);
       this.#gate.setTrust(bell ? 150_000 : 15_000);
@@ -592,11 +603,15 @@ export class ShadowAgent {
         this.#wake?.();
       } else if (this.#state === 'synced') {
         this.#lastContact = performance.now();
+        this.#lastSync = new Date().toISOString();
         // Unchanged heads are the evidence that the last snapshot is current; it is re-read for
         // node presence and as a safety net, not to find changes.
-        if (this.#failures === 0) this.#next = Math.max(this.#next, performance.now() + 25_000);
+        if (this.#failures === 0) this.#next = Math.max(this.#next, this.#lastSnapshot + snapshotSafety);
       }
-    } catch {
+    } catch (error) {
+      // The snapshot tells a computer that was removed from the home, or that lost the cloud, what it is.
+      const status = errorStatus(error);
+      if (status === 401 || status === 403 || !this.#gate.known) this.#next = 0;
       // A failure says nothing about the data: the last heads stay valid for the time they were
       // trusted for, and the question is repeated with a growing pause. Reading everything instead
       // would answer a struggling project with its heaviest load.

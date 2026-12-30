@@ -2096,17 +2096,28 @@ test('the app hears within seconds that a robot that was busy is free again', as
   assert.equal(asked.length, settled, 'once, not on every turn');
 });
 
+// An executor that holds a map for a cleaning that the robot does by itself.
+async function heldMap(t) {
+  const run = await scenario(t, { mapHold: true, canRestore: true });
+  const controller = await run.makeNode('controller');
+  const executor = await run.makeNode('executor');
+  run.setExtendedExecutor(executor.node);
+  const id = randomUUID();
+  assert.equal(await controller.fromDashboard({ format: 4, shortcut: plan }, id, true), 'submitted');
+  await ticks(executor, 5);
+  assert.equal(executor.worker.status().run.mapHeld, true);
+  return { executor, cancel: () => controller.worker.command(controller.context, 'cancel', id) };
+}
+
 // Ten simulated minutes of supervisor turns, seen from the local app and from the cloud.
-async function idleHousehold(t, { minutes = 10, fail = () => false } = {}) {
-  const { makeNode } = await scenario(t);
-  const executor = await makeNode('executor');
+async function idleHousehold(t, { minutes = 10, fail = () => false, held = false } = {}) {
+  const executor = held ? (await heldMap(t)).executor : await (await scenario(t)).makeNode('executor');
   const { api, bridge } = executor.context;
   let now = 1_000_000;
   t.mock.method(performance, 'now', () => now);
   const gate = new SyncGate();
-  gate.setTrust(Infinity);
-  gate.observe(Object.fromEntries(scopes.map(scope => [scope, '1'])));
-  executor.context.quiet = () => gate.current('dreame-run', 60_000);
+  gate.setTrust(150_000);
+  executor.context.quiet = () => gate.current('dreame-run', 300_000);
   executor.context.readLedger = task => gate.read('dreame-run', task);
   let requests = 0;
   for (const [name, call] of Object.entries(api))
@@ -2125,7 +2136,14 @@ async function idleHousehold(t, { minutes = 10, fail = () => false } = {}) {
   };
   const settle = () => new Promise(resolve => setTimeout(resolve, 1));
   const started = now;
+  // The agent asks once a minute what changed, and nothing did.
+  let asked = -Infinity;
   while (now - started < minutes * 60_000) {
+    if (now - asked >= 60_000) {
+      asked = now;
+      requests++;
+      if (!fail(now, 'syncHeads')) gate.observe(Object.fromEntries(scopes.map(scope => [scope, '1'])));
+    }
     await executor.tick();
     await settle();
     now += 2500;
@@ -2138,8 +2156,46 @@ test("an idle household keeps the app's view fresh with few cloud requests", asy
   const { requests, unknown, longest } = await idleHousehold(t);
   assert.ok(longest <= 7500, `the view was once ${longest} ms old; the app gives up after 15 seconds`);
   assert.deepEqual(unknown, []);
-  // Four of these are heartbeats and reads of each minute; the rest are the five questions of a slow view.
-  assert.ok(requests / 10 <= 28, `${requests / 10} requests a minute`);
+  // Each minute one report and one question of what changed; the rest are the first reads and the safety.
+  assert.ok(requests / 10 <= 6, `${requests / 10} requests a minute`);
+});
+
+test('a map that is held for hours costs as little as an idle household', async t => {
+  const { requests, unknown, longest } = await idleHousehold(t, { held: true });
+  assert.ok(longest <= 7500, `the view was once ${longest} ms old`);
+  assert.deepEqual(unknown, []);
+  assert.ok(requests / 10 <= 6, `${requests / 10} requests a minute`);
+});
+
+test('a run in play is reported every few seconds, and a computer that is closed says so', async t => {
+  const { executor, cancel } = await heldMap(t);
+  // The map cannot be restored for now, so its removal stays in play.
+  executor.context.bridge.cleanup = async () => ({ state: 'conflict' });
+  const calls = [];
+  const original = executor.context.api.dreameHistoryRun;
+  executor.context.api.dreameHistoryRun = async (id, query) => {
+    calls.push(query.operation);
+    return original(id, query);
+  };
+  let now = performance.now() + 60_000;
+  t.mock.method(performance, 'now', () => now);
+  executor.context.quiet = () => true;
+  const reports = async seconds => {
+    calls.length = 0;
+    for (let turn = 0; turn < seconds; turn++) {
+      await executor.tick();
+      await new Promise(done => setTimeout(done, 1));
+      now += 1000;
+    }
+    return calls.filter(operation => operation === 'presence').length;
+  };
+  assert.equal(await reports(50), 1, 'a held map waits for nobody');
+  await cancel();
+  executor.context.quiet = () => false;
+  assert.ok((await reports(30)) >= 7, 'its removal needs a computer that is known to be there');
+  calls.length = 0;
+  await executor.worker.close();
+  assert.equal(calls.at(-1), 'unavailable');
 });
 
 test('one failed request never reaches the app as a lost ledger', async t => {
@@ -2161,7 +2217,7 @@ test('a real outage is reported, is not met with a storm of requests and ends by
     },
   });
   assert.ok(
-    unknown.length > 0 && unknown[0] >= from && unknown[0] < from + 90_000,
+    unknown.length > 0 && unknown[0] >= from && unknown[0] < from + 180_000,
     'the app learns that the ledger is unverified',
   );
   assert.ok(

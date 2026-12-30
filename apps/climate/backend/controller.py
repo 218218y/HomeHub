@@ -11,6 +11,7 @@ from local_home.contracts import Action, Guard, Json, Report, no_beat
 from . import lan
 from .models import validate_action
 from .store import Store
+from .timer_sync import TimerSync
 
 LOG = logging.getLogger(__name__)
 CLEAN_CONFIRM_DELAY = 3
@@ -18,11 +19,16 @@ CLEAN_CONFIRM_DELAY = 3
 # Later than that the run may be a new one, so the page tells that the timer did not end it.
 TIMER_PATIENCE = 60 * 60
 TIMER_RETRY = 20
+# In a shared home, a unit that was just turned on gets its constant time after a moment, so that a
+# time that was chosen for it on another computer arrives first.
+AUTO_OFF_PAUSE = 5
+AUTO_OFF_STEP = 15
 
 
 class Controller:
-    def __init__(self, store: Store) -> None:
+    def __init__(self, store: Store, timers: TimerSync) -> None:
         self.store = store
+        self.timers = timers
         self.current: dict[str, Json] = {}
         self.sessions: dict[str, lan.Session] = {}
         self.locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -30,6 +36,7 @@ class Controller:
         self.last_override: dict[str, float] = {}
         self.poll_after: dict[str, float] = {}
         self.timer_after: dict[str, float] = {}
+        self.timer_known: dict[str, float] = {}
         self.failures: defaultdict[str, int] = defaultdict(int)
         self.events: set[asyncio.Event] = set()
         self.io = asyncio.Semaphore(12)
@@ -47,6 +54,8 @@ class Controller:
         entry = self.store.get("devices", id)
         if not entry or entry.get("hidden"):
             return None
+        for kept in ("timer_canceled", "turned_on"):
+            entry.pop(kept, None)
         live = self.current.get(id, {})
         last: Json = entry.pop("last_state", {})
         state: Json = live["state"] if "state" in live else last
@@ -110,6 +119,7 @@ class Controller:
         return self.generations[id]
 
     async def read_locked(self, id: str, *, external: bool = True) -> Json:
+        started = monotonic()
         device = self.device(id)
         if not device:
             raise ValueError("המזגן אינו רשום")
@@ -130,11 +140,14 @@ class Controller:
             raise ValueError("המזגן אינו רשום")
         if state != saved.get("last_state") or last_seen - (saved.get("last_seen") or 0) >= 60:
             entry = {**saved, "last_seen": last_seen, "last_state": state}
-            if state["power"] != 1:
-                entry |= {"off_at": None, "timer_failed": False}
-            elif saved.get("auto_off") and saved.get("last_state", {}).get("power") == 0:
-                # Kept with the reading, so that a restart does not forget a unit that was just turned on.
-                entry["off_at"] = last_seen + saved["auto_off"] * 60
+            if state["power"] == 1:
+                decided = saved.get("off_at") is not None or saved.get("timer_canceled")
+                if saved.get("auto_off") and not decided and saved.get("last_state", {}).get("power") == 0:
+                    # Kept with the reading, so that a restart does not forget a unit that was just turned on.
+                    entry["turned_on"] = last_seen
+            elif started > self.timer_known.get(id, 0):
+                # Only a reading that began after the timer was known here tells that its run ended.
+                entry |= {"off_at": None, "timer_canceled": False, "timer_failed": False, "turned_on": None}
             with self.store.transaction():
                 self.store.put("devices", id, entry)
         previous_state = prior.get("state") or saved.get("last_state") or {}
@@ -201,10 +214,19 @@ class Controller:
             pass
         return attempt
 
-    def keep_timer(self, id: str, off_at: float | None, *, failed: bool = False) -> None:
+    def keep_timer(self, id: str, off_at: int | None, *, canceled: bool = False, failed: bool = False) -> None:
+        self.timer_known[id] = monotonic()
         with self.store.transaction():
             self.store.put(
-                "devices", id, {**(self.store.get("devices", id) or {}), "off_at": off_at, "timer_failed": failed}
+                "devices",
+                id,
+                {
+                    **(self.store.get("devices", id) or {}),
+                    "off_at": off_at,
+                    "timer_canceled": canceled,
+                    "timer_failed": failed,
+                    "turned_on": None,
+                },
             )
         self.changed()
 
@@ -223,35 +245,52 @@ class Controller:
                 if result in ("canceled", "unsupported", "offline"):
                     return result
         # After an unknown result the timer is kept too: a reading of a unit that stayed off removes it.
-        self.keep_timer(id, time() + minutes * 60 if minutes else None)
+        # A run whose timer was canceled keeps going, also on a unit that has a constant time.
+        constant = bool((self.store.get("devices", id) or {}).get("auto_off"))
+        self.keep_timer(id, round(time()) + minutes * 60 if minutes else None, canceled=not minutes and constant)
         return result
 
     async def timer_loop(self, beat: Callable[[], None] = no_beat) -> None:
         while True:
-            now, clock = time(), monotonic()
-            await asyncio.gather(
-                *(
-                    self.end_run(id, entry["off_at"])
-                    for id, entry in self.store.all("devices").items()
-                    if not entry.get("hidden")
-                    and (entry.get("off_at") or now + 1) <= now
-                    and self.timer_after.get(id, 0) <= clock
-                )
-            )
+            self.share_timers()
+            clock = monotonic()
+            ending = []
+            for id, entry in self.store.all("devices").items():
+                if entry.get("hidden"):
+                    continue
+                if (off_at := entry.get("off_at")) is not None:
+                    if self.timer_after.get(id, 0) <= clock and self.timers.turn(off_at):
+                        ending.append(self.end_run(id, off_at))
+                elif (turned_on := entry.get("turned_on")) is not None and self.auto_off_due(turned_on):
+                    # The constant time may have been removed meanwhile.
+                    minutes = entry.get("auto_off")
+                    self.keep_timer(id, round(turned_on) + minutes * 60 if minutes else None)
+            await asyncio.gather(*ending)
             beat()
             await asyncio.sleep(1)
 
-    async def end_run(self, id: str, off_at: float) -> None:
+    def share_timers(self) -> None:
+        for id in self.timers.reconcile():
+            if id:
+                self.timer_known[id] = monotonic()
+                self.timer_after.pop(id, None)
+            self.changed()
+
+    def auto_off_due(self, turned_on: float) -> bool:
+        return not self.timers.shared or self.timers.turn(turned_on + AUTO_OFF_PAUSE, AUTO_OFF_STEP)
+
+    async def end_run(self, id: str, off_at: int) -> None:
         """Turns off a unit whose time has come, unless it was turned off or its timer was changed meanwhile."""
 
         def due() -> bool:
             return (self.store.get("devices", id) or {}).get("off_at") == off_at
 
-        result = await self.command(id, {"power": 0}, due)
+        late = time() - off_at >= TIMER_PATIENCE
+        result = "offline" if late else await self.command(id, {"power": 0}, due)
         if result != "verified":
             if not due():
                 return
-            if time() - off_at < TIMER_PATIENCE:
+            if not late:
                 self.timer_after[id] = monotonic() + TIMER_RETRY
                 return
             LOG.warning("A timer did not turn off its unit")

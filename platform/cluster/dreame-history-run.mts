@@ -9,6 +9,7 @@ import { dreameRunFence } from './dreame-lan.mts';
 import { RunControls } from './dreame-run-controls.mts';
 import {
   awaitsLateEvidence,
+  atRest,
   finished,
   leaseExpired,
   needsCancelledStop,
@@ -259,17 +260,13 @@ export class DreameHistoryWorker {
       this.#view.forget();
       return;
     }
-    // Idle means the cloud says the ledger is unchanged and this computer has no run to drive.
-    const idle =
-      context.quiet?.() === true &&
-      !this.#store.pending &&
-      !this.#operator &&
-      (!this.#state.run || finished(this.#state.run));
+    // Idle means the cloud says the ledger is unchanged and nothing in it waits for a computer.
+    const settled = !this.#store.pending && !this.#operator && atRest(this.#state.run);
+    const idle = context.quiet?.() === true && settled;
     if (this.#wasIdle && !idle) this.#view.expire();
     this.#wasIdle = idle;
     // With no run to drive, an unreachable cloud is asked again at a growing interval. A run in play
     // is never slowed down, and a person's command is still served below.
-    const settled = !this.#store.pending && !this.#operator && (!this.#state.run || finished(this.#state.run));
     const waiting = settled && performance.now() < this.#retryAfter;
     if (typeof context.bridge.project === 'function' && !this.#view.work) this.#view.refresh(context, idle, waiting);
     this.#serviceManual(context);
@@ -299,6 +296,7 @@ export class DreameHistoryWorker {
         })
         .finally(() => {
           this.#heartbeat = null;
+          // The local engine is asked often, also at rest. The cloud hears of it only when it matters.
           this.#pulseAfter = performance.now() + (idle ? 5000 : 0);
         });
     }
@@ -483,5 +481,6 @@ export class DreameHistoryWorker {
       this.#remoteControl,
       this.#view.work,
     ]);
+    await this.#presence.leave();
   }
 }

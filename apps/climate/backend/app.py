@@ -28,6 +28,7 @@ from .routes import (
 from .schedule_service import Schedules
 from .services import Services
 from .store import Store
+from .timer_sync import TimerSync
 
 VERSION = "0.1.1"
 
@@ -42,7 +43,7 @@ def service_lifespan(data: Path, services: Services, *, preflight: bool) -> Life
         services.store = Store(data)
         workers.clear()
         try:
-            services.controller = Controller(services.store)
+            services.controller = Controller(services.store, TimerSync(data.parent, services.store))
             services.schedules = Schedules(services.store, services.controller)
             services.groups = Groups(services.store, services.controller)
             services.store.prune(time() - 90 * 86400)

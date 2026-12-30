@@ -87,7 +87,11 @@ const israel = new Intl.DateTimeFormat('en-US', {
   second: '2-digit',
   hourCycle: 'h23',
 });
-function due(value: Schedule, serverNow: number) {
+// A schedule is claimed in the first seconds of its minute. Each computer lets the ones before it try
+// first, and the last one still has time to cover for them.
+const claimWindow = 12;
+const claimStep = 3;
+function due(value: Schedule, serverNow: number, rank: number) {
   const time = Object.fromEntries(israel.formatToParts(serverNow).map(part => [part.type, part.value]));
   const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(time.weekday ?? '');
   return (
@@ -95,7 +99,8 @@ function due(value: Schedule, serverNow: number) {
     day >= 0 &&
     Boolean(value.days & (1 << day)) &&
     value.minute === Number(time.hour) * 60 + Number(time.minute) &&
-    Number(time.second) < 12
+    Number(time.second) >= claimStep * Math.min(rank, 2) &&
+    Number(time.second) < claimWindow
   );
 }
 
@@ -179,7 +184,7 @@ export async function aircareScheduleMinute(directory: string, now = Date.now())
   return false;
 }
 
-export async function syncAircareSchedules(directory: string, api: Api, local: Local) {
+export async function syncAircareSchedules(directory: string, api: Api, local: Local, rank = 0) {
   const file = join(directory, 'aircare-schedule-cloud.json');
   const scope = replicaScope(api);
   const richScope = scope + '|aircare-settings-v2';
@@ -232,7 +237,7 @@ export async function syncAircareSchedules(directory: string, api: Api, local: L
     : Object.fromEntries(Object.entries(items).filter(([, item]) => !item.value?.settings));
   await write(file, { scope, items: projected, processed, readAt: Date.now(), scheduleProtocol: 2 });
   const candidates = Object.entries(items).filter(
-    ([, item]) => item.value && due(item.value, (snapshot.serverNow as number) + performance.now() - receivedAt),
+    ([, item]) => item.value && due(item.value, (snapshot.serverNow as number) + performance.now() - receivedAt, rank),
   );
   if (!candidates.length) return complete;
   const localState = localView ?? jsonObject(await local.devices());

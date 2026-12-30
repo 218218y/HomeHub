@@ -28,6 +28,15 @@ export type RunAction =
 
 export const finished = (run: Pick<Run, 'state'>) => run.state === 'complete' || run.state === 'cancelled';
 
+/**
+ * Nothing moves by itself: there is no run, or its map is only held while the robot cleans on its own.
+ * A hold whose native shortcut was not admitted yet still has a deadline to keep.
+ */
+export const atRest = (run: Run | null) =>
+  !run ||
+  finished(run) ||
+  (run.mapHeld && run.state !== 'cancel_review' && !(run.shortcut && run.shortcut.admitted === null));
+
 const inReview = (run: Run) => run.state === 'review' || run.state === 'cancel_review';
 
 export const leaseExpired = (run: Run) => Date.parse(run.leaseUntil) <= Date.parse(run.serverNow);

@@ -39,7 +39,7 @@ begin
     perform test.actor(node_user::text);
     before := public.homehub_sync_heads(h,1,node);
     perform test.check(before->>'state' = 'approved' and (before->'heads') ?& array['catalog','climate','lighting','camera',
-        'dreame-default','dreame-cleaning','dreame-alias','dreame-shortcuts','aircare','dreame-run'], 'an approved node reads every head');
+        'dreame-default','dreame-cleaning','dreame-alias','dreame-shortcuts','climate-timers','aircare','dreame-run'], 'an approved node reads every head');
     perform test.check(public.homehub_sync_heads(h,1,node) = before, 'unchanged data gives identical heads');
     reset role;
     delete from realtime.sent;
@@ -82,8 +82,14 @@ begin
     delete from realtime.sent;
     insert into homehub_private.dreame_executor_readiness(home_id,device_id,node_id,generation,observed_at)
       values (h,device,node,'g',clock_timestamp());
-    update homehub_private.dreame_executor_readiness set observed_at = clock_timestamp() where home_id = h;
+    perform test.check((select count(*) from realtime.sent) = 1, 'a computer that becomes ready rings');
+    delete from realtime.sent;
+    perform test.rearm(h,'dreame-run');
+    update homehub_private.dreame_executor_readiness set observed_at = clock_timestamp() + interval '80 seconds' where home_id = h;
     perform test.check((select count(*) from realtime.sent) = 0, 'executor heartbeats never ring');
+    update homehub_private.dreame_executor_readiness set generation = 'h' where home_id = h;
+    perform test.check((select count(*) from realtime.sent) = 1, 'a new engine rings');
+    perform test.rearm(h,'dreame-run');
 
     -- A failing broadcast must not block the change that caused it.
     create or replace function realtime.send(payload jsonb, event text, topic text, private boolean default true) returns void

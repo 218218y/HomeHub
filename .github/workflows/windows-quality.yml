@@ -101,6 +101,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/camera-presentation.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-default-device.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-cleaning-defaults.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/cluster/climate-timers.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/household-schedules.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-alias.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/aircare-schedules.sql
@@ -118,6 +119,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-control-intents.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-stage-observation.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-map-hold.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-presence.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/sync-heads.sql
           python3 tests/cluster/dispatch_race.py | tee "$RUNNER_TEMP/homehub-cluster-database.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

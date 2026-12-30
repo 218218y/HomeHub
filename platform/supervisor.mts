@@ -201,8 +201,8 @@ function historyContext() {
       access.localDevice,
       access.scope.floor,
     ),
-    // The run ledger is read again at least once a minute even when its cloud head has not moved.
-    quiet: () => agent.gate.current('dreame-run', 60_000),
+    // The run ledger is read again now and then even when its cloud head has not moved.
+    quiet: () => agent.gate.current('dreame-run', 300_000),
     readLedger: <T,>(task: () => Promise<T>) => agent.gate.read('dreame-run', task),
   };
 }
@@ -786,6 +786,7 @@ const applicationSync = new ApplicationSync(
       return group && alive(group.app) ? group.dataDir : null;
     },
     api: () => (agent.shadow ? null : agent.replicaApi()),
+    rank: () => agent.rank,
   },
 );
 const turn = new SupervisorTurn(

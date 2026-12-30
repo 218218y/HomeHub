@@ -149,6 +149,19 @@ export class ControlPlane {
     return this.#rpc('dreame_cleaning_defaults_read', {}, true, 65536);
   }
 
+  climateTimers() {
+    return this.#rpc('climate_timers_read', {}, true, 128 * 1024);
+  }
+
+  changeClimateTimer(key: string, value: unknown, expected: number, mutation: string, previous: string | null) {
+    return this.#rpc(
+      'climate_timers_mutate',
+      { p_key: key, p_value: value, p_expected: expected, p_mutation: mutation, p_previous: previous },
+      true,
+      1024,
+    );
+  }
+
   householdSchedules(adapter: 'climate' | 'lighting') {
     return this.#rpc('household_schedule_read', { p_adapter: adapter }, true, 512 * 1024);
   }

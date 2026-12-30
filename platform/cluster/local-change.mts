@@ -33,11 +33,11 @@ export async function localFingerprint(directory: string, names: readonly string
 // is renewed here without a request. The caller must hold the component and must already have the
 // proof; without it the stamp ages and the applications stop trusting the copy, as they should.
 export const confirmEvery = 5_000;
-export async function confirmProjection(file: string, scope: string, now = Date.now()) {
+export async function confirmProjection(file: string, scope: string, rank = 0, now = Date.now()) {
   const saved = await optional(file, undefined);
   if (saved === undefined) return false;
   const projection = jsonObject(saved);
   if (projection.scope !== scope || typeof projection.readAt !== 'number') return false;
-  await write(file, { ...projection, readAt: now });
+  await write(file, { ...projection, rank, readAt: now });
   return true;
 }

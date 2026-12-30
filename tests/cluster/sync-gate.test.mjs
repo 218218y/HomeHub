@@ -85,10 +85,10 @@ test('a proven copy keeps a fresh stamp without a request, and only its own home
   assert.equal(await confirmProjection(file, 'home'), false, 'nothing was synchronized yet');
   const saved = { scope: 'home', revision: 4, items: { a: 1 }, processed: { b: 2 }, readAt: 1000 };
   await fs.writeFile(file, JSON.stringify(saved));
-  assert.equal(await confirmProjection(file, 'another home', 9000), false);
+  assert.equal(await confirmProjection(file, 'another home', 0, 9000), false);
   assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), saved);
-  assert.equal(await confirmProjection(file, 'home', 9000), true);
-  assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), { ...saved, readAt: 9000 });
+  assert.equal(await confirmProjection(file, 'home', 1, 9000), true);
+  assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), { ...saved, rank: 1, readAt: 9000 });
 });
 
 test('a repeated bell costs one read, and a computer that slept proves nothing until it asks again', async t => {
@@ -129,12 +129,8 @@ test('every application freshness limit leaves room for at least two refreshes a
     return Number(found[1].replaceAll('_', ''));
   };
   const turn = 2500;
-  for (const [refresh, path, pattern] of [
-    [
-      confirmEvery,
-      'shared/python/local_home/local_home/household_schedules.py',
-      /projection\.get\("readAt", 0\)\) > (\d+)/,
-    ],
+  for (const [refresh, path, pattern, unit = 1] of [
+    [confirmEvery, 'shared/python/local_home/local_home/shared_rows.py', /TRUSTED = (\d+)\n/, 1000],
     [confirmEvery, 'apps/aircare/schedules.py', /cloud\.get\("readAt", 0\)\) < (\d+)/],
     [
       viewRepeat,
@@ -152,7 +148,7 @@ test('every application freshness limit leaves room for at least two refreshes a
       /timestamp\(\)\.abs_diff\(at\) < ([\d_]+)/,
     ],
   ])
-    assert.ok((await limit(path, pattern)) >= 2 * (refresh + turn), path);
+    assert.ok((await limit(path, pattern)) * unit >= 2 * (refresh + turn), path);
 });
 
 test('a changed head, a ring and a local change each make only their own scope due', () => {

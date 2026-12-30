@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import tempfile
 import unittest
 from datetime import UTC, datetime
@@ -14,10 +15,15 @@ from backend.controller import Controller
 from backend.ewpe import protocol
 from backend.models import Schedule
 from backend.store import Store
+from backend.timer_sync import TimerSync
 
 DEVICE = "123456789abc"
 ORIGIN = "http://127.0.0.1:38733"
 HEADERS = {"Origin": ORIGIN, "X-Climate-Client": "web"}
+
+
+def controller_of(store, directory=Path("a home that shares nothing")):
+    return Controller(store, TimerSync(directory, store))
 
 
 def rule(**overrides):
@@ -86,7 +92,7 @@ class CommandResultTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as folder:
             store = Store(Path(folder) / "store.db")
             try:
-                controller = Controller(store)
+                controller = controller_of(store)
                 with (
                     patch.object(Controller, "command", new=AsyncMock(side_effect=ValueError("after the write"))),
                     self.assertLogs("backend.controller", "ERROR"),
@@ -103,7 +109,7 @@ class CommandResultTests(unittest.IsolatedAsyncioTestCase):
             store = Store(Path(folder) / "store.db")
             try:
                 with self.assertRaises(ValueError):
-                    await Controller(store).manual(DEVICE, {"power": 7})
+                    await controller_of(store).manual(DEVICE, {"power": 7})
                 self.assertEqual(store.receipts(), [])
             finally:
                 store.db.close()
@@ -114,7 +120,7 @@ class AddressChangeTests(unittest.IsolatedAsyncioTestCase):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.store = Store(Path(directory) / "store.db")
         self.addCleanup(self.store.db.close)
-        self.controller = Controller(self.store)
+        self.controller = controller_of(self.store)
         self.entry = {
             "name": "סלון",
             "area": "קומה א",
@@ -173,7 +179,7 @@ class Execution(unittest.IsolatedAsyncioTestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name) / "db.sqlite"
         self.store = Store(self.path)
-        self.controller = Controller(self.store)
+        self.controller = controller_of(self.store)
         self.engine = scheduler.Scheduler(self.store, self.controller)
         self.command = AsyncMock(return_value="verified")
         self.controller.command = self.command
@@ -227,10 +233,10 @@ class Execution(unittest.IsolatedAsyncioTestCase):
         fake.version = 2
         fake.read.side_effect = [{"Pow": 0, "SetTem": 25, "Mod": 1}, {"Pow": 1, "SetTem": 23, "Mod": 1}]
         with patch.object(lan.Session, "connect", return_value=fake):
-            result = await Controller(self.store).command(DEVICE, {"power": 1, "temperature": 23})
+            result = await controller_of(self.store).command(DEVICE, {"power": 1, "temperature": 23})
         self.assertEqual(result, "verified")
         fake.write.assert_awaited_once_with({"Pow": 1, "SetTem": 23})
-        cached = Controller(self.store).device(DEVICE)
+        cached = controller_of(self.store).device(DEVICE)
         self.assertFalse(cached["online"])
         self.assertEqual(cached["state"]["temperature"], 23)
 
@@ -247,7 +253,7 @@ class Execution(unittest.IsolatedAsyncioTestCase):
                     patch.object(lan.Session, "connect", return_value=fake),
                     patch("backend.controller.CLEAN_CONFIRM_DELAY", 0),
                 ):
-                    controller = Controller(self.store)
+                    controller = controller_of(self.store)
                     result = await controller.command(DEVICE, {"clean": 1})
                 self.assertEqual(result, expected)
                 self.assertEqual(controller.device(DEVICE)["state"]["clean"], settled)
@@ -273,6 +279,15 @@ class FakeUnit:
             self.fields.update(desired)
 
 
+async def timer_turn(controller):
+    """One turn of the loop that carries out the timers."""
+    with (
+        patch("backend.controller.asyncio.sleep", side_effect=asyncio.CancelledError),
+        contextlib.suppress(asyncio.CancelledError),
+    ):
+        await controller.timer_loop()
+
+
 class UnitTimerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
@@ -280,7 +295,7 @@ class UnitTimerTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.store.db.close)
         self.unit = FakeUnit()
         self.enterContext(patch.object(lan.Session, "connect", AsyncMock(side_effect=lambda *_: self.unit)))
-        self.controller = Controller(self.store)
+        self.controller = controller_of(self.store)
         self.save({"name": "סלון", "area": "", "favorite": False, "ip": "192.168.1.20", "version": 2, "firmware": ""})
 
     def save(self, patch):
@@ -306,7 +321,7 @@ class UnitTimerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.minutes_left(), 45)
         self.assertEqual(self.store.receipts()[0]["action"], {"timer": 45})
         # A restart does not forget it.
-        self.controller = Controller(self.store)
+        self.controller = controller_of(self.store)
         self.save({"off_at": time() - 1})
         await self.controller.end_run(DEVICE, self.off_at())
         self.assertEqual(self.unit.fields["Pow"], 0)
@@ -318,24 +333,13 @@ class UnitTimerTests(unittest.IsolatedAsyncioTestCase):
         self.unit.fields["Pow"] = 1
         self.assertEqual(await self.controller.set_timer(DEVICE, 30), "verified")
         with patch.object(self.controller, "end_run", AsyncMock()) as end:
-
-            async def turns(count):
-                left = iter(range(count))
-
-                async def pause(_):
-                    if next(left, None) is None:
-                        raise asyncio.CancelledError
-
-                with patch("backend.controller.asyncio.sleep", pause), self.assertRaises(asyncio.CancelledError):
-                    await self.controller.timer_loop()
-
-            await turns(2)
+            await timer_turn(self.controller)
             end.assert_not_awaited()
             self.save({"off_at": time() - 1})
-            await turns(0)
+            await timer_turn(self.controller)
             end.assert_awaited_once()
             self.save({"hidden": True})
-            await turns(0)
+            await timer_turn(self.controller)
             end.assert_awaited_once()
 
     async def test_a_canceled_timer_leaves_its_unit_on(self):
@@ -366,10 +370,12 @@ class UnitTimerTests(unittest.IsolatedAsyncioTestCase):
         await self.seen()
         self.assertIsNone(self.off_at())
         await self.seen(Pow=1)
+        await timer_turn(self.controller)
         self.assertEqual(self.minutes_left(), 60)
         # Whoever cancels it or chooses another time is not overruled by a later reading.
         await self.controller.set_timer(DEVICE, 0)
         await self.seen(SetTem=22)
+        await timer_turn(self.controller)
         self.assertIsNone(self.off_at())
         await self.controller.set_timer(DEVICE, 20)
         await self.seen(SetTem=23)
@@ -377,6 +383,7 @@ class UnitTimerTests(unittest.IsolatedAsyncioTestCase):
         # The next run starts again with the kept time, also from the page itself.
         await self.seen(Pow=0)
         await self.controller.command(DEVICE, {"power": 1})
+        await timer_turn(self.controller)
         self.assertEqual(self.minutes_left(), 60)
 
     async def test_a_refused_turn_off_is_tried_again_and_told_after_an_hour(self):

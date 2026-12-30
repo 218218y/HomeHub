@@ -11,6 +11,9 @@ type View = Parameters<Context['bridge']['project']>;
 // inside that time, and one failed request is not reported as a lost ledger before it.
 export const viewRepeat = 4_000;
 const viewGrace = 12_000;
+// The cloud announces a change of the run or of the computers that are ready. Without one it is asked
+// again only as a safety.
+const viewSafety = 300_000;
 
 // The name is presentation only: a plan that cannot be opened here must not hide the run.
 function program(context: Context, run: Run) {
@@ -101,8 +104,8 @@ export class RunView {
         ready => {
           // A computer that has just dropped out is looked for again soon, then less and less often.
           this.#viewPause = ready
-            ? 30_000
-            : Math.min(30_000, this.#viewPause < 30_000 && this.#viewPause ? this.#viewPause * 2 : 5_000);
+            ? viewSafety
+            : Math.min(viewSafety, this.#viewPause && this.#viewPause < viewSafety ? this.#viewPause * 2 : 5_000);
           this.#viewAfter = performance.now() + this.#viewPause;
         },
         async () => {

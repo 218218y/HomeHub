@@ -5,11 +5,17 @@ import { grantStage } from './dreame-run-state.mts';
 import type { RunState } from './dreame-run-state.mts';
 import type { RunView } from './dreame-run-view.mts';
 
+// While a run is in play the cloud counts a computer as ready for ten seconds after its report. At rest
+// a report stands for a minute and a half, and the start of a run asks every computer to report again.
+const reportEvery = { inPlay: 3_000, atRest: 60_000 };
+type Report = { context: Context; engine: string; event: string | undefined; at: number };
+
 /** Tells the cloud what this computer's engine can do, and renews the lease of the run it owns. */
 export class RunPresence {
   readonly #state: RunState;
   readonly #view: RunView;
   #unavailable: { engine: string; at: number } | null = null;
+  #reported: Report | null = null;
 
   constructor(state: RunState, view: RunView) {
     this.#state = state;
@@ -22,10 +28,11 @@ export class RunPresence {
     if (!isUuid(engine)) throw new Error('Dreame recovery bridge is unavailable');
     if (status.ready !== true) {
       this.#state.health = null;
+      this.#reported = null;
       // Reporting "unavailable" deletes this computer's readiness row, and a missing row already
-      // means unavailable, so repeating it every few seconds changes nothing.
+      // means unavailable, so repeating it changes nothing.
       const known = this.#unavailable;
-      if (known && known.engine === engine && performance.now() - known.at < 60_000) return;
+      if (known && known.engine === engine && performance.now() - known.at < 300_000) return;
       await this.#state.rpc(context, { operation: 'unavailable', generation: engine });
       this.#unavailable = { engine, at: performance.now() };
       return;
@@ -41,7 +48,7 @@ export class RunPresence {
       status.regularAreaProtocol === 1;
     const mapHold = complete && status.stopDispatch === 2;
     const event = mapHold ? 'area-plan-v1' : complete ? 'regular-plan-v1' : undefined;
-    await this.#state.rpc(context, { operation: 'presence', generation: engine, ...(event ? { event } : {}) });
+    await this.#report(context, engine, event, idle ? reportEvery.atRest : reportEvery.inPlay);
     // The app here was last told that no computer is ready, and would otherwise hear of the change
     // only at the next slow read, up to half a minute after the robot became free.
     if (returned) this.#view.outdated();
@@ -92,5 +99,22 @@ export class RunPresence {
       this.#state.run?.state === run.state
     )
       await grantStage(this.#state, context, renewed, active.link, started);
+  }
+
+  async #report(context: Context, engine: string, event: string | undefined, every: number) {
+    const last = this.#reported;
+    const now = performance.now();
+    if (last && last.engine === engine && last.event === event && now - last.at < every) return;
+    this.#reported = null;
+    await this.#state.rpc(context, { operation: 'presence', generation: engine, ...(event ? { event } : {}) });
+    this.#reported = { context, engine, event, at: now };
+  }
+
+  /** The others need not wait for the last report of a computer that is being closed. */
+  async leave() {
+    const last = this.#reported;
+    this.#reported = null;
+    if (last)
+      await this.#state.rpc(last.context, { operation: 'unavailable', generation: last.engine }).catch(() => {});
   }
 }
