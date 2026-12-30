@@ -76,11 +76,12 @@ pub(super) fn update_freshness(live: &mut Live) {
         && live.snapshot["cleaningJob"] == true
         && live.snapshot["cleaningProgress"].is_null()
     {
-        // Nothing of the floor is drawn while the next stage waits for its pads to be washed.
-        json!(
-            live.covered
-                .or_else(|| live.telemetry.nothing_cleaned_yet().then_some(0))
-        )
+        // While the next stage waits for its pads to be washed, the map shows the stage before it.
+        if live.telemetry.nothing_cleaned_yet() {
+            json!(0)
+        } else {
+            json!(live.covered)
+        }
     } else {
         Value::Null
     };
@@ -350,6 +351,23 @@ mod tests {
         live.snapshot["cleaningJob"] = json!(false);
         update_freshness(&mut live);
         assert!(live.snapshot["cleaningEstimate"].is_null());
+        let state_id = dreame_cloud::PropId::new(2, 1);
+        // The next task washes its pads. The map is still that of the task before it.
+        for (task, state) in [
+            (TaskStatus::Completed.code(), 6),
+            (TaskStatus::SegmentCleaning.code(), 9),
+        ] {
+            let mut report = Status::default();
+            report.update(telemetry::TASK, &RawValue::Int(task));
+            report.update(state_id, &RawValue::Int(state));
+            let changed = [telemetry::TASK, state_id];
+            live.telemetry
+                .merge(&report, Instant::now(), Some(&changed));
+        }
+        live.snapshot["cleaningJob"] = json!(true);
+        live.covered = Some(57);
+        update_freshness(&mut live);
+        assert_eq!(live.snapshot["cleaningEstimate"], 0);
     }
 
     #[test]

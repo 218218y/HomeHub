@@ -4,6 +4,7 @@ use dreame_map::Frame;
 use dreame_map::header::{FrameType, Pose};
 use dreame_map::merge::{MapState, PushOutcome};
 use dreame_map::model::WorldPose;
+use dreame_map::path::Path;
 use serde_json::{Value, json};
 
 /// An omitted charger in a delta is distinct from a report of no charger.
@@ -33,6 +34,8 @@ pub(crate) fn dock_pose(frame: &Frame) -> Option<Option<WorldPose>> {
 
 pub struct LiveMap {
     merged: MapState,
+    /// What the task before this one drew.
+    finished: Path,
     needs_full_frame: bool,
     rooms: Vec<u32>,
     zones: Vec<[f64; 4]>,
@@ -42,9 +45,24 @@ impl LiveMap {
     pub fn new(version: u8) -> Self {
         Self {
             merged: MapState::new(version),
+            finished: Path::default(),
             needs_full_frame: true,
             rooms: Vec::new(),
             zones: Vec::new(),
+        }
+    }
+
+    /// Forgets the frames, to read them anew. The task goes on.
+    pub fn forget(&mut self, version: u8) {
+        let finished = std::mem::take(&mut self.finished);
+        *self = Self::new(version);
+        self.finished = finished;
+    }
+
+    /// Another task begins, and what is drawn so far is not its own.
+    pub fn next_task(&mut self) {
+        if !self.merged.path().is_empty() {
+            self.finished = self.merged.path().clone();
         }
     }
 
@@ -144,13 +162,18 @@ impl LiveMap {
 
     /// Percent of the floor of the running task that the drawn path covers. `None`: nothing is drawn, or the
     /// frame does not say what the task cleans.
-    pub fn covered(&self, floor: &RoomFloor, scope: Option<&str>) -> Option<u8> {
+    pub fn covered(
+        &self,
+        floor: &RoomFloor,
+        scope: Option<&str>,
+        activity: Option<&str>,
+    ) -> Option<u8> {
         let task = match scope {
             Some("all") => Cleaned::WholeHome,
             Some("zone") => Cleaned::Zones(&self.zones),
             _ => Cleaned::Rooms(&self.rooms),
         };
-        floor.covered(self.merged.path(), &task)
+        floor.covered(self.merged.path(), &self.finished, &task, activity)
     }
 
     pub fn view(&self, floor: i64) -> Option<Value> {

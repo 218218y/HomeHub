@@ -38,6 +38,8 @@ pub struct Telemetry {
     second_stage: bool,
     /// The present task began here, and nothing that was cleaned in it was reported yet.
     task_begun: bool,
+    /// How many tasks began here.
+    tasks: u64,
     drying: drying::DryingCycle,
     /// The stages of the shortcut that is running.
     shortcut: ShortcutStages,
@@ -237,6 +239,11 @@ impl Telemetry {
         self.reported_progress()
     }
 
+    /// Another number is another task, also when its beginning fell between two readings.
+    pub fn task_number(&self) -> u64 {
+        self.tasks
+    }
+
     /// The next stage of a program begins in the station, long before the robot has something to report of it.
     pub fn nothing_cleaned_yet(&self) -> bool {
         self.task_begun
@@ -396,6 +403,7 @@ impl Telemetry {
             self.vacuum_finished = None;
         }
         self.task_begun = !ended;
+        self.tasks += u64::from(!ended);
         self.activity = None;
         self.activity_changed = None;
         self.forget_progress();
@@ -970,7 +978,9 @@ mod tests {
             telemetry.cleaning_task(Some("sweep")),
             json!({"program":"sweepThenMop","activity":null,"stage":1,"stages":2,"stageDone":true})
         );
+        let vacuum = telemetry.task_number();
         report(&mut telemetry, now, &[(MINUTES, 0), (TASK, 1)]);
+        assert_ne!(telemetry.task_number(), vacuum);
         assert!(telemetry.nothing_cleaned_yet());
         report(&mut telemetry, now, &[(STATE, 9)]);
         assert!(telemetry.nothing_cleaned_yet(), "the pads are washed first");

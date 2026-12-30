@@ -2,7 +2,7 @@
 use super::projection::{coordinates, newest_mode};
 use dreame_map::Map;
 use dreame_map::grid::GridTransform;
-use dreame_map::path::Path;
+use dreame_map::path::{Path, PathMode, PathPoint};
 
 /// Half the width of the robot. Neighbouring lanes are closer to one another than its whole width.
 const REACH_MM: f64 = 175.0;
@@ -47,10 +47,26 @@ impl RoomFloor {
         Self { grid, rooms }
     }
 
-    /// Percent of the floor that the newest activity of the robot has covered. An estimate: it does not
-    /// know how often the robot cleans the same floor.
-    pub fn covered(&self, trace: &Path, task: &Cleaned<'_>) -> Option<u8> {
-        let mode = newest_mode(trace)?;
+    /// Percent of the floor that the running task has covered. An estimate: it does not know how often the
+    /// robot cleans the same floor. `None`: nothing is drawn at all.
+    ///
+    /// The map goes on showing what the task before this one cleaned until the robot draws something new.
+    /// `finished` is the path of that task, and `activity` is what the robot does in this one, where known.
+    pub fn covered(
+        &self,
+        trace: &Path,
+        finished: &Path,
+        task: &Cleaned<'_>,
+        activity: Option<&str>,
+    ) -> Option<u8> {
+        let newest = newest_mode(trace)?;
+        let own = match trace.points.strip_prefix(finished.points.as_slice()) {
+            Some(own) => Path {
+                points: own.to_vec(),
+            },
+            None => trace.clone(),
+        };
+        let strokes = strokes_of(&own, activity, newest);
         let mut left: Vec<bool> = self
             .rooms
             .iter()
@@ -70,8 +86,7 @@ impl RoomFloor {
         if all == 0 {
             return None;
         }
-        let strokes = trace.strokes();
-        for stroke in strokes.iter().filter(|stroke| stroke[0].mode == mode) {
+        for stroke in strokes {
             for (from, to) in stroke.iter().zip(&stroke[1..]) {
                 self.drive(
                     (from.x as f64, from.y as f64),
@@ -109,12 +124,32 @@ impl RoomFloor {
     }
 }
 
+/// The strokes that belong to an activity. Unknown: those of the newest kind.
+fn strokes_of<'a>(
+    path: &'a Path,
+    activity: Option<&str>,
+    newest: PathMode,
+) -> Vec<&'a [PathPoint]> {
+    let strokes = path.strokes().into_iter();
+    let kind = |stroke: &&[PathPoint]| stroke[0].mode;
+    match activity {
+        Some("sweep") => strokes.filter(|s| kind(s) != PathMode::Mop).collect(),
+        Some("mop") => strokes.filter(|s| kind(s) != PathMode::Sweep).collect(),
+        // On a carpet it only vacuums, also in the middle of doing both.
+        Some("both") => strokes
+            .skip_while(|s| kind(s) != PathMode::SweepAndMop)
+            .collect(),
+        _ => strokes.filter(|s| kind(s) == newest).collect(),
+    }
+}
+
 fn inside([x0, y0, x1, y1]: [f64; 4], x: f64, y: f64) -> bool {
     (x0..=x1).contains(&x) && (y0..=y1).contains(&y)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::live::LiveMap;
     use super::*;
     use dreame_map::{
         Frame, Trailer,
@@ -122,14 +157,14 @@ mod tests {
     };
 
     /// Two rooms of 2 by 2 metres beside one another; a part of the second one is closed.
-    fn floor(trailer: serde_json::Value) -> RoomFloor {
+    fn frame(frame_id: i16, trailer: serde_json::Value) -> Frame {
         let pixels = (0..40 * 80)
             .map(|cell| if cell % 80 < 40 { 1 } else { 2 })
             .collect();
-        let frame = Frame {
+        Frame {
             header: Header {
                 map_id: 1,
-                frame_id: 0,
+                frame_id,
                 frame_type: FrameType::I,
                 robot: Pose::new(0, 0, 0),
                 charger: Pose::new(0, 0, 0),
@@ -142,8 +177,11 @@ mod tests {
             pixels,
             aes: None,
             trailer: Trailer::from_value(trailer).unwrap(),
-        };
-        RoomFloor::new(&Map::from_frame(&frame, 2, true).unwrap())
+        }
+    }
+
+    fn floor(trailer: serde_json::Value) -> RoomFloor {
+        RoomFloor::new(&Map::from_frame(&frame(0, trailer), 2, true).unwrap())
     }
 
     /// Lanes 300 mm apart over the whole height of a room that begins at `x`.
@@ -164,27 +202,97 @@ mod tests {
         let floor = floor(serde_json::json!({}));
         let one = path(&lanes('S', 0, 7));
         let half = path(&lanes('S', 0, 3));
-        let covered = |path: &Path, rooms: &[u32]| floor.covered(path, &Cleaned::Rooms(rooms));
+        let none = Path::default();
+        let covered = |path: &Path, rooms: &[u32]| {
+            floor.covered(path, &none, &Cleaned::Rooms(rooms), Some("sweep"))
+        };
         assert_eq!(covered(&one, &[1]), Some(99));
         assert!((45..=60).contains(&covered(&half, &[1]).unwrap()));
         assert!((50..=60).contains(&covered(&one, &[1, 2]).unwrap()));
         assert_eq!(
             covered(&one, &[1, 2]),
-            floor.covered(&one, &Cleaned::WholeHome)
+            floor.covered(&one, &none, &Cleaned::WholeHome, None)
         );
         assert_eq!(covered(&one, &[9]), None, "no such room");
         assert_eq!(covered(&path(""), &[1]), None, "nothing was drawn yet");
         let zone = [[0.0, 0.0, 500.0, 2000.0], [3000.0, 0.0, 3500.0, 2000.0]];
-        let zones = floor.covered(&one, &Cleaned::Zones(&zone)).unwrap();
+        let zones = floor
+            .covered(&one, &none, &Cleaned::Zones(&zone), None)
+            .unwrap();
         assert!((50..=60).contains(&zones), "{zones}");
     }
 
     #[test]
     fn mopping_after_vacuuming_starts_over() {
         let floor = floor(serde_json::json!({}));
-        let trace = path(&(lanes('S', 0, 7) + &lanes('M', 0, 1)));
-        let mopped = floor.covered(&trace, &Cleaned::Rooms(&[1])).unwrap();
-        assert!((10..=25).contains(&mopped), "{mopped}");
+        let none = Path::default();
+        let room = Cleaned::Rooms(&[1]);
+        let vacuumed = path(&lanes('S', 0, 4));
+        let mopped = path(&(lanes('S', 0, 4) + &lanes('M', 0, 1)));
+        // The pads are washed first, and the map still shows only what was vacuumed.
+        assert_eq!(floor.covered(&vacuumed, &none, &room, Some("mop")), Some(0));
+        for activity in [Some("mop"), None] {
+            let mopped = floor.covered(&mopped, &none, &room, activity).unwrap();
+            assert!((10..=25).contains(&mopped), "{mopped}");
+        }
+    }
+
+    #[test]
+    fn a_task_of_the_same_kind_does_not_count_what_the_one_before_it_cleaned() {
+        let floor = floor(serde_json::json!({}));
+        let room = Cleaned::Rooms(&[1]);
+        let finished = path(&lanes('S', 0, 4));
+        let covered = |path: &Path| {
+            floor
+                .covered(path, &finished, &room, Some("sweep"))
+                .unwrap()
+        };
+        assert_eq!(covered(&finished), 0);
+        let further = path(&(lanes('S', 0, 4) + &lanes('S', 0, 1)));
+        assert!((10..=25).contains(&covered(&further)));
+        // The robot began a new drawing.
+        assert!((10..=25).contains(&covered(&path(&lanes('S', 300, 1)))));
+    }
+
+    // Seen on an L20 on 2026-12-30: 57% of the mopping while its pads were still being washed.
+    #[test]
+    fn the_map_of_the_finished_stage_that_is_read_again_is_not_progress_of_the_next_one() {
+        let floor = floor(serde_json::json!({}));
+        let read = |frame_id, tokens: String| {
+            frame(
+                frame_id,
+                serde_json::json!({"curid": 1, "sa": [[1]], "tr": tokens}),
+            )
+        };
+        let mut map = LiveMap::new(2);
+        assert!(map.push(1, read(1, lanes('S', 0, 3)), true));
+        assert!(map.covered(&floor, None, Some("sweep")) > Some(40));
+        map.next_task();
+        map.forget(2);
+        assert!(map.push(1, read(1, lanes('S', 0, 3)), true));
+        for activity in [Some("mop"), Some("sweep"), None] {
+            assert_eq!(map.covered(&floor, None, activity), Some(0));
+        }
+        // The same task is read again after a break, and goes on where it was.
+        let begun = lanes('S', 0, 3) + &lanes('M', 0, 1);
+        assert!(map.push(1, read(2, begun.clone()), true));
+        let mopped = map.covered(&floor, None, Some("mop"));
+        assert!(mopped > Some(9) && mopped < Some(26), "{mopped:?}");
+        map.forget(2);
+        assert!(map.push(1, read(2, begun), true));
+        assert_eq!(map.covered(&floor, None, Some("mop")), mopped);
+    }
+
+    #[test]
+    fn a_carpet_counts_while_the_robot_vacuums_and_mops() {
+        let floor = floor(serde_json::json!({}));
+        let covered = |tokens: &str| {
+            let room = Cleaned::Rooms(&[1]);
+            floor.covered(&path(tokens), &Path::default(), &room, Some("both"))
+        };
+        assert_eq!(covered(&lanes('S', 0, 3)), Some(0), "an earlier stage");
+        let carpet = lanes('W', 0, 1) + &lanes('S', 600, 1);
+        assert!(covered(&carpet) > covered(&lanes('W', 0, 1)));
     }
 
     #[test]
@@ -193,8 +301,10 @@ mod tests {
         let once = path(&lanes('S', 0, 2));
         let twice = path(&(lanes('S', 0, 2) + &lanes('S', 0, 2)));
         let rooms = Cleaned::Rooms(&[1]);
-        assert_eq!(open.covered(&once, &rooms), open.covered(&twice, &rooms));
+        let covered =
+            |floor: &RoomFloor, path: &Path| floor.covered(path, &Path::default(), &rooms, None);
+        assert_eq!(covered(&open, &once), covered(&open, &twice));
         let closed = floor(serde_json::json!({"vw": {"rect": [[1000, 0, 2000, 2000, 0]]}}));
-        assert!(closed.covered(&once, &rooms) > open.covered(&once, &rooms));
+        assert!(covered(&closed, &once) > covered(&open, &once));
     }
 }

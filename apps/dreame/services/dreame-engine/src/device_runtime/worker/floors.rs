@@ -83,7 +83,7 @@ fn followed(
 impl Worker<'_> {
     /// Frames of another job or floor must not be drawn on this one.
     pub(super) fn forget_frames(&mut self) {
-        self.tracker = maps::LiveMap::new(self.version);
+        self.tracker.forget(self.version);
         self.last_frame = None;
         self.pending_progress = None;
     }
@@ -374,10 +374,13 @@ impl Worker<'_> {
     /// Publishes what the live frames of the followed floor show.
     fn show_drawing(&self, live: &mut Live) {
         let shown = self.active_id.and_then(|id| self.tracker.view(id));
-        let covered = self
-            .room_floor
-            .as_ref()
-            .and_then(|floor| self.tracker.covered(floor, self.job_scope.as_deref()));
+        // Without the path: it can still be the one of the stage before.
+        let task = live.telemetry.cleaning_task(None);
+        let covered = self.room_floor.as_ref().and_then(|floor| {
+            let scope = self.job_scope.as_deref();
+            self.tracker
+                .covered(floor, scope, task["activity"].as_str())
+        });
         let kept = self
             .active_id
             .filter(|_| super::super::program_running(&live.snapshot))

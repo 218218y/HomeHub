@@ -118,6 +118,8 @@ struct Worker<'a> {
     activity: Activity,
     /// The last scope that was reported during this job.
     job_scope: Option<String>,
+    /// The task of the robot that is followed. A program can have several, one after another.
+    task: u64,
     job_generation: u64,
     /// The job whose shortcut was read, or whose reads are still to be tried.
     shortcut_reads: (u64, u8),
@@ -204,6 +206,7 @@ pub(crate) async fn run_worker(
         timers: Timers::start().await,
         activity: Activity::default(),
         job_scope: None,
+        task: 0,
         job_generation: 0,
         shortcut_reads: (0, SHORTCUT_ATTEMPTS),
         version,
@@ -283,7 +286,13 @@ impl Worker<'_> {
             .as_ref()
             .zip(self.job_scope.as_ref())
             .is_some_and(|(now, before)| now != before);
-        if now.job && (!before.job || changed_scope) {
+        let task = self.app.live.read().intact().telemetry.task_number();
+        let next_task = task != self.task;
+        if next_task {
+            self.task = task;
+            self.tracker.next_task();
+        }
+        if now.job && (!before.job || changed_scope || next_task) {
             self.begin_job();
         }
         if !now.job || now.scope.is_some() {
