@@ -44,6 +44,8 @@ function useFilter() {
   useEffect(() => {
     try {
       localStorage.setItem('switcher-filter', filter);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function')
+        window.dispatchEvent(new Event('homehub:preferences-changed'));
     } catch {
       /* The choice still applies in this page. */
     }

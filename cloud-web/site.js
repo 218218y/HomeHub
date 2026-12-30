@@ -562,6 +562,166 @@ function menuItems() {
   return [menuSwitch, menuReconnect, menuDirect, ...Object.values(viaChoices)].filter(item => !item.hidden);
 }
 
+// The outer site is the only origin common to the two routes. Its local
+// storage belongs to this browser profile. Never use the network for these values.
+const displayKeys = new Set([
+  'camera-hub.layout.v1',
+  'camera-hub.live-quality.v1',
+  'climate.device-display.v1',
+  'lighting.transition-ms.v1',
+  'switcher-filter',
+  'aircare.lastDevice',
+  'dreame.controls.width',
+  'dreame.controls.collapsed',
+  'dreame.lang',
+  'homehub.shortcut-order.v1',
+  'homehub.browser-palette.v1',
+  ...[
+    'camera-hub.theme',
+    'homehub.theme',
+    'switcher-theme',
+    'aircare-theme',
+    'climate.display-theme',
+    'dreame.theme',
+  ].map(name => name + '.override.v1'),
+  ...['camera', 'climate', 'lighting', 'switcher', 'aircare', 'dreame'].map(
+    app => 'homehub.gateway.shortcuts.v1.' + app,
+  ),
+]);
+const preferencePrefix = 'homehub.browser.v1.' + [gateways.local, gateways.remote].join('|') + '/';
+
+/** @param {string} key @param {unknown} input */
+function validDisplayValue(key, input) {
+  if (!displayKeys.has(key) || typeof input !== 'string' || !input.length || input.length > 65536) return false;
+  if (key === 'homehub.browser-palette.v1') return /^(light|dark)[.][a-f0-9]{32}$/.test(input);
+  if (key === 'lighting.transition-ms.v1') return ['0', '500', '1000', '2500'].includes(input);
+  if (key === 'dreame.lang') return ['en', 'he'].includes(input);
+  if (key === 'dreame.controls.collapsed') return ['yes', 'no'].includes(input);
+  if (key === 'dreame.controls.width') return Number.isFinite(Number(input)) && Number(input) > 0;
+  if (key === 'aircare.lastDevice' || key === 'switcher-filter') return /^[a-zA-Z0-9_-]{1,96}$/.test(input);
+  try {
+    const parsed = JSON.parse(key.startsWith('homehub.gateway.shortcuts.') ? decodeURIComponent(input) : input);
+    if (key.endsWith('.override.v1'))
+      return (
+        ['light', 'dark', 'system'].includes(parsed?.mode) &&
+        (parsed.revision === null || /^[a-f0-9]{32}$/.test(parsed.revision)) &&
+        Object.keys(parsed).length === 2
+      );
+    if (key.startsWith('homehub.'))
+      return (
+        Array.isArray(parsed) &&
+        parsed.length <= 72 &&
+        parsed.every(id => typeof id === 'string' && /^[A-Za-z0-9_:-]{1,140}$/.test(id))
+      );
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+    if (key === 'camera-hub.live-quality.v1')
+      return (
+        [null, 'high', 'low', 'auto'].includes(parsed.default) &&
+        Array.isArray(parsed.overrides) &&
+        parsed.overrides.every(
+          (/** @type {unknown} */ pair) =>
+            Array.isArray(pair) &&
+            pair.length === 2 &&
+            typeof pair[0] === 'string' &&
+            ['auto', 'low', 'high'].includes(pair[1]),
+        ) &&
+        Object.keys(parsed).length === 2
+      );
+    if (key === 'climate.device-display.v1')
+      return Object.keys(parsed).every(field => ['layout', 'size', 'sort', 'order'].includes(field));
+    return Object.keys(parsed).every(field =>
+      [
+        'columns',
+        'order',
+        'large',
+        'roomOrders',
+        'policy',
+        'policyVersion',
+        'engine',
+        'enginePreferenceVersion',
+        'audioByDefault',
+        'dualView',
+        'volume',
+        'resumeSelection',
+        'selected',
+        'layouts',
+      ].includes(field),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Merge only edited fields when two open routes change different settings.
+ * @param {string} key @param {unknown} previous @param {string} next @param {string|null} latest */
+function mergeDisplay(key, previous, next, latest) {
+  if (
+    !latest ||
+    previous === latest ||
+    !['camera-hub.layout.v1', 'climate.device-display.v1', 'camera-hub.live-quality.v1'].includes(key)
+  )
+    return next;
+  const base = typeof previous === 'string' && validDisplayValue(key, previous) ? JSON.parse(previous) : {};
+  const patch = JSON.parse(next);
+  const result = JSON.parse(latest);
+  if (key === 'camera-hub.live-quality.v1') {
+    if (base.default !== patch.default) return next;
+    const prior = new Map(base.overrides);
+    const changed = new Map(patch.overrides);
+    const combined = new Map(result.overrides);
+    for (const id of prior.keys()) if (!changed.has(id)) combined.delete(id);
+    for (const [id, quality] of changed) if (prior.get(id) !== quality) combined.set(id, quality);
+    return JSON.stringify({ default: result.default, overrides: [...combined] });
+  }
+  for (const field of Object.keys(patch)) {
+    if (JSON.stringify(base[field]) === JSON.stringify(patch[field])) continue;
+    if (field === 'roomOrders' && patch[field] && result[field] && Object.keys(patch[field]).length) {
+      for (const room of Object.keys(patch[field])) {
+        if (JSON.stringify(base[field]?.[room]) !== JSON.stringify(patch[field][room]))
+          result[field] = { ...result[field], [room]: patch[field][room] };
+      }
+    } else result[field] = patch[field];
+  }
+  return JSON.stringify(result);
+}
+
+/** @param {Window} frameWindow @param {string} origin @param {{request?:unknown,entries?:unknown,changes?:unknown}} data */
+function shareDisplay(frameWindow, origin, data) {
+  const { request, entries, changes } = data;
+  const importing = typeof request === 'string' && request.length <= 64 && Array.isArray(entries);
+  const rows = importing ? entries : changes;
+  if (!Array.isArray(rows) || rows.length > displayKeys.size) return;
+  const reply = [];
+  try {
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length !== (importing ? 2 : 3)) continue;
+      const [key, previous] = row;
+      if (!displayKeys.has(key)) continue;
+      const value = importing ? previous : row[2];
+      const name = preferencePrefix + key;
+      const saved = localStorage.getItem(name);
+      if (importing && saved !== null) continue;
+      if (!importing && value === null && key === 'aircare.lastDevice') {
+        if (saved === previous || saved === null) localStorage.setItem(name, '');
+        continue;
+      }
+      if (!validDisplayValue(key, value)) continue;
+      const merged = mergeDisplay(key, previous, value, validDisplayValue(key, saved) ? saved : null);
+      if (validDisplayValue(key, merged)) localStorage.setItem(name, merged);
+    }
+    if (importing)
+      for (const key of displayKeys) {
+        const value = localStorage.getItem(preferencePrefix + key);
+        if (value === '' && key === 'aircare.lastDevice') reply.push([key, null]);
+        else if (validDisplayValue(key, value)) reply.push([key, value]);
+      }
+  } catch {
+    showNote('שיתוף ההעדפות בדפדפן אינו זמין. בדקו את הרשאות האחסון ואת המקום הפנוי.');
+  }
+  if (importing)
+    frameWindow.postMessage({ type: 'homehub:browser-preferences', version: 1, request, entries: reply }, origin);
+}
+
 if (location.origin !== cloudOrigin || !paths.length) {
   landing('כתובת האתר אינה תואמת להגדרות הבנייה. יש לפתוח את הדומיין שהוגדר.', null);
   connect.disabled = true;
@@ -580,6 +740,10 @@ if (location.origin !== cloudOrigin || !paths.length) {
     )
       return;
     const data = event.data;
+    if (data?.type === 'homehub:browser-preferences' && data.version === 1) {
+      shareDisplay(current.frame.contentWindow, event.origin, data);
+      return;
+    }
     // The page may only ask and name the account. The computer and the link are the site's own.
     if (data?.type === 'homehub:remote-desktop' && data.version === 1) {
       if (current.ready && homeComputer && navigator.userActivation?.isActive !== false)

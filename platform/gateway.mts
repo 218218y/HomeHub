@@ -15,6 +15,7 @@ import {
   mayManage,
   refusalReason,
 } from './gateway-policy.mts';
+import { browserPreferences } from './gateway-preferences.mts';
 import { portalPage, style, script } from './gateway-page.mts';
 import { gatewayDashboardApi } from './web-ui-release.mts';
 import { cloudFramePolicy } from './cloud-origin.mts';
@@ -81,6 +82,7 @@ const errors = {
 };
 const assets = new Map<string, [string, string]>([
   ['/portal.css', ['text/css', style]],
+  ['/browser-preferences.js', ['text/javascript', browserPreferences]],
   ['/portal.js', ['text/javascript', script]],
 ]);
 const dashboardAssets = new Map<string, [string, string, string?]>([

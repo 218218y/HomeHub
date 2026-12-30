@@ -182,4 +182,6 @@ export function persistCameraChanges(storage, current, fields, room) {
     } else Object.assign(latest, { [field]: current[field] });
   }
   storage.setItem(layoutKey, encodeCameraPreferences(latest, latest.order));
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function')
+    window.dispatchEvent(new Event('homehub:preferences-changed'));
 }

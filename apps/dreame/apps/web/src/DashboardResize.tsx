@@ -30,6 +30,8 @@ export function DashboardResize({
     change(value);
     try {
       localStorage.setItem('dreame.controls.width', String(value));
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function')
+        window.dispatchEvent(new Event('homehub:preferences-changed'));
     } catch {
       /* Browser storage is optional. */
     }

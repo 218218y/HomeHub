@@ -73,6 +73,8 @@ export function writeShortcutOrder(storage: Storage, order: readonly string[]) {
   try {
     const value = JSON.stringify(order);
     storage.setItem(orderStorageKey, value);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function')
+      window.dispatchEvent(new Event('homehub:preferences-changed'));
     return storage.getItem(orderStorageKey) === value;
   } catch {
     return false;

@@ -777,3 +777,38 @@ test('Cloud site waits for a home that answered before and connects by itself on
   assert.equal(computer.elements['tailscale-help'].hidden, true);
   assert.deepEqual(computer.delays(), [5000]);
 });
+
+test('Only the active gateway shares presentation keys, merging changes from older tabs', async () => {
+  for (const blocked of [false, true]) {
+    const site = await loadCloudSite({ blocked });
+    site.replies.remote.push(async () => site.answer('remote'));
+    site.elements.connect.click();
+    await site.settle();
+    const frame = site.elements.gateway.contentWindow;
+    let reply;
+    frame.postMessage = (data, origin) => {
+      assert.equal(origin, 'https://remote.example.test:38739');
+      reply = new Map(data.entries);
+    };
+    const send = body => site.ready('remote', { type: 'homehub:browser-preferences', version: 1, ...body });
+    const key = 'camera-hub.layout.v1';
+    const base = JSON.stringify({ volume: 55, audioByDefault: true });
+    send({
+      request: 'first',
+      entries: [
+        [key, base],
+        ['homehub.paths', 'private'],
+        ['lighting.transition-ms.v1', '80000'],
+      ],
+    });
+    assert.equal(reply.size, blocked ? 0 : 1);
+    send({ changes: [[key, base, JSON.stringify({ volume: 33, audioByDefault: true })]] });
+    send({ changes: [[key, base, JSON.stringify({ volume: 55, audioByDefault: false })]] });
+    send({ request: 'again', entries: [[key, base]] });
+    if (blocked) assert.equal(reply.size, 0);
+    else assert.deepEqual(JSON.parse(reply.get(key)), { volume: 33, audioByDefault: false });
+    reply = null;
+    site.ready('local', { type: 'homehub:browser-preferences', version: 1, request: 'stale', entries: [] });
+    assert.equal(reply, null);
+  }
+});

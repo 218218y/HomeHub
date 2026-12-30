@@ -67,6 +67,8 @@
   function put(key, value) {
     try {
       localStorage.setItem(key, value);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function')
+        window.dispatchEvent(new Event('homehub:preferences-changed'));
       return true;
     } catch {
       return false;

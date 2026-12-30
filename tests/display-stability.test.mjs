@@ -1675,6 +1675,7 @@ async function portalFiles(cloudOrigin) {
   const status = { apiVersion: 1, role: 'control', manage: true, remoteDesktop: true, remoteUser: 'home', apps: [] };
   return {
     '/': ['text/html; charset=utf-8', portalPage(cloudOrigin, undefined, 'tailnet')],
+    '/browser-preferences.js': [code, (await import('../platform/gateway-preferences.mts')).browserPreferences],
     '/portal.js': [code, script],
     '/portal.css': [css, style],
     '/portal-json.js': [code, await source('shared/ui/bounded-json.js')],
@@ -1740,7 +1741,7 @@ async function openCloudShell(
   });
   const probes = { local: 0, remote: 0 };
   for (const [path, origin] of Object.entries(gateways)) {
-    await page.route(origin + '/**', route => {
+    await page.route(origin + '/**', async route => {
       const { pathname } = new URL(route.request().url());
       if (pathname === '/homehub-probe') probes[path]++;
       // A gateway that does not answer looks like a name that does not exist.
@@ -1753,6 +1754,11 @@ async function openCloudShell(
         });
       }
       if (portal) {
+        if (pathname === '/' && path === 'local')
+          return route.fulfill({
+            contentType: 'text/html; charset=utf-8',
+            body: (await import('../platform/gateway-page.mts')).portalPage(cloudOrigin, undefined, 'this-pc'),
+          });
         const file = portal[pathname];
         return file ? route.fulfill({ contentType: file[0], body: file[1] }) : route.abort();
       }
@@ -1912,3 +1918,82 @@ test(
     assert.deepEqual((await first.record()).phases, ['starting', 'landing']);
   },
 );
+
+test('Cloud preferences follow the browser between gateways and stay out of other browser profiles', async t => {
+  const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
+  const browser = await chromium.launch({ executablePath: process.env.BROWSER_PATH });
+  t.after(() => browser.close());
+  const open = async () => {
+    const { page } = await openCloudShell(t, browser, {
+      answers: ['local', 'remote'],
+      preferredOrder: ['local', 'remote'],
+      gatewayPage: true,
+      permissions: { 'loopback-network': 'granted', 'local-network': 'granted' },
+    });
+    await page.locator('#connect').click();
+    await page.locator('#gateway').waitFor();
+    return page;
+  };
+  const page = await open();
+  async function connected(host) {
+    await page.waitForFunction(
+      h => document.getElementById('gateway')?.src?.includes(h) && !document.getElementById('gateway').hidden,
+      host,
+    );
+    return page.frame({ url: url => url.hostname.startsWith(host) });
+  }
+  const local = await connected('home-lan');
+  await local.evaluate(() => window.homeHubPresentation.set('dark'));
+  const choices = {
+    'lighting.transition-ms.v1': '2500',
+    'camera-hub.layout.v1': JSON.stringify({
+      order: ['b', 'a'],
+      audioByDefault: false,
+      roomOrders: { yard: ['a', 'b'] },
+    }),
+    'camera-hub.live-quality.v1': JSON.stringify({ default: 'low', overrides: [['a', 'high']] }),
+    'climate.device-display.v1': JSON.stringify({ sort: 'manual', order: ['2', '1'] }),
+  };
+  await local.evaluate(settings => {
+    localStorage.setItem('sensitive.test', 'private');
+    for (const [key, value] of Object.entries(settings)) localStorage.setItem(key, value);
+    window.dispatchEvent(new Event('homehub:preferences-changed'));
+  }, choices);
+  await page.waitForFunction(() => Object.values(localStorage).includes('2500'));
+  assert.equal(await page.evaluate(() => Object.values(localStorage).includes('private')), false);
+  const switchRoute = () => page.locator('#menu-switch').evaluate(el => el.click());
+  await switchRoute();
+  const remote = await connected('home-remote');
+  assert.equal(await remote.evaluate(() => window.homeHubPresentation.resolvedTheme), 'dark');
+  assert.deepEqual(
+    await remote.evaluate(
+      keys => Object.fromEntries(keys.map(key => [key, localStorage.getItem(key)])),
+      Object.keys(choices),
+    ),
+    choices,
+  );
+  assert.equal(await remote.evaluate(() => localStorage.getItem('sensitive.test')), null);
+  await remote.evaluate(() => {
+    localStorage.setItem('lighting.transition-ms.v1', '500');
+    window.dispatchEvent(new Event('homehub:preferences-changed'));
+  });
+  await switchRoute();
+  const back = await connected('home-lan');
+  assert.equal(await back.evaluate(() => localStorage.getItem('lighting.transition-ms.v1')), '500');
+  assert.equal(
+    await back.evaluate(() => localStorage.getItem('homehub.before-shared.v1.lighting.transition-ms.v1')),
+    '2500',
+  );
+  await page.reload();
+  assert.equal(
+    await (await connected('home-lan')).evaluate(() => localStorage.getItem('lighting.transition-ms.v1')),
+    '500',
+  );
+  const isolated = await open();
+  assert.equal(
+    await isolated
+      .frame({ url: url => url.hostname.startsWith('home-lan') })
+      .evaluate(() => localStorage.getItem('lighting.transition-ms.v1')),
+    null,
+  );
+});

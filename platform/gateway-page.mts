@@ -36,7 +36,12 @@ export function portalPage(cloudOrigin: string | undefined, releaseId: string | 
     body = body.replace('</head>', '<meta name="homehub-dashboard" content="' + base + '"></head>');
   }
   if (cloudOrigin)
-    body = body.replace('</head>', '<meta name="homehub-cloud-origin" content="' + cloudOrigin + '"></head>');
+    body = body.replace(
+      '</head>',
+      '<meta name="homehub-cloud-origin" content="' +
+        cloudOrigin +
+        '"><script src="/browser-preferences.js"></script></head>',
+    );
   body = body.replace('<!-- login-help -->', loginHelp(scope === 'this-pc' ? 'מחשב זה' : 'מחשב הבית'));
   body = body.replace(
     '</head>',
@@ -104,6 +109,8 @@ const session = createPortalSession({
     // Import only after the server has authorized the session. The controller
     // also fences the result if logout or pagehide occurs during this import.
     try {
+      if (cloudOrigin && window.homeHubReadPreferences) await window.homeHubReadPreferences();
+      deadline.throwIfAborted();
       dashboard ??= await waitForPortalTask(dashboardBase
         ? import(dashboardBase + 'gateway-home.js') : import('/assets/gateway-home.js'), deadline);
       dashboardLoadFailed = false;

@@ -45,6 +45,8 @@ export function createLiveQualityPreference(storage) {
     try {
       if (!storage) return false;
       storage.setItem(liveQualityKey, JSON.stringify({ default: state.default, overrides: [...state.overrides] }));
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function')
+        window.dispatchEvent(new Event('homehub:preferences-changed'));
       return true;
     } catch {
       return false;

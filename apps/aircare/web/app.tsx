@@ -72,6 +72,8 @@ export function App() {
     try {
       if (id === null) localStorage.removeItem(selectionKey);
       else localStorage.setItem(selectionKey, id);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function')
+        window.dispatchEvent(new Event('homehub:preferences-changed'));
     } catch {
       /* Selection still applies in this page. */
     }

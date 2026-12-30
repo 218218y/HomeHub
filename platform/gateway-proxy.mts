@@ -218,7 +218,12 @@ export async function forwardHttp(
           // allowlist remains the security boundary for every request.
           body = body.replace(
             '</head>',
-            '<meta name="homehub-gateway-role" content="' +
+            (settings.cloudOrigin && !compact
+              ? '<meta name="homehub-cloud-origin" content="' +
+                settings.cloudOrigin +
+                '"><script src="/browser-preferences.js"></script>'
+              : '') +
+              '<meta name="homehub-gateway-role" content="' +
               (session.account.role === 'control' ? 'control' : 'view') +
               '">' +
               // The name of this browser in the list of signed-in devices.

@@ -35,6 +35,8 @@ export function readDeviceDisplay(): DeviceDisplay {
 export function saveDeviceDisplay(display: DeviceDisplay) {
   try {
     localStorage.setItem(displayKey, JSON.stringify(display));
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function')
+      window.dispatchEvent(new Event('homehub:preferences-changed'));
     return true;
   } catch {
     return false;

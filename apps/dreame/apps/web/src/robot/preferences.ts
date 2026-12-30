@@ -9,6 +9,8 @@ export function readPreference(key: string) {
 export function savePreference(key: string, value: string) {
   try {
     localStorage.setItem(key, value);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function')
+      window.dispatchEvent(new Event('homehub:preferences-changed'));
   } catch {
     /* Keep the current choice for this page. */
   }

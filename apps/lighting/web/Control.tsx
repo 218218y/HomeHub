@@ -99,6 +99,8 @@ export function Control({
     setTransition(Number(value));
     try {
       localStorage.setItem(transitionKey, value);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function')
+        window.dispatchEvent(new Event('homehub:preferences-changed'));
       setTemporary(false);
     } catch {
       setTemporary(true);
