@@ -583,3 +583,35 @@ html[data-home-shortcut][data-presentation]:not(:has(:fullscreen)) { scrollbar-g
 
 /* Keep recording status and download separate from the transient recording button. */
 .tile-screen > .live-recording { top: calc(var(--tile-inset) + var(--tile-key) + 6px); right: var(--tile-inset); }
+
+.camera-monitoring-actions {
+  margin-block-start: 0.7rem;
+}
+.surveillance-editor {
+  display: grid;
+  gap: 0.55rem;
+}
+.surveillance-hours {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+.surveillance-hours label {
+  display: grid;
+  gap: 0.3rem;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.surveillance-hours input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-lg);
+  padding: 0.35rem;
+  color: var(--text);
+  background: var(--surface);
+  font: inherit;
+}
+.surveillance-editor small {
+  color: var(--muted);
+}

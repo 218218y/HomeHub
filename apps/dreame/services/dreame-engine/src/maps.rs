@@ -586,6 +586,42 @@ pub(crate) fn map_revision(map: &Map) -> String {
     format!("{:016x}", hash.finish())
 }
 
+// Display layers have a separate cache revision. In particular, moving a
+// furniture marker must not invalidate a saved plan or recovery record.
+fn overlay_revision(map: &Map) -> String {
+    let mut hash = DefaultHasher::new();
+    for (layer, lines) in [
+        ("thresholds", &map.restrictions.thresholds),
+        (
+            "impassableThresholds",
+            &map.restrictions.impassable_thresholds,
+        ),
+    ] {
+        if !lines.is_empty() {
+            layer.hash(&mut hash);
+            lines.len().hash(&mut hash);
+            for line in lines {
+                line.to_quad().hash(&mut hash);
+            }
+        }
+    }
+    if !map.restrictions.ramps.is_empty() {
+        "ramps".hash(&mut hash);
+        for ramp in &map.restrictions.ramps {
+            (ramp.rect.to_quad(), ramp.angle).hash(&mut hash);
+        }
+    }
+    if !map.furniture.is_empty() {
+        "furniture".hash(&mut hash);
+        for item in &map.furniture {
+            item.corners()
+                .map(|point| [point.x.to_bits(), point.y.to_bits()])
+                .hash(&mut hash);
+        }
+    }
+    format!("{:016x}", hash.finish())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

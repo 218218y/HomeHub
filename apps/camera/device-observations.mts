@@ -17,6 +17,15 @@ const cardStatuses = [
 ] as const;
 const clock = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
 
+export type SurveillanceWindow = { start: string; end: string };
+export function validSurveillanceWindow(value: unknown): value is SurveillanceWindow {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 2) return false;
+  const { start, end } = value as Partial<SurveillanceWindow>;
+  return typeof start === 'string' && clock.test(start) && typeof end === 'string' && clock.test(end);
+}
+
+export const clockWithSeconds = (value: string) => (value.length === 5 ? value + ':00' : value);
+
 export type CameraObservations = {
   recordingMode?: RecordingMode;
   sdStatus?: (typeof cardStatuses)[number];

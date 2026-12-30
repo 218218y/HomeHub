@@ -55,6 +55,7 @@ export type MapData = {
   id: string;
   name: string;
   revision?: string;
+  overlayRevision?: string;
   rotation: number;
   bounds: Bounds;
   rooms: Room[];
@@ -65,10 +66,15 @@ export type MapData = {
   noGo: Bounds[];
   noMop?: Bounds[];
   walls: [number, number, number, number][];
+  thresholds?: [number, number, number, number][];
+  impassableThresholds?: [number, number, number, number][];
+  ramps?: { bounds: Bounds; angle: number }[];
+  furniture?: Point[][];
   dock?: Pose;
   savedRobot?: Pose;
 };
 export type Coverage = { sweep: string; mop: string };
+export type CleaningTotals = { minutes?: number; jobs?: number; area?: number };
 export type NativeShortcut = { id: number; name: string; activity: 'idle' | 'running' | 'unknown' };
 export type NativeShortcutList = {
   status: 'online' | 'unsupported';
@@ -448,7 +454,7 @@ export type Snapshot = {
   route?: Route;
   routes: Route[];
   vacuumRoutes?: VacuumRoute[];
-  maps: { id: string; name: string; revision?: string }[];
+  maps: { id: string; name: string; revision?: string; overlayRevision?: string }[];
   activeMap?: string | null;
   navigationMap?: string | null;
   live?: MapLive;

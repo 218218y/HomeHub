@@ -75,9 +75,9 @@ class Devices:
                 self.viewing[identity] = monotonic() + VIEW_LEASE
         return [self.view(row) for row in rows] + [self.pending_view(row) for row in self.registry.waiting()]
 
-    def history(self, identity: str) -> list[Json]:
+    def history(self, identity: str, *, days: int = 1) -> list[Json]:
         self.registry.known(identity)
-        return self.registry.samples(identity, int(time()) // 60 - 24 * 60)
+        return self.registry.samples(identity, int(time()) // 60 - days * 24 * 60)
 
     def record(self, identity: str, values: Json) -> None:
         now = int(time())

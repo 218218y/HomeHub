@@ -29,7 +29,13 @@ export function useDashboardMaps({ snapshot, demoMaps, connected, clock, robotVi
   const selected = selectMaps(snapshot, floor);
   const id = selected.dashboard?.id ?? '';
   const revision = selected.dashboard?.revision ?? '';
-  const resource = useLiveMap(repository, demo ? undefined : deviceId, id, revision);
+  const resource = useLiveMap(
+    repository,
+    demo ? undefined : deviceId,
+    id,
+    revision,
+    selected.dashboard?.overlayRevision,
+  );
   const current = demo || resource.current;
   const drive = useDriveMap({
     repository,
@@ -104,7 +110,13 @@ function useDriveMap(input: {
   const dashboard = selected.dashboard?.id ?? '';
   const id = selected.drive?.id ?? '';
   const revision = selected.drive?.revision ?? '';
-  const own = useLiveMap(input.repository, id !== dashboard ? input.deviceId : undefined, id, revision);
+  const own = useLiveMap(
+    input.repository,
+    id !== dashboard ? input.deviceId : undefined,
+    id,
+    revision,
+    selected.drive?.overlayRevision,
+  );
   const geometry = id === dashboard ? resource : own;
   return {
     id,

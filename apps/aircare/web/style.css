@@ -222,3 +222,34 @@ dialog .section-head { align-items: center; }
 }
 @media (max-width: 350px) { .picker, .quick-settings .segment-control { grid-template-columns: minmax(0, 1fr); } .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (prefers-reduced-motion: reduce) { .stream * { animation: none !important; } }
+
+.history-period {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-xl);
+  background: var(--raised);
+}
+.history-period button {
+  min-height: 32px;
+  padding: 2px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  background: transparent;
+}
+.history-period button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--edge);
+  background: var(--surface);
+}
+.maintenance-readings > div {
+  padding: 9px 10px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-xl);
+  background: var(--raised);
+}
+.maintenance-note {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}

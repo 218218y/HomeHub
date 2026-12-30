@@ -61,6 +61,20 @@ class RelocationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ctl.history(self.first), history)
         self.assertEqual(self.transport.writes, [])
 
+    async def test_history_period_uses_existing_minute_samples_for_only_that_purifier(self):
+        second = (await self.ctl.add(SECOND, SECRET, "B", ""))["id"]
+        now = 2_000_000_000 // 60
+        for identity, minutes_ago, value in [
+            (self.first, 8 * 1440, 6),
+            (self.first, 2 * 1440, 11),
+            (self.first, 20, 15),
+            (second, 5, 20),
+        ]:
+            self.ctl.registry.add_sample(identity, now - minutes_ago, value)
+        with patch("devices.time", return_value=now * 60):
+            self.assertEqual([row["pm25"] for row in self.ctl.history(self.first)], [15])
+            self.assertEqual([row["pm25"] for row in self.ctl.history(self.first, days=7)], [11, 15])
+
     async def test_two_purifiers_that_swapped_addresses_both_recover(self):
         second = (await self.ctl.add(SECOND, SECRET, "B", ""))["id"]
         self.renumber({FIRST: SECOND, SECOND: FIRST})

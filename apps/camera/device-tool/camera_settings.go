@@ -22,12 +22,13 @@ var errSettingUnknown = errors.New("camera setting was not verified")
 var errSettingRejected = errors.New("camera declined the setting change")
 
 type cameraSettingsView struct {
-	Values         map[string]any            `json:"values"`
-	Writable       []string                  `json:"writable"`
-	Options        map[string][]cameraOption `json:"options,omitempty"`
-	Observations   map[string]any            `json:"observations,omitempty"`
-	StorageActions []string                  `json:"storageActions,omitempty"`
-	RecordingModes []string                  `json:"recordingModes,omitempty"`
+	Values                     map[string]any            `json:"values"`
+	Writable                   []string                  `json:"writable"`
+	Options                    map[string][]cameraOption `json:"options,omitempty"`
+	Observations               map[string]any            `json:"observations,omitempty"`
+	StorageActions             []string                  `json:"storageActions,omitempty"`
+	RecordingModes             []string                  `json:"recordingModes,omitempty"`
+	SurveillanceWindowWritable bool                      `json:"surveillanceWindowWritable,omitempty"`
 }
 
 type cameraOption struct {
@@ -236,6 +237,10 @@ func validCameraSettings(req request) bool {
 	}
 	if req.Settings == nil {
 		return len(settings) > 0
+	}
+	if req.Settings.Setting == "surveillanceWindow" {
+		_, _, valid := windowChange(req.Settings, req.Model)
+		return valid
 	}
 	_, _, valid := req.Settings.values(req.Model)
 	return writableCameraSetting(req.Model, req.Settings.Setting) && valid

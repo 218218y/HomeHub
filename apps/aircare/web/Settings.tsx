@@ -2,10 +2,50 @@ import { useState } from 'react';
 import { num } from '../../../shared/ui/react/device-client.ts';
 import { Section, Sign } from '../../../shared/ui/react/device-screens.tsx';
 import { HomeShortcutSettings } from '../../../shared/ui/react/HomeShortcuts.tsx';
+import { nearTime } from '../../../shared/ui/react/near-time.ts';
 import type { Panel } from './Control.tsx';
 import { Segments } from './controls.tsx';
 import type { Device } from './contracts.ts';
 import { signs } from './signs.ts';
+
+const faultLabels: Record<number, string> = {
+  0: 'תקין',
+  1: 'תקלה בחיישן החלקיקים',
+  2: 'תקלה בחיישן הטמפרטורה',
+  3: 'תקלה בחיישן הלחות',
+  4: 'לא הותקן מסנן',
+};
+
+function Maintenance({ panel }: { panel: Panel }) {
+  const { values, checkedAt } = panel.device;
+  const { fault, filterHours, motorRpm, targetRpm } = values;
+  const data = [
+    ['אבחון עצמי', num(fault) ? (faultLabels[fault] ?? `קוד ${fault}`) : undefined],
+    ['שימוש במסנן', num(filterHours) ? `${filterHours.toLocaleString('he-IL')} שעות` : undefined],
+    ['מהירות נמדדת', num(motorRpm) ? `${motorRpm.toLocaleString('he-IL')} סל״ד` : undefined],
+    ['מהירות יעד', num(targetRpm) ? `${targetRpm.toLocaleString('he-IL')} סל״ד` : undefined],
+  ];
+  if (data.every(([, value]) => value === undefined)) return null;
+  return (
+    <Section title="תחזוקה ואבחון">
+      {!panel.online && (
+        <p className="maintenance-note" role="status">
+          מדידה אחרונה{checkedAt !== null && ` · ${nearTime(checkedAt * 1000)}`}
+        </p>
+      )}
+      <dl className="maintenance-readings">
+        {data.map(([label, value]) =>
+          value === undefined ? null : (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ),
+        )}
+      </dl>
+    </Section>
+  );
+}
 
 export function Settings({
   panel,
@@ -74,6 +114,7 @@ export function Settings({
               />
             )}
           </Section>
+          {panel && <Maintenance panel={panel} />}
           {control && (
             <Section title="חיבור המטהר">
               <p>אם המטהר הוחלף או קיבל כתובת חדשה, חברו אותו שוב מהחשבון.</p>

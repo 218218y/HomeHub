@@ -1,6 +1,11 @@
 import type { MapData } from '../../../packages/api-contracts/index.ts';
 
-export type MapRequest = Readonly<{ device: string; id: string; revision: string }>;
+export type MapRequest = Readonly<{
+  device: string;
+  id: string;
+  revision: string;
+  overlayRevision?: string | undefined;
+}>;
 type LoadMap = (request: MapRequest, signal: AbortSignal) => Promise<MapData & { deviceId: string; revision: string }>;
 type Entry = MapRequest & { map: MapData };
 type Job = {
@@ -11,11 +16,13 @@ type Job = {
   timer?: ReturnType<typeof setTimeout>;
 };
 type State = { entries: ReadonlyMap<string, Entry>; errors: ReadonlySet<string>; generation: number };
-const keyOf = ({ device, id, revision }: MapRequest) => JSON.stringify([device, id, revision]);
+const keyOf = ({ device, id, revision, overlayRevision }: MapRequest) =>
+  JSON.stringify([device, id, revision, overlayRevision]);
 const cacheLimit = 12;
 
 // One repository per application, shared by dashboard and manual-drive views.
-// A cached previous revision is presentation-only, never command authority.
+// A cached previous map revision is presentation-only. A previous overlay
+// can be drawn while its replacement loads without blocking the same map.
 export class MapRepository {
   private state: State = { entries: new Map(), errors: new Set(), generation: 0 };
   private readonly jobs = new Map<string, Job>();
@@ -119,8 +126,13 @@ export class MapRepository {
       const map = await this.load(job.request, signal);
       if (!owns()) return;
       signal.throwIfAborted();
-      const { device, id, revision } = job.request;
-      if (map.deviceId !== device || map.id !== id || map.revision !== revision)
+      const { device, id, revision, overlayRevision } = job.request;
+      if (
+        map.deviceId !== device ||
+        map.id !== id ||
+        map.revision !== revision ||
+        (overlayRevision !== undefined && map.overlayRevision !== overlayRevision)
+      )
         throw new Error('map identity mismatch');
       const entries = new Map(this.state.entries);
       entries.delete(key);
@@ -147,15 +159,21 @@ export class MapRepository {
   }
 }
 
-export function mapResource(state: State, device: string | undefined, id: string, revision: string) {
+export function mapResource(
+  state: State,
+  device: string | undefined,
+  id: string,
+  revision: string,
+  overlayRevision?: string,
+) {
   if (!device || !id) return { map: undefined, current: false, error: false };
-  const key = keyOf({ device, id, revision });
+  const key = keyOf({ device, id, revision, overlayRevision });
   const exact = state.entries.get(key);
-  let map = exact?.map;
-  if (!map) {
-    for (const entry of state.entries.values()) {
-      if (entry.device === device && entry.id === id) map = entry.map;
-    }
+  if (exact) return { map: exact.map, current: true, error: false };
+  let previous: Entry | undefined;
+  for (const entry of state.entries.values()) {
+    if (entry.device !== device || entry.id !== id) continue;
+    if (entry.revision === revision || previous?.revision !== revision) previous = entry;
   }
-  return { map, current: exact !== undefined, error: state.errors.has(key) };
+  return { map: previous?.map, current: previous?.revision === revision, error: state.errors.has(key) };
 }

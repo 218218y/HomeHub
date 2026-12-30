@@ -23,7 +23,8 @@ function harness() {
   const store = new MapRepository(
     (request, signal) => new Promise((resolve, reject) => calls.push({ request, signal, resolve, reject })),
   );
-  const read = request => mapResource(store.getSnapshot(), request.device, request.id, request.revision);
+  const read = request =>
+    mapResource(store.getSnapshot(), request.device, request.id, request.revision, request.overlayRevision);
   return { store, calls, read };
 }
 
@@ -86,6 +87,31 @@ test('previous geometry is presentation only until exact requested revision is v
   assert.equal(read(b).error, false);
   assert.deepEqual(driveTargetMap(active, read(b)), { id: '1', revision: 'v2' });
   releaseB();
+});
+
+test('updated display overlays do not revoke authority for the same floor revision', async () => {
+  const { store, calls, read } = harness();
+  const first = { ...req(), overlayRevision: 'draw-1' };
+  const next = { ...first, overlayRevision: 'draw-2' };
+  const active = { name: 'Floor', id: next.id, revision: next.revision };
+  const stopFirst = store.watch(first);
+  calls[0].resolve({ ...geometry(first), overlayRevision: first.overlayRevision, ramps: [] });
+  await flush();
+  stopFirst();
+
+  const stopNext = store.watch(next);
+  assert.equal(calls.length, 2);
+  assert.equal(read(next).map.overlayRevision, first.overlayRevision);
+  assert.deepEqual(driveTargetMap(active, read(next)), { id: next.id, revision: next.revision });
+  calls[1].resolve({
+    ...geometry(next),
+    overlayRevision: next.overlayRevision,
+    ramps: [{ bounds: [1, 2, 9, 10], angle: 0 }],
+  });
+  await flush();
+  assert.equal(read(next).map.overlayRevision, next.overlayRevision);
+  assert.equal(read(next).map.ramps.length, 1);
+  stopNext();
 });
 
 test('newer revision stays authoritative when an older revision finishes later', async () => {

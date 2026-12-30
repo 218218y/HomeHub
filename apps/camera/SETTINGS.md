@@ -60,6 +60,16 @@ read back and restored separately on a camera of each listed model.
 The interval range is 1–30 minutes in the MIoT profiles. The camera's
 readback is authoritative if firmware rejects or normalizes a choice.
 
+### Surveillance hours
+
+C301 and C500 Pro offer an editor when both times (5.4 and 5.5) are
+reported. The editor accepts overnight windows and leaves the surveillance
+switch alone. It does not interpret equal times as a request for all-day
+coverage. The bridge compares both existing times before sending changed
+properties as one request and confirms both reported times on readback.
+This path has been tested with a simulated camera, including a partial
+update and a lost reply. Firmware write validation is still pending.
+
 ### Speaker volume
 
 C500 Pro (061a03), C301 and C500 Dual report speaker volume at 6.1.

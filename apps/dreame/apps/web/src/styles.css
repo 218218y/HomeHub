@@ -1157,3 +1157,91 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .shortcut-mark-picker > div[data-chosen] { border-color: var(--selected-line); background: var(--accent-soft); }
 .shortcut-mark-picker button { min-height: 34px; padding: 0; border: 1px solid var(--control-line); border-radius: var(--radius-md); background: var(--raised); color: inherit; font-weight: var(--weight-bold); }
 .shortcut-mark-picker button[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+
+.map-threshold {
+  --layer: #815704;
+  stroke: var(--layer);
+  stroke-width: 2.5;
+  stroke-dasharray: 5 3;
+  vector-effect: non-scaling-stroke;
+}
+.map-impassable {
+  --layer: #a63f44;
+  stroke-dasharray: 2 3;
+}
+.map-ramp {
+  --layer: #3c658a;
+  fill: #6282a138;
+  stroke: var(--layer);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.map-furniture {
+  --layer: #685a4c;
+  fill: #82695028;
+  stroke: var(--layer);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.map-layers-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  list-style: none;
+  padding: 4px 6px;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.map-layers-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.map-layers-legend i {
+  inline-size: 14px;
+  block-size: 0;
+  border-block-start: 2px solid var(--layer);
+}
+.map-layers-legend :is(.map-impassable, .map-threshold) {
+  border-block-start-style: dashed;
+}
+.cleaning-totals {
+  padding: 14px;
+  margin-block-end: 12px;
+}
+.cleaning-totals h2 {
+  margin: 0 0 9px;
+  font-size: var(--text-md);
+}
+.cleaning-totals dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.cleaning-totals dl > div {
+  padding: 9px 12px;
+  background: var(--raised);
+  border-radius: var(--radius-xl);
+}
+.cleaning-totals dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.cleaning-totals dd {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin: 4px 0 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums;
+}
+.cleaning-totals dd small {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}

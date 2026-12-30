@@ -1,6 +1,7 @@
 """The routes of the purifiers and of their schedules."""
 
 import re
+from typing import Literal
 
 import pywintypes
 from fastapi import FastAPI, HTTPException
@@ -110,8 +111,8 @@ def register_device_routes(app: FastAPI) -> None:
         return {"outcome": await app.state.ctl.execute_commands(identity, actions, budget_ms=body.budgetMs)}
 
     @app.get("/api/devices/{identity}/history")
-    async def history(identity):
-        return {"samples": app.state.ctl.history(identity)}
+    async def history(identity: str, period: Literal["day", "week"] = "day"):
+        return {"samples": app.state.ctl.history(identity, days=7 if period == "week" else 1)}
 
     @app.delete("/api/devices/{identity}", status_code=204, response_class=Response)
     async def forget(identity):

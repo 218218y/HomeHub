@@ -232,6 +232,32 @@ fn handoff_report(
     }
 }
 
+pub(super) async fn get_cleaning_totals(State(app): State<App>) -> Api<Value> {
+    use dreame_cloud::PropId;
+
+    let (robot, epoch) = robot_context(&app)?;
+    let status = tokio::time::timeout(
+        Duration::from_secs(8),
+        crate::commands::fresh(
+            &robot,
+            &[PropId::new(12, 2), PropId::new(12, 3), PropId::new(12, 4)],
+        ),
+    )
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .map_err(|_| StatusCode::BAD_GATEWAY)?;
+    if app.live.read().intact().epoch != epoch {
+        return Err(StatusCode::CONFLICT);
+    }
+    let totals = status.totals;
+    let count = |value: Option<i64>| value.filter(|n| (0..=i64::from(u32::MAX)).contains(n));
+    Ok(Json(json!({
+        "minutes": count(totals.cleaning_time_min),
+        "jobs": count(totals.cleaning_count),
+        "area": count(totals.cleaned_area_m2),
+    })))
+}
+
 pub(super) async fn get_history(State(app): State<App>) -> Api<Vec<Value>> {
     let (robot, epoch) = {
         let live = app.live.read().intact();

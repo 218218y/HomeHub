@@ -3,7 +3,7 @@ import type { PointerEvent } from 'react';
 import { airQuality } from '../../../shared/ui/react/air-quality.mts';
 import { array, decode, num, object } from '../../../shared/ui/react/device-client.ts';
 import { freshnessLabel } from '../../../shared/ui/react/device-ui.tsx';
-import { clockTime } from '../../../shared/ui/react/near-time.ts';
+import { clockTime, nearTime } from '../../../shared/ui/react/near-time.ts';
 import { usePolling } from '../../../shared/ui/react/usePolling.ts';
 import { limits } from './Air.tsx';
 import { api } from './contracts.ts';
@@ -38,7 +38,9 @@ function linesOf(samples: Sample[], step: number) {
   });
 }
 
-function Graph({ samples }: { samples: Sample[] }) {
+const dayMark = new Intl.DateTimeFormat('he-IL', { timeZone: 'Asia/Jerusalem', day: 'numeric', month: 'numeric' });
+
+function Graph({ samples, week }: { samples: Sample[]; week: boolean }) {
   const [pointed, setPointed] = useState<Sample>();
   const first = samples[0]!;
   const last = samples.at(-1)!;
@@ -50,8 +52,12 @@ function Graph({ samples }: { samples: Sample[] }) {
   function point(event: PointerEvent<HTMLDivElement>) {
     const box = event.currentTarget.getBoundingClientRect();
     const time = first.time + (span * (event.clientX - box.left)) / box.width;
-    setPointed(samples.reduce((near, item) => (Math.abs(item.time - time) < Math.abs(near.time - time) ? item : near)));
+    const nearest = samples.reduce((near, item) =>
+      Math.abs(item.time - time) < Math.abs(near.time - time) ? item : near,
+    );
+    setPointed(Math.abs(nearest.time - time) <= Math.max(75, span / box.width / 2) ? nearest : undefined);
   }
+  const axis = week ? (time: number) => dayMark.format(time) : clockTime;
   return (
     <>
       <div className="chart" onPointerMove={point} onPointerDown={point} onPointerLeave={() => setPointed(undefined)}>
@@ -90,15 +96,15 @@ function Graph({ samples }: { samples: Sample[] }) {
             data-side={x(pointed) > 50 ? 'before' : 'after'}
             style={{ left: `${x(pointed)}%`, top: `${y(pointed.pm25)}%` }}
           >
-            <output dir="ltr">
-              {clockTime(pointed.time * 1000)} · <b>{pointed.pm25}</b>
+            <output dir="auto">
+              {week ? nearTime(pointed.time * 1000) : clockTime(pointed.time * 1000)} · <b>{pointed.pm25}</b>
             </output>
           </span>
         )}
       </div>
       <div className="chart-times" dir="ltr">
         {[0, 0.25, 0.5, 0.75, 1].map(part => (
-          <span key={part}>{clockTime((first.time + part * span) * 1000)}</span>
+          <span key={part}>{axis((first.time + part * span) * 1000)}</span>
         ))}
       </div>
     </>
@@ -106,17 +112,26 @@ function Graph({ samples }: { samples: Sample[] }) {
 }
 
 export function History({ id }: { id: string }) {
+  const [period, setPeriod] = useState<'day' | 'week'>('day');
   const read = useCallback(
-    (signal: AbortSignal) => api('/devices/' + id + '/history', history, 'GET', undefined, signal),
-    [id],
+    (signal: AbortSignal) => api('/devices/' + id + '/history?period=' + period, history, 'GET', undefined, signal),
+    [id, period],
   );
-  const graph = usePolling(read, 30000, 4500, id);
+  const graph = usePolling(read, 30000, 4500, id + ':' + period);
   const samples = graph.value?.samples ?? [];
   const enough = samples.length > 1;
   return (
     <section className="panel history" aria-label="היסטוריית איכות האוויר">
       <header>
-        <h3>24 השעות האחרונות</h3>
+        <h3>איכות האוויר לאורך זמן</h3>
+        <div className="history-period" role="group" aria-label="טווח ההיסטוריה">
+          <button type="button" aria-pressed={period === 'day'} onClick={() => setPeriod('day')}>
+            יממה
+          </button>
+          <button type="button" aria-pressed={period === 'week'} onClick={() => setPeriod('week')}>
+            שבוע
+          </button>
+        </div>
         {graph.freshness === 'stale' && <span className="connection">מידע ישן</span>}
         {enough && (
           <dl>
@@ -132,7 +147,7 @@ export function History({ id }: { id: string }) {
         )}
       </header>
       {enough ? (
-        <Graph samples={samples} />
+        <Graph key={period} samples={samples} week={period === 'week'} />
       ) : (
         <p className="empty">{graph.value ? 'הגרף יתעדכן לאחר שיצטברו מדידות.' : freshnessLabel(graph)}</p>
       )}

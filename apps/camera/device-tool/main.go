@@ -466,6 +466,20 @@ func main() {
 			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"storageResult": outcome})
 			return
 		}
+		if req.Settings != nil && req.Settings.Setting == "surveillanceWindow" {
+			window, err := writeSurveillance(opening, account, req.DID, req.Model, req.Settings)
+			if errors.Is(err, errSettingRejected) {
+				stop("cameraSettingRejected")
+			}
+			if err != nil {
+				stop(openingIssue(opening, err, "cameraSettingsUnverified"))
+			}
+			_ = json.NewEncoder(os.Stdout).Encode(cameraSettingsView{
+				Values: map[string]any{}, Writable: []string{},
+				Observations: map[string]any{"surveillanceStart": window.Start, "surveillanceEnd": window.End},
+			})
+			return
+		}
 		settings, err := runCameraSettings(opening, account, req.DID, req.Model, req.Settings)
 		if errors.Is(err, errSettingRejected) {
 			stop("cameraSettingRejected")
@@ -476,6 +490,8 @@ func main() {
 		view := cameraSettingsResponse(req.Model, settings)
 		if req.Settings == nil {
 			view.Observations = cameraObservations(opening, account, req.DID, req.Model)
+			_, hasWindow := surveillanceReport(view.Observations)
+			view.SurveillanceWindowWritable = hasWindow && supportsSurveillanceWindow(req.Model)
 			view.StorageActions = storageActions(req.Model, view.Observations)
 			view.RecordingModes = recordingModes(req.Model, view.StorageActions)
 		}

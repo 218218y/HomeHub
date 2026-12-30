@@ -103,6 +103,10 @@ fn device_routes(app: App) -> Router {
         .route("/api/v1/default-device", post(default_device::change))
         .route("/api/v1/history", get(history_api::get_history))
         .route(
+            "/api/v1/cleaning-totals",
+            get(history_api::get_cleaning_totals),
+        )
+        .route(
             "/api/v1/history/{id}/map",
             get(history_api::get_history_map),
         )

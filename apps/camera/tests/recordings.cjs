@@ -1545,6 +1545,9 @@ async function exerciseRecordingControl(browser, mount = '') {
     let nightShot = 2;
     let detectPeople = true;
     const settingCommands = [];
+    let surveillanceStart = '20:00:00';
+    let surveillanceEnd = '06:30:00';
+    const surveillanceChanges = [];
     const storagePosts = [];
     let cardOn = true;
     const cardReadings = [];
@@ -1556,6 +1559,15 @@ async function exerciseRecordingControl(browser, mount = '') {
       if (route.request().method() === 'POST') {
         assert.equal(route.request().headers()['x-camera-action'], 'settings');
         const change = route.request().postDataJSON();
+        if (change.setting === 'surveillanceWindow') {
+          assert.deepEqual(change.expected, { start: surveillanceStart, end: surveillanceEnd });
+          surveillanceChanges.push(change.value);
+          surveillanceStart = change.value.start + ':00';
+          surveillanceEnd = change.value.end + ':00';
+          return route.fulfill({
+            json: { values: {}, writable: [], observations: { surveillanceStart, surveillanceEnd } },
+          });
+        }
         if (change.action) {
           storagePosts.push(change);
           if (change.action === 'localStorage') cardOn = change.value;
@@ -1620,14 +1632,15 @@ async function exerciseRecordingControl(browser, mount = '') {
                 'speakerVolume',
               ],
           storageTicket: 'fixture-ticket',
+          surveillanceWindowWritable: settingsOnly ? undefined : true,
           storageActions: settingsOnly ? [] : ['recordingMode', 'localStorage', 'format', 'restart'],
           recordingModes: settingsOnly ? [] : ['continuous', 'motion', 'off'],
           observations: {
             recordingMode: 'motion',
             localStorage: cardOn,
             ...card,
-            surveillanceStart: '20:00:00',
-            surveillanceEnd: '06:30:00',
+            surveillanceStart,
+            surveillanceEnd,
             detectMotion: false,
           },
           options: {
@@ -1861,6 +1874,14 @@ async function exerciseRecordingControl(browser, mount = '') {
     await storage.waitFor();
     const report = deviceSettings.getByRole('region', { name: 'מצב הניטור' });
     await report.getByText('20:00–06:30', { exact: true }).waitFor();
+    await report.getByRole('button', { name: 'עריכת שעות ניטור' }).click();
+    await report.getByLabel('עד שעה').fill('20:00');
+    assert.equal(await report.getByRole('button', { name: 'שמירת שעות' }).isDisabled(), true);
+    await report.getByLabel('משעה').fill('21:30');
+    await report.getByLabel('עד שעה').fill('07:15');
+    await report.getByRole('button', { name: 'שמירת שעות' }).click();
+    await report.getByText('21:30–07:15', { exact: true }).waitFor();
+    assert.deepEqual(surveillanceChanges, [{ start: '21:30', end: '07:15' }]);
     assert.equal(await report.getByText('זיהוי קול', { exact: true }).count(), 0);
     const volume = deviceSettings.getByRole('slider', { name: 'עוצמת רמקול' });
     await volume.fill('75');
@@ -1896,6 +1917,7 @@ async function exerciseRecordingControl(browser, mount = '') {
       await deviceSettings.getByRole('region', { name: 'הקלטה ואחסון' }).waitFor();
       assert.equal(await peopleSwitch.isDisabled(), true);
       assert.equal(await power.count(), 0);
+      assert.equal(await report.getByRole('button', { name: 'עריכת שעות ניטור' }).count(), 0);
     }
     if (mount) {
       // The account of the cameras is managed from every address, by whoever controls them.

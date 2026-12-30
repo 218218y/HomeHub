@@ -433,3 +433,18 @@ test('history read failure can be retried and remains distinct from an empty his
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(page.getByText('No cleaning history is available')).toBeVisible();
 });
+
+test('history displays reported lifetime counters even with no available job records', async ({ page }) => {
+  await mockBridge(page);
+  await page.route('**/api/v1/history', route => route.fulfill({ json: [] }));
+  await page.route('**/api/v1/cleaning-totals', route =>
+    route.fulfill({ json: { jobs: 0, minutes: 315, area: null } }),
+  );
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Cleaning history' }).click();
+  const totals = page.getByRole('region', { name: 'Lifetime cleaning totals' });
+  await expect(totals.getByText('0', { exact: true })).toBeVisible();
+  await expect(totals.getByText('315', { exact: true })).toBeVisible();
+  await expect(totals.getByText('Total area')).toHaveCount(0);
+  await expect(page.getByText('No cleaning history is available')).toBeVisible();
+});

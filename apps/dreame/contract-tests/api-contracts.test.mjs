@@ -442,6 +442,42 @@ test('live map responses require a device and revision while historical geometry
   rejects(d.decodeLiveMap, [map, { ...live, deviceId: '' }, { ...live, revision: undefined }]);
   assert.equal(d.decodeHistoryMap({ map, path: '' }).map.id, map.id);
 });
+test('optional map layers carry their own revision and reject malformed coordinates', () => {
+  const overlays = {
+    overlayRevision: 'draw-v2',
+    thresholds: [[1, 2, 3, 4]],
+    impassableThresholds: [[5, 6, 7, 8]],
+    furniture: [
+      [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        [0, 1],
+      ],
+    ],
+    ramps: [{ bounds: [1, 2, 4, 5], angle: 90 }],
+  };
+  const result = d.decodeMap({ ...map, ...overlays });
+  for (const key of Object.keys(overlays)) assert.deepEqual(result[key], overlays[key]);
+  rejects(d.decodeMap, [
+    {
+      ...map,
+      furniture: [
+        [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+        ],
+      ],
+    },
+    { ...map, ramps: [{ bounds: [4, 2, 1, 5], angle: 90 }] },
+    { ...map, thresholds: [[0, 0, Infinity, 1]] },
+  ]);
+});
+test('lifetime totals distinguish an unreported counter from zero', () => {
+  assert.deepEqual(d.decodeCleaningTotals({ jobs: 0, area: null, minutes: 25 }), { jobs: 0, minutes: 25 });
+  rejects(d.decodeCleaningTotals, [{ minutes: -1 }, { jobs: 0x100000000 }, { area: 1.5 }]);
+});
 test('history accepts an absent map but rejects a corrupt historical geometry or timestamp', () => {
   assert.equal(d.decodeHistoryMap(null), null);
   assert.equal(d.decodeHistoryMap({ map, path: '' }).map.id, '1');

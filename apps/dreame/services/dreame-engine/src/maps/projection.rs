@@ -1,4 +1,4 @@
-use super::{Floor, Floors, map_revision};
+use super::{Floor, Floors, map_revision, overlay_revision};
 use dreame_map::grid::PixelClass;
 use dreame_map::model::{CarpetShape, Rect, WorldPose};
 use dreame_map::path::{Path, PathMode};
@@ -25,6 +25,7 @@ fn name(floor: &Floor) -> String {
 pub fn listing(floors: &Floors) -> Vec<Value> {
     floors.entries.iter().map(|floor| json!({
         "id": floor.id.to_string(), "name": name(floor), "revision": map_revision(&floor.map),
+        "overlayRevision": overlay_revision(&floor.map),
     })).collect()
 }
 
@@ -107,12 +108,24 @@ pub fn geometry(floor: Floor) -> Value {
         .collect();
     json!({
         "id": floor.id.to_string(), "name": name, "rotation": map.rotation,
-        "revision": map_revision(&map), "bounds": tf.bounds(), "rooms": rooms,
+        "revision": map_revision(&map), "overlayRevision": overlay_revision(&map), "bounds": tf.bounds(), "rooms": rooms,
         "gridSize": tf.grid_size,
         "contentBounds": content.iter().all(|n| n.is_finite()).then_some(content),
         "shapes": paths.into_iter().map(|(id, d)| json!({"id":id,"d":d})).collect::<Vec<_>>(),
         "carpet": carpets, "noGo": no_go, "noMop": no_mop,
         "walls": map.restrictions.virtual_walls.iter().map(|line| [line.a.x, line.a.y, line.b.x, line.b.y]).collect::<Vec<_>>(),
+        "thresholds": map.restrictions.thresholds.iter().map(|line| [line.a.x, line.a.y, line.b.x, line.b.y]).collect::<Vec<_>>(),
+        "impassableThresholds": map.restrictions.impassable_thresholds.iter().map(|line| [line.a.x, line.a.y, line.b.x, line.b.y]).collect::<Vec<_>>(),
+        "ramps": map.restrictions.ramps.iter().filter_map(|ramp| {
+            let bounds = coordinates(ramp.rect);
+            (bounds.iter().all(|value| value.is_finite()) && bounds[0] < bounds[2] && bounds[1] < bounds[3])
+                .then(|| json!({ "bounds": bounds, "angle": ramp.angle }))
+        }).collect::<Vec<_>>(),
+        "furniture": map.furniture.iter().filter_map(|item| {
+            let corners = item.corners();
+            corners.iter().all(|point| point.x.is_finite() && point.y.is_finite())
+                .then(|| corners.map(|point| [point.x, point.y]))
+        }).collect::<Vec<_>>(),
         "dock": map.dock.map(pose), "savedRobot": map.robot.map(pose),
     })
 }

@@ -409,10 +409,12 @@ impl Worker<'_> {
                     && saved["name"] == item["name"]
                     && saved["rotation"] == floor.map.rotation
             });
-            if let Some(saved) = saved {
+            if let Some(saved) =
+                saved.filter(|saved| saved["overlayRevision"] == item["overlayRevision"])
+            {
                 geometry.insert(floor.id, saved.clone());
             } else {
-                new_dock_floor |= confirmed == Some(floor.id);
+                new_dock_floor |= saved.is_none() && confirmed == Some(floor.id);
                 geometry.insert(floor.id, maps::geometry(floor));
             }
         }

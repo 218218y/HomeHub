@@ -28,10 +28,10 @@ function capacity(kib: number) {
   return size.toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' ' + unit;
 }
 
-type Props = { report: CameraObservations; modeControl: boolean; children?: ReactNode };
+type Props = { report: CameraObservations; modeControl: boolean; monitoring?: ReactNode; children?: ReactNode };
 
 /** What the camera reports. `modeControl` says that the controls below already show the recording mode. */
-export function ObservationCards({ report, modeControl, children }: Props) {
+export function ObservationCards({ report, modeControl, monitoring, children }: Props) {
   const { recordingMode, localStorage, sdStatus, sdFreePercent, surveillanceStart, surveillanceEnd } = report;
   const storage =
     Boolean(children) ||
@@ -129,6 +129,7 @@ export function ObservationCards({ report, modeControl, children }: Props) {
               ),
             )}
           </dl>
+          {monitoring && <div className="camera-monitoring-actions">{monitoring}</div>}
         </section>
       )}
     </div>

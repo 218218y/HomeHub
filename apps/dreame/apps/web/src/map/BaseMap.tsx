@@ -92,6 +92,18 @@ export const BaseMap = memo(function BaseMap({
         </g>
       )}
       <g pointerEvents="none">
+        {map.furniture?.map((corners, index) => (
+          <polygon key={index} points={corners.map(([x, y]) => `${x},${y}`).join(' ')} className="map-furniture" />
+        ))}
+        {map.ramps?.map(({ bounds: [x, y, x1, y1] }, index) => (
+          <rect key={index} x={x} y={y} width={x1 - x} height={y1 - y} className="map-ramp" />
+        ))}
+        {map.thresholds?.map(([x1, y1, x2, y2], index) => (
+          <line key={index} x1={x1} y1={y1} x2={x2} y2={y2} className="map-threshold" />
+        ))}
+        {map.impassableThresholds?.map(([x1, y1, x2, y2], index) => (
+          <line key={index} x1={x1} y1={y1} x2={x2} y2={y2} className="map-threshold map-impassable" />
+        ))}
         {map.carpet.map(([x, y, x1, y1], i) => (
           <rect key={i} x={x} y={y} width={x1 - x} height={y1 - y} className="carpet" />
         ))}

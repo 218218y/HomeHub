@@ -73,7 +73,7 @@ const policy = {
     read: [
       route('/|/health|/favicon\\.svg|' + file),
       route(
-        '/api/v1/(?:session|events|drive|history|history/' +
+        '/api/v1/(?:session|events|drive|cleaning-totals|history|history/' +
           segment +
           '/map|schedules|obstacles|obstacles/' +
           segment +

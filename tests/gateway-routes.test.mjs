@@ -82,6 +82,7 @@ const routes = {
       'GET /api/v1/devices/{device}/shortcut-aliases',
       'GET /api/v1/devices/{device}/cleaning-defaults',
       'GET /api/v1/history',
+      'GET /api/v1/cleaning-totals',
       'GET /api/v1/history/{id}/map',
       'GET /api/v1/schedules',
       'GET /api/v1/obstacles',

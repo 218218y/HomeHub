@@ -2,7 +2,14 @@
 import { recordingIndexKey } from './recording-catalog-service.mts';
 import { randomUUID } from 'node:crypto';
 import type { CameraTarget } from './device-inventory.mts';
-import { isPercentage, isRecordingMode, validCameraObservations, type RecordingMode } from './device-observations.mts';
+import {
+  clockWithSeconds,
+  isPercentage,
+  isRecordingMode,
+  validCameraObservations,
+  validSurveillanceWindow,
+  type RecordingMode,
+} from './device-observations.mts';
 import { DeviceError } from './device-protocol.mts';
 import { runTool } from './device-tool.mts';
 
@@ -52,6 +59,14 @@ export function validSettingChange(request: Record<string, unknown> | null | und
 } {
   if (!request || Object.keys(request).length !== 3) return false;
   const { setting, expected } = request as { setting: string; expected: unknown };
+  if (setting === 'surveillanceWindow') {
+    const { value } = request;
+    return (
+      validSurveillanceWindow(expected) &&
+      validSurveillanceWindow(value) &&
+      clockWithSeconds(value.start) !== clockWithSeconds(value.end)
+    );
+  }
   return (
     validSettingValue(setting, expected) &&
     validSettingValue(setting, cameraSettingNames.has(setting) ? request.on : request.value)
@@ -90,6 +105,11 @@ export function validSettingsReply(result: Record<string, unknown> | null | unde
   if (!isRecord(values) || !Array.isArray(writable)) return false;
   if (options !== undefined && !isRecord(options)) return false;
   return (
+    (result?.surveillanceWindowWritable === undefined ||
+      (result.surveillanceWindowWritable === true &&
+        validCameraObservations(observations) &&
+        observations.surveillanceStart !== undefined &&
+        observations.surveillanceEnd !== undefined)) &&
     (observations === undefined || validCameraObservations(observations)) &&
     Object.entries(values).every(([key, value]) => validSettingValue(key, value)) &&
     Object.keys(values).every(key => !numericCameraSettings.has(key) || options?.[key]) &&

@@ -8,6 +8,7 @@ import type {
   CameraDiagnostic,
   CameraPhoto,
   CameraTalk,
+  CleaningTotals,
   Device,
   History,
   HistoryMap,
@@ -301,7 +302,7 @@ const rectangle = checked(
 );
 const pose = shape({ x: number, y: number, angle: number });
 const coverage = shape({ sweep: string, mop: string });
-const floor = shape({ id: nonempty, name: string, revision: optional(nonempty) });
+const floor = shape({ id: nonempty, name: string, revision: optional(nonempty), overlayRevision: optional(nonempty) });
 export const decodeDevice: Decoder<Device> = shape({
   id: nonempty,
   name: string,
@@ -324,6 +325,7 @@ const mapFields = {
   id: nonempty,
   name: string,
   revision: optional(nonempty),
+  overlayRevision: optional(nonempty),
   rotation: number,
   bounds: rectangle,
   rooms: unique(list(room), value => value.id),
@@ -334,10 +336,20 @@ const mapFields = {
   noGo: list(tuple4),
   noMop: optional(list(tuple4)),
   walls: list(tuple4),
+  thresholds: optional(list(tuple4)),
+  impassableThresholds: optional(list(tuple4)),
+  ramps: optional(list(shape({ bounds: rectangle, angle: number }))),
+  furniture: optional(list(checked(list(point), corners => corners.length === 4))),
   dock: optional(pose),
   savedRobot: optional(pose),
 };
 export const decodeMap: Decoder<MapData> = shape(mapFields);
+const cleaningCounter = optional(checked(integer, value => value >= 0 && value <= 0xffffffff));
+export const decodeCleaningTotals: Decoder<CleaningTotals> = shape({
+  minutes: cleaningCounter,
+  jobs: cleaningCounter,
+  area: cleaningCounter,
+});
 export const decodeLiveMap = shape({ ...mapFields, deviceId: nonempty, revision: nonempty });
 const floorActivity = choice('sweep', 'mop', 'both');
 const live = shape({

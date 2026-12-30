@@ -3,6 +3,7 @@
 import { createRef, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import {
+  clockWithSeconds,
   isPercentage,
   isRecordingMode,
   validCameraObservations,
@@ -11,6 +12,7 @@ import {
 } from '../device-observations.mts';
 import { followFormat, type FormatOutcome } from '../card-format.mts';
 import { StorageControls, type StorageChange } from './storage-controls.tsx';
+import { SurveillanceEditor, type WindowChange } from './surveillance-window.tsx';
 import { ObservationCards } from './camera-observations.tsx';
 import { CameraRestart } from './camera-restart.tsx';
 import { mountView } from './mounted-view.tsx';
@@ -80,13 +82,18 @@ export type DeviceReply = {
   recordingModes?: RecordingMode[];
   storageTicket?: string;
   storageResult?: 'accepted' | 'verified';
+  surveillanceWindowWritable?: boolean;
 };
 type Change = { setting: string; expected: Value } & ({ on: boolean } | { value: number });
 type Field = { key: string; label: string; detail: string; value: Value; options: Option[]; writable: boolean };
 type Host<Camera> = {
   allowed: (camera: Camera) => boolean;
   /** The settings that the camera reports now, or its answer to a change. */
-  settings: (camera: Camera, signal: AbortSignal, change?: Change | StorageChange) => Promise<DeviceReply | undefined>;
+  settings: (
+    camera: Camera,
+    signal: AbortSignal,
+    change?: Change | StorageChange | WindowChange,
+  ) => Promise<DeviceReply | undefined>;
   hasPower: (camera: Camera) => boolean;
   /** Whether the camera is on. */
   power: (camera: Camera, signal: AbortSignal) => Promise<boolean>;
@@ -106,6 +113,7 @@ type View = {
   busy: boolean;
   fields: Field[];
   observations: CameraObservations;
+  canEditWindow: boolean;
   storage: { storageActions?: string[]; recordingModes?: RecordingMode[]; storageTicket?: string };
   /** The switch of the camera, once it was read. It may have been read without an answer. */
   power: { on: boolean | undefined } | undefined;
@@ -115,6 +123,7 @@ type Actions = {
   refresh: () => void;
   change: (field: Field, value: Value) => void;
   storage: (change: StorageChange) => void;
+  surveillance: (change: WindowChange) => Promise<boolean>;
   switchPower: (on: boolean) => void;
 };
 
@@ -143,9 +152,19 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     refresh: () => void load(current),
     change: (field, value) => void change(field, value),
     storage: request => void updateStorage(request),
+    surveillance: updateSurveillance,
     switchPower: on => void switchPower(on),
   };
-  const blank: View = { name: '', status: '', busy: true, fields: [], observations: {}, storage: {}, power: undefined };
+  const blank: View = {
+    name: '',
+    status: '',
+    busy: true,
+    fields: [],
+    observations: {},
+    canEditWindow: false,
+    storage: {},
+    power: undefined,
+  };
   const view = mountView(element, DeviceSettings, { ...blank, dialog, actions });
 
   const valid = (session: Session<Camera> | undefined): session is Session<Camera> =>
@@ -177,6 +196,7 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
       busy: false,
       fields,
       observations,
+      canEditWindow: reply?.surveillanceWindowWritable === true,
       storage: {
         storageActions: reply?.storageActions ?? [],
         recordingModes: reply?.recordingModes?.filter(isRecordingMode) ?? [],
@@ -258,6 +278,37 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     if (valid(session)) view.update({ status: message });
   }
 
+  async function updateSurveillance(change: WindowChange) {
+    const session = current;
+    if (!valid(session) || session.busy) return false;
+    hold(session, { status: 'שומר את שעות הניטור במצלמה…' });
+    let verified = false;
+    let status = '';
+    try {
+      const reply = await host.settings(session.camera, session.lifetime.signal, change);
+      const start = reply?.observations?.surveillanceStart;
+      const end = reply?.observations?.surveillanceEnd;
+      verified = Boolean(
+        start &&
+        end &&
+        clockWithSeconds(start) === clockWithSeconds(change.value.start) &&
+        clockWithSeconds(end) === clockWithSeconds(change.value.end),
+      );
+    } catch (error) {
+      status = (error as Error).message;
+    }
+    if (!valid(session)) return false;
+    session.busy = false;
+    await load(session);
+    if (!valid(session)) return false;
+    view.update({
+      status: verified
+        ? 'שעות הניטור נשמרו ואומתו במצלמה.'
+        : (status || 'שמירת שתי השעות לא אומתה.') + ' בדקו את החלון המדווח לפני שמירה נוספת.',
+    });
+    return verified;
+  }
+
   async function switchPower(on: boolean) {
     const session = current;
     if (!valid(session) || session.busy || session.power === undefined) return;
@@ -313,6 +364,7 @@ function DeviceSettings({
   busy,
   fields,
   observations,
+  canEditWindow,
   storage,
   power,
   actions,
@@ -320,6 +372,7 @@ function DeviceSettings({
   const speaker = fields.find(field => field.key === 'speakerVolume');
   const { storageTicket: ticket, storageActions = [], recordingModes = [] } = storage;
   const cardActions = storageActions.filter(action => action !== 'restart');
+  const { surveillanceStart, surveillanceEnd } = observations;
   return (
     <dialog
       ref={dialog}
@@ -345,7 +398,20 @@ function DeviceSettings({
           />
         )}
         {power && <PowerSwitch on={power.on} busy={busy} change={actions.switchPower} />}
-        <ObservationCards report={observations} modeControl={cardActions.includes('recordingMode')}>
+        <ObservationCards
+          report={observations}
+          modeControl={cardActions.includes('recordingMode')}
+          monitoring={
+            canEditWindow && surveillanceStart && surveillanceEnd ? (
+              <SurveillanceEditor
+                key={JSON.stringify([name, surveillanceStart, surveillanceEnd])}
+                window={{ start: surveillanceStart, end: surveillanceEnd }}
+                disabled={busy}
+                save={actions.surveillance}
+              />
+            ) : undefined
+          }
+        >
           {ticket && cardActions.length > 0 && (
             <StorageControls
               key={ticket}

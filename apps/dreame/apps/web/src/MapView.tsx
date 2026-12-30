@@ -260,6 +260,7 @@ export function MapView(props: Props) {
         data-picking={props.driveTarget?.selecting || undefined}
       >
         {readOnly && map && <CoverageLegend coverage={cleaned} t={t} />}
+        {readOnly && map && <MapLayersLegend map={map} t={t} />}
         {props.refresh && <MapRefresh {...props.refresh} t={t} />}
         {!map || !scene.measured || saved.pending ? (
           <MapPlaceholder
@@ -308,6 +309,7 @@ export function MapView(props: Props) {
           t={t}
         >
           {map && <CoverageLegend coverage={cleaned} t={t} />}
+          {map && <MapLayersLegend map={map} t={t} />}
           <ViewSaving saved={saved} t={t} />
         </MapFooter>
       )}
@@ -424,6 +426,28 @@ function robotPose({ map, live, liveDock, dockedOnMap, readOnly, drivePreview, .
 }
 
 /** What the drawn lines mean: below the map, or in the corner of a map that has nothing below it. */
+function MapLayersLegend({ map, t }: { map: MapData; t: Props['t'] }) {
+  const layers = [
+    [map.thresholds, 'mapThresholds', 'map-threshold'],
+    [map.impassableThresholds, 'mapImpassableThresholds', 'map-impassable'],
+    [map.ramps, 'mapRamps', 'map-ramp'],
+    [map.furniture, 'mapFurniture', 'map-furniture'],
+  ] as const;
+  if (!layers.some(([items]) => items?.length)) return null;
+  return (
+    <ul className="map-layers-legend">
+      {layers.map(([items, label, style]) =>
+        items?.length ? (
+          <li key={label}>
+            <i className={style} aria-hidden="true" />
+            {t(label)}
+          </li>
+        ) : null,
+      )}
+    </ul>
+  );
+}
+
 function CoverageLegend({ coverage, t }: { coverage?: MapLive['coverage']; t: Props['t'] }) {
   if (!coverage?.sweep && !coverage?.mop) return null;
   return (
