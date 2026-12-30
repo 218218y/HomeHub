@@ -632,16 +632,17 @@ async function exerciseNeighbourDays(browser) {
 
 const archiveLease = url => url.pathname.endsWith('/stream') && url.searchParams.get('mode') === 'archive';
 
-// Connecting to the card takes seconds. Moving the pointer away, over another
-// camera and back must neither cancel that connection nor start a second one.
+// Reading the card takes a moment. Moving the pointer away, over another camera
+// and back must neither cancel that read nor start a second one.
 async function exercisePointerDuringLoad(browser) {
   const page = await browser.newPage({ viewport: { width: 1240, height: 820 } });
   const ids = ['1', '2'].map(value => value.repeat(24));
   const start = Date.parse('2026-11-24T10:12:30+02:00') / 1000;
   const opened = Promise.withResolvers(),
-    connected = Promise.withResolvers();
+    answered = Promise.withResolvers();
   const cancelled = [];
-  let sessions = 0;
+  let sessions = 0,
+    reads = 0;
   try {
     await page.addInitScript(() =>
       localStorage.setItem('camera-hub.layout.v1', JSON.stringify({ policy: 'keep', groupRooms: false })),
@@ -659,17 +660,21 @@ async function exercisePointerDuringLoad(browser) {
         },
       }),
     );
-    await page.routeWebSocket(archiveLease, async socket => {
+    await page.routeWebSocket(archiveLease, () => {
       sessions++;
-      socket.onClose(() => cancelled.push('closed'));
-      opened.resolve();
-      await connected.promise;
-      socket.send('{"type":"ready"}');
+    });
+    page.on('requestfailed', request => {
+      if (new URL(request.url()).searchParams.has('refresh')) cancelled.push(request.url());
     });
     await page.route(
       url => url.pathname.endsWith('/archive'),
-      route => {
+      async route => {
         const cached = new URL(route.request().url()).searchParams.has('cacheOnly');
+        if (!cached) {
+          reads++;
+          opened.resolve();
+          await answered.promise;
+        }
         return route.fulfill({
           json: cached
             ? { date: null, days: [], clips: [], catalogStatus: 'miss' }
@@ -693,12 +698,13 @@ async function exercisePointerDuringLoad(browser) {
     await peer.locator('.archive-timeline-trigger').hover();
     await delay(700);
     await tile.locator('.archive-timeline-trigger').hover();
-    assert.equal(sessions, 1);
+    assert.equal(reads, 1);
     assert.deepEqual(cancelled, []);
-    connected.resolve();
+    answered.resolve();
     await tile.locator('.day-rail-track').waitFor();
     assert.equal(await tile.locator('.camera-archive-alert').isVisible(), false);
-    assert.equal(sessions, 1);
+    assert.equal(reads, 1);
+    assert.equal(sessions, 0, 'the list is read without holding the camera');
   } finally {
     await page.close();
   }
@@ -1378,14 +1384,13 @@ async function exerciseAutomaticCatalogue(browser) {
               recordings: true,
               group: id,
               addressStatus: 'ready',
-              catalogLiveTrial: id === live,
               catalogWarmup: true,
             },
           })),
         },
       }),
     );
-    await page.route(/\/api\/devices\/([a-f0-9]{24})\/(archive|catalog-live|catalog-warmup)(?:\?|$)/, route => {
+    await page.route(/\/api\/devices\/([a-f0-9]{24})\/(archive|catalog-warmup)(?:\?|$)/, route => {
       const url = new URL(route.request().url());
       const [id, action] = url.pathname.split('/').slice(-2);
       if (action === 'archive') {
@@ -1417,9 +1422,9 @@ async function exerciseAutomaticCatalogue(browser) {
     assert.deepEqual(checks, [], 'idle inventory and page load should not connect to the card');
     await liveCard.locator('[data-action=play]').click();
     await liveCard.locator('.video-layer video').waitFor();
-    const recordingIndex = await page.waitForResponse(response => response.url().endsWith('/catalog-live'));
+    const recordingIndex = await page.waitForResponse(response => response.url().endsWith('/catalog-warmup'));
     assert.equal(recordingIndex.ok(), true);
-    assert.deepEqual(checks, [{ id: live, action: 'catalog-live' }]);
+    assert.deepEqual(checks, [{ id: live, action: 'catalog-warmup' }], 'the list is read beside the live picture');
     assert.equal(await liveCard.locator('.archive-timeline-trigger').getAttribute('aria-expanded'), 'false');
     await liveCard.locator('.archive-timeline-trigger').hover();
     await liveCard.locator('select.day-rail-dates').waitFor();
@@ -1430,7 +1435,7 @@ async function exerciseAutomaticCatalogue(browser) {
     await idleCard.locator('select.day-rail-dates').waitFor();
     assert.equal(await idleCard.locator('select.day-rail-dates').inputValue(), '2026-11-26');
     assert.deepEqual(checks, [
-      { id: live, action: 'catalog-live' },
+      { id: live, action: 'catalog-warmup' },
       { id: idle, action: 'catalog-warmup' },
       { id: idle, action: 'catalog-warmup' },
     ]);
@@ -2620,6 +2625,11 @@ async function exerciseContinuous(browser) {
     await refreshed;
     const track = tile.locator('.day-rail-track input');
     await track.waitFor();
+    assert.equal(
+      await tile.locator('.video-layer video').evaluate((node, prior) => node === prior, liveVideo),
+      true,
+      'the live picture goes on while the card is read',
+    );
     assert.equal(
       await dock.evaluate(panel => {
         const row = panel.querySelector('.camera-archive-actions');

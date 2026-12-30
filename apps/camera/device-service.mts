@@ -36,6 +36,7 @@ import { idleCatalog } from './idle-catalog.mts';
 import { liveRecordings } from './live-recording.mts';
 import { waitForNativeRelease } from './native-camera-leases.mts';
 import { createRecordingCatalogService } from './recording-catalog-service.mts';
+import { recordingListReader } from './recording-list-reader.mts';
 import { dataDirectory } from './runtime-paths.mts';
 
 type Sources = Inventory['sources'];
@@ -112,23 +113,26 @@ export function createDeviceService({
     readEngineStreams,
     prepareTarget,
   });
+  const lists = recordingListReader({
+    occupancy,
+    idleReads,
+    power,
+    backgroundRecovery,
+    addressProjecting: projecting,
+  });
   const catalogRefresh = createCatalogRefresh({
+    allowed: channelAllowlist(process.env.CAMERA_CATALOG_IDLE_IDS),
     archives,
-    sessions,
     catalogs,
     idleReads,
     backgroundRecovery,
-    recordings,
     idle,
-    allowlists: {
-      idleCatalogIds: channelAllowlist(process.env.CAMERA_CATALOG_IDLE_IDS),
-      liveCatalogIds: channelAllowlist(process.env.CAMERA_CATALOG_LIVE_IDS),
-    },
+    lists,
   });
   const serveArchive = createArchiveRoutes({
     sessions,
     catalogs,
-    idleReads,
+    lists,
     archives,
     files,
     recordings,
@@ -147,7 +151,6 @@ export function createDeviceService({
     power,
     idleReads,
     backgroundRecovery,
-    catalogRefresh,
     recordingRoutes,
     rememberError,
     cameraId,
@@ -163,7 +166,7 @@ export function createDeviceService({
       if (!target?.recordings || target.missing) return undefined;
       return {
         target,
-        whileIdle: (signal, read) => idle.use({ target, configured, revision }, 'fastVideo', signal, read),
+        whileIdle: (signal, read) => idle.use({ target, configured, revision }, signal, read),
       };
     },
     read: readPictures,
@@ -246,7 +249,6 @@ export function createDeviceService({
             ...(hasLiveQuality(target) && { liveQuality: true }),
             ...(target.model === 'isa.camera.hlc7' && { originalHighProfile: true }),
             ...(catalogRefresh.catalogWarmupAllowed(target, id) && { catalogWarmup: true }),
-            ...(catalogRefresh.liveCatalogAllowed(target, id) && { catalogLiveTrial: true }),
             ...(recordingRoutes.liveRecordingAllowed(target, id) && { liveRecording: true }),
             ...(recordingRoutes.engineRecordingAllowed(id) && { go2rtcRecording: true }),
             ...(recordingRoutes.archiveRecordingAllowed(target, id) && { archiveRecording: true }),

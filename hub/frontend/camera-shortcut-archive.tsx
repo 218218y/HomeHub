@@ -36,7 +36,7 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
       const initial: DockView = {
         shown: true,
         picture: true,
-        phase: 'catalog',
+        phase: 'live',
         ready: false,
         working: true,
         mode: 'הקלטות',
@@ -79,8 +79,8 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
           url.searchParams.set('camera', camera);
           return shortcutFetch(local + '/archive/' + endpoint + '?' + url.searchParams, init);
         },
-        beforeRead(_signal, purpose) {
-          if (purpose !== 'catalog') view.showDock({ phase: 'opening', working: false });
+        beforeRead() {
+          view.showDock({ phase: 'opening', working: false });
         },
         onFrame() {
           view.showDock({ phase: 'archive', mode: 'הקלטות' });
@@ -97,8 +97,7 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
           view.trigger.setAttribute('aria-expanded', String(open));
         },
         onReadOutcome(outcome) {
-          if (outcome === 'catalog' || outcome === 'catalog-error') archive.release();
-          else archive.presentation.revealTimeline();
+          if (outcome !== 'catalog') archive.presentation.revealTimeline();
         },
       });
       binding.current = archive;
@@ -111,7 +110,7 @@ export function CameraShortcutArchive({ camera, direct, expanded, local, mount, 
       const waiting = () => !cancelled && binding.current === archive && archive.instant === undefined;
       /** Shows the list that the Hub keeps at once, and then reads the card unless it was just read. */
       async function load(day: string, refresh = false) {
-        view.showDock({ phase: 'catalog', working: true });
+        view.showDock({ phase: 'live', working: true });
         const saved = refresh ? undefined : await archive.readCached({ date: day, quiet: true });
         if (!waiting()) return;
         const age = Date.now() - Date.parse(saved?.checkedAt ?? '');

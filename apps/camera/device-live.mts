@@ -4,7 +4,6 @@ import { supportsTalk } from './camera-talk.mts';
 import { hasLiveQuality, type createCameraPower } from './camera-power.mts';
 import type { backgroundConnectionRecovery } from './connection-recovery.mts';
 import type { CameraAddressing } from './device-addressing.mts';
-import type { createCatalogRefresh } from './device-catalog-refresh.mts';
 import type { RememberError } from './device-failures.mts';
 import { cameraInventory, type CameraTarget, type Inventory } from './device-inventory.mts';
 import type { CameraOccupancy, Trace } from './device-occupancy.mts';
@@ -43,7 +42,6 @@ interface LiveSessionsOptions {
   power: ReturnType<typeof createCameraPower>;
   idleReads: ReturnType<typeof idleCatalog>;
   backgroundRecovery: ReturnType<typeof backgroundConnectionRecovery>;
-  catalogRefresh: Pick<ReturnType<typeof createCatalogRefresh>, 'liveCatalogAllowed'>;
   recordingRoutes: Pick<ReturnType<typeof createRecordingRoutes>, 'liveRecordingAllowed' | 'attachRecordingSource'>;
   rememberError: RememberError;
   cameraId: (name: string) => string;
@@ -74,7 +72,6 @@ export function createLiveSessions({
   power,
   idleReads,
   backgroundRecovery,
-  catalogRefresh,
   recordingRoutes,
   rememberError,
   cameraId,
@@ -93,17 +90,14 @@ export function createLiveSessions({
     start: { tab, revision, recordingSource, liveQuality },
   }: Viewing): Promise<Error | undefined> {
     const talk = !review && supportsTalk(target);
-    const catalogueSource: ViewingSession['catalogueSource'] =
-      !review && tab && catalogRefresh.liveCatalogAllowed(target, id) ? {} : undefined;
     let seenMedia = false;
     const observe =
-      onLive && (trace || catalogueSource)
+      onLive && trace
         ? (kind: string, bytes: Buffer) => {
-            if (kind === 'F') trace?.('nativeFormat');
+            if (kind === 'F') trace('nativeFormat');
             if (!seenMedia && kind === 'M' && bytes.toString('ascii', 4, 8) === 'moof') {
               seenMedia = true;
-              trace?.('nativeFragment');
-              if (catalogueSource) catalogueSource.firstMediaAt = performance.now();
+              trace('nativeFragment');
             }
             return onLive(kind, bytes);
           }
@@ -121,7 +115,6 @@ export function createLiveSessions({
       tab,
       revision,
       recordingSource,
-      catalogueSource,
     });
     sessions.set(target.group, session);
     let opened = false;
@@ -200,7 +193,7 @@ export function createLiveSessions({
     let trace: Trace | undefined;
     if (target) {
       power.assertPowered(target);
-      void idleReads.preempt(target.group);
+      void idleReads.preempt(target.group, 'fastVideo');
       if (controls.has(target.group)) return null;
       const native = busy.get(target.group);
       const group = shared.get(target.group);
@@ -252,7 +245,7 @@ export function createLiveSessions({
   ) {
     await power.load();
     power.assertPowered(target);
-    await idleReads.preempt(target.group);
+    await idleReads.preempt(target.group, 'fastVideo');
     signal.throwIfAborted();
     let group = shared.get(target.group);
     if (group?.stopping) {

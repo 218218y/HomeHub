@@ -40,7 +40,7 @@ const routes = {
       'GET ' + cameraDevice + 'fast-videos',
       'GET ' + cameraDevice + 'fast-videos/{ticket}',
     ],
-    control: ['step', 'control', 'quality', 'talk', 'power', 'settings', 'locate', 'catalog-warmup', 'catalog-live']
+    control: ['step', 'control', 'quality', 'talk', 'power', 'settings', 'locate', 'catalog-warmup']
       .map(action => 'POST ' + cameraDevice + action)
       .concat(
         'GET ' + cameraDevice + 'power',

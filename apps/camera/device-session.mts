@@ -40,7 +40,6 @@ export interface ViewingSession extends DeviceSession, Pick<TalkSession, 'talkTu
   talk: boolean | undefined;
   talkPCMA: boolean | undefined;
   recordingSource: { generation: string } | undefined;
-  catalogueSource: { firstMediaAt?: number } | undefined;
   archiveSpeed?: number;
   archiveInterrupted?: boolean;
 }
@@ -122,7 +121,6 @@ export function bindDeviceSession(
   let stopping = false;
   let openFailure: Error | undefined;
   let connected = false;
-  let liveTransport: string | undefined;
   let archiveFault = false;
   let idleTimer: NodeJS.Timeout | undefined;
   const readyTimer = setTimeout(() => {
@@ -157,7 +155,6 @@ export function bindDeviceSession(
     }
     if (kind === 'R') {
       connected = true;
-      if (bytes.length <= 32) liveTransport = bytes.toString('ascii');
       return;
     }
     if (!review) onLive?.(kind, bytes);
@@ -193,9 +190,6 @@ export function bindDeviceSession(
     stop,
     get closing() {
       return stopping || signal.aborted;
-    },
-    get liveTransport() {
-      return liveTransport;
     },
     async command<T = unknown>(
       operation: string,

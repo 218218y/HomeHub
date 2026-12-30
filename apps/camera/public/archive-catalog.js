@@ -9,7 +9,7 @@ import { catalogNotice } from './camera-http.js';
 
 /** @template {import('./archive-controller.js').Target} T @param {import('./archive-parts.js').Archive<T>} archive */
 export function archiveCatalog(archive) {
-  const { state, externalFullscreen, onCatalog, requests, lifetime, blocked, beforeRead, onReadOutcome } = archive;
+  const { state, externalFullscreen, onCatalog, requests, lifetime, blocked, onReadOutcome } = archive;
 
   /** @param {Catalog} result @param {number | undefined} at */
   function showCatalog(result, at, preservePosition = false) {
@@ -146,27 +146,26 @@ export function archiveCatalog(archive) {
     }
   }
 
-  /** @param {{date?: string | undefined, refresh?: boolean}} [options] */
+  /**
+   * Reads the list from the card. It takes nothing from a live picture of the camera; a recording that plays here ends.
+   * @param {{date?: string | undefined, refresh?: boolean}} [options]
+   */
   async function load({ date, refresh = false } = {}) {
     if (lifetime.signal.aborted || !state.camera || blocked()) return;
     const target = state.camera;
+    archive.release();
     const { signal } = archive.navigate();
-    state.mediaLease?.abort();
-    archive.player.reset();
     archive.selectClip(undefined);
     const params = new URLSearchParams();
     if (date) params.set('date', date);
     if (refresh) params.set('refresh', '1');
     archive.setNotice('טוען הקלטות מכרטיס הזיכרון…');
     try {
-      await beforeRead?.(signal, 'catalog');
-      signal.throwIfAborted();
-      const { result } = await requests.lookup(target, params, signal);
+      const result = await requests.lookupCard(target, params, signal);
       signal.throwIfAborted();
       const displayed = showLoadedCatalog(result, date, false);
       archive.setNotice(catalogMessage(displayed));
-      if (onReadOutcome) onReadOutcome('catalog');
-      else archive.release();
+      onReadOutcome?.('catalog');
       return displayed;
     } catch (error) {
       if (signal.aborted) return;
@@ -174,8 +173,7 @@ export function archiveCatalog(archive) {
         showCatalog({ ...state.data, catalogStatus: 'stale' }, undefined, true);
       }
       archive.setNotice(/** @type {Error} */ (error).message, true);
-      if (onReadOutcome) onReadOutcome('catalog-error');
-      else archive.releaseReader();
+      onReadOutcome?.('catalog');
     }
   }
 

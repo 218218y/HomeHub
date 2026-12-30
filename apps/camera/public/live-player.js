@@ -8,7 +8,6 @@ import {
   isArchived,
   isDisplayed,
   isSuspended,
-  samePhysical,
   usesNative,
   usesShared,
 } from './live-choice.js';
@@ -288,7 +287,7 @@ async function mountPlayback(camera) {
       camera.live = true;
       void applyLiveQuality(camera);
       camera.liveSince = now;
-      if (camera.features?.catalogLiveTrial && camera.native && !camera.sharedNative) scheduleCatalogueRefresh(1800);
+      if (camera.features?.catalogWarmup) scheduleCatalogueRefresh(1800);
       if (camera.native) camera.talk.playing(player);
       camera.error = undefined;
       camera.networkWarning = undefined;
@@ -414,13 +413,6 @@ export function reconcile() {
 /** @param {Camera} camera @param {boolean} wanted */
 export function setWanted(camera, wanted, retry = false) {
   if (wanted && camera.catalogPending) return;
-  if (
-    wanted &&
-    page.catalogueWarmup &&
-    !page.catalogueWarmup.viaLive &&
-    (page.catalogueWarmup.camera === camera || samePhysical(page.catalogueWarmup.camera, camera))
-  )
-    page.catalogueWarmup.controller.abort();
   if (!wanted && page.allStreams?.remaining.has(camera.id)) page.allStreams.cancelled = true;
   if (!wanted) {
     camera.controlOpening?.abort();

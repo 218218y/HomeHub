@@ -47,7 +47,7 @@ import { createLiveQualityPreference } from './live-quality-preference.js';
  *   queuedAt?: number | undefined, liveSince?: number | undefined, archiveVolume?: number | undefined,
  *   locating?: (AbortController & {checkingNetwork?: boolean | undefined}) | undefined,
  *   controlTicket?: string | undefined, controlOpening?: AbortController | undefined,
- *   catalogUnsupportedPlayer?: Player | null, catalogLiveAfter?: number, catalogIdleAfter?: number | undefined,
+ *   catalogAfter?: number | undefined,
  *   nextLocateAt?: number | undefined
  * }} Camera
  */
@@ -65,7 +65,7 @@ export const byId = id => /** @type {HTMLElement} */ (document.getElementById(id
  *   catalogRetry: Timer | undefined, catalogOrder: string[], presentationRevision: number,
  *   queueTimer: Timer | undefined, hiddenTimer: Timer | undefined, playbackRequest: AbortController | undefined,
  *   catalogReadyMs: number | undefined, firstLiveFrameMs: number | undefined,
- *   catalogueWarmup: {controller: AbortController, camera: Camera, viaLive: boolean} | undefined,
+ *   catalogueWarmup: {controller: AbortController, camera: Camera} | undefined,
  *   archiveGroup: string | undefined, archiveLiveId: string | undefined, otherArchives: Set<string>,
  *   cardReviews: Set<NonNullable<Camera['review']>>,
  *   allStreams: {

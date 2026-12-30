@@ -93,9 +93,9 @@ test('short successful pictures do not qualify as a stable native connection and
   assert.equal(other.nextLocateAt, undefined);
   reserveCatalogConnectionRetry(camera, all, 90000);
   reserveCatalogConnectionRetry(peer, all, 50000);
-  assert.equal(peer.catalogIdleAfter, 90000);
-  assert.equal(camera.catalogIdleAfter, 90000);
-  assert.equal(other.catalogIdleAfter, undefined);
+  assert.equal(peer.catalogAfter, 90000);
+  assert.equal(camera.catalogAfter, 90000);
+  assert.equal(other.catalogAfter, undefined);
 });
 
 test('server locate gate reserves once per physical group and returns the remaining cooldown', () => {

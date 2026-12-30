@@ -161,7 +161,6 @@ test(
     delete env.CAMERA_ARCHIVE_RECORDING_IDS;
     delete env.CAMERA_GO2RTC_RECORDING_IDS;
     delete env.CAMERA_CATALOG_IDLE_IDS;
-    delete env.CAMERA_CATALOG_LIVE_IDS;
     const child = spawn(
       process.execPath,
       ['--import', pathToFileURL(hook).href, fileURLToPath(new URL('../server.mjs', import.meta.url))],
@@ -213,7 +212,6 @@ test(
     assert.equal(native.features.liveRecording, true);
     assert.equal(native.features.archiveRecording, true);
     assert.equal(native.features.catalogWarmup, true);
-    assert.equal(native.features.catalogLiveTrial, true);
     assert.equal(native.features.go2rtcRecording, undefined);
     assert.equal(online.cameras[1].features?.liveRecording, undefined);
     assert.equal(online.cameras[1].features?.archiveRecording, undefined);
@@ -291,11 +289,6 @@ test(
         assert.equal(response.status, 200);
         return response.json();
       });
-    const deferred = await warm();
-    assert.equal(deferred.status, 'deferred');
-    assert.equal(deferred.checkedAt, null);
-    assert.equal(deferred.lastRefresh, null);
-    assert.ok(deferred.retryInMs <= 15000 && deferred.retryInMs > 0);
     const cachedResponse = await fetch(cached);
     assert.equal(cachedResponse.status, 200);
     assert.equal(cachedResponse.headers.get('cache-control'), 'no-store');
@@ -304,6 +297,15 @@ test(
     assert.deepEqual(decodeArchiveCatalog(cacheMiss), cacheMiss);
     assert.equal((await fetch(cached + '&refresh=1')).status, 400);
     assert.equal((await fetch(cached, { headers: { Origin: 'https://foreign.invalid' } })).status, 403);
+    const beside = await warm();
+    assert.deepEqual(
+      [beside.status, beside.lastRefresh],
+      ['refreshed', 'complete'],
+      'the list is read beside a picture',
+    );
+    const asked = await fetch(origin + '/api/devices/' + native.id + '/archive?refresh=1');
+    assert.equal(asked.status, 200);
+    assert.equal(decodeArchiveCatalog(await asked.json()).catalogStatus, 'complete');
     assert.equal((await json('/health')).device.liveClients, 1);
     assert.equal((await json('/health')).device.archiveRequests, 0);
     assert.equal((await json('/health')).device.cameraLeases, 0);

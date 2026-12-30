@@ -5,24 +5,36 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { archiveQueue } from '../archive-queue.mts';
+import { backgroundConnectionRecovery } from '../connection-recovery.mts';
+import { createCameraOccupancy } from '../device-occupancy.mts';
 import { idleCatalog } from '../idle-catalog.mts';
+import { recordingListReader } from '../recording-list-reader.mts';
 
-test('preempting a warm-up leaves the global slot occupied until physical cleanup', async () => {
+test('preempting a warm-up leaves the slot of its kind occupied until physical cleanup', async () => {
   const scheduler = idleCatalog();
   const viewer = new AbortController();
   const entered = Promise.withResolvers();
   const cleaned = Promise.withResolvers();
-  const running = scheduler.run('camera-a', viewer.signal, async signal => {
-    const stop = new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
-    entered.resolve();
-    await stop;
-    await cleaned.promise;
-  });
+  const running = scheduler.run(
+    'camera-a',
+    viewer.signal,
+    async signal => {
+      const stop = new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+      entered.resolve();
+      await stop;
+      await cleaned.promise;
+    },
+    'catalogue',
+  );
   await entered.promise;
   assert.equal(scheduler.preempt('camera-b'), undefined);
   const release = scheduler.preempt('camera-a');
   assert.equal(
-    scheduler.run('camera-b', viewer.signal, () => assert.fail()),
+    scheduler.run('camera-b', viewer.signal, () => assert.fail(), 'catalogue'),
+    undefined,
+  );
+  assert.equal(
+    scheduler.run('camera-a', viewer.signal, () => assert.fail()),
     undefined,
   );
   cleaned.resolve();
@@ -735,14 +747,88 @@ test('a fast video and a catalogue read different cameras together, and never on
       else signal.addEventListener('abort', resolve);
     });
   const page = new AbortController();
-  const catalogue = idle.run('yard', page.signal, held);
-  assert.equal(idle.active, true);
+  const catalogue = idle.run('yard', page.signal, held, 'catalogue');
   assert.equal(idle.run('yard', page.signal, held, 'fastVideo'), undefined);
   const video = idle.run('door', page.signal, held, 'fastVideo');
   assert.equal(idle.run('lobby', page.signal, held, 'fastVideo'), undefined);
+  assert.equal(idle.run('lobby', page.signal, held, 'catalogue'), undefined);
+  const asked = idle.run('lobby', page.signal, held);
+  assert.ok(asked, 'a list that somebody waits for does not queue behind the background');
+  assert.equal(idle.preempt('yard', 'fastVideo'), undefined);
   await idle.preempt('yard');
   await catalogue;
-  assert.equal(idle.active, false, 'a fast video does not delay the reading of a catalogue');
+  assert.ok(idle.run('yard', page.signal, held, 'catalogue'), 'a fast video does not delay the reading of a catalogue');
   await idle.close();
-  await video;
+  await Promise.all([video, asked]);
+});
+
+test('the list of recordings is read beside a live picture, and gives way to everything else', async () => {
+  const target = { group: 'yard' };
+  const never = new AbortController().signal;
+  const idleReads = idleCatalog();
+  const power = { load: async () => {}, assertPowered() {} };
+  const backgroundRecovery = backgroundConnectionRecovery();
+  const occupancy = createCameraOccupancy({
+    power,
+    idleReads,
+    backgroundRecovery,
+    readEngineStreams: async () => ({}),
+  });
+  let projecting = false;
+  const lists = recordingListReader({
+    occupancy,
+    idleReads,
+    power,
+    backgroundRecovery,
+    addressProjecting: () => projecting,
+  });
+  const events = [];
+  const list = () =>
+    idleReads.run(target.group, never, async signal => {
+      while (!signal.aborted) await new Promise(resolve => setImmediate(resolve));
+      events.push('list ended');
+    });
+  const hold = async session => {
+    const opened = Promise.withResolvers();
+    const end = Promise.withResolvers();
+    const done = occupancy.exclusive(
+      target,
+      never,
+      async () => {
+        events.push('camera opened');
+        opened.resolve();
+        await end.promise;
+      },
+      session,
+    );
+    await opened.promise;
+    return async () => {
+      end.resolve();
+      await done;
+    };
+  };
+
+  let reading = list();
+  const closeLive = await hold({ owner: 'viewer' });
+  assert.deepEqual(events, ['camera opened'], 'a picture that opens leaves the list alone');
+  assert.equal(lists.obstacle(target), undefined);
+  await closeLive();
+  for (const [session, reason] of [
+    [{ owner: 'viewer', review: true }, 'archiveInUse'],
+    [undefined, 'cameraBusy'],
+  ]) {
+    events.length = 0;
+    const release = await hold(session);
+    await reading;
+    assert.deepEqual(events, ['list ended', 'camera opened']);
+    assert.equal(lists.obstacle(target), reason);
+    await assert.rejects(lists.read(target, never), { message: reason, status: 409 });
+    await release();
+    assert.equal(lists.obstacle(target), undefined);
+    reading = list();
+  }
+  projecting = true;
+  assert.equal(lists.obstacle(target), 'cameraBusy');
+  await idleReads.close();
+  await reading;
 });

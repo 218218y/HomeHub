@@ -1,7 +1,7 @@
-// Reads the list of recordings of a visible camera ahead of time, one camera at a time.
+// Reads the list of recordings of a visible camera ahead of time, one camera at a time, beside its live picture.
 import { readJson } from './bounded-json.js';
-import { canUseNativeActions, isArchived, isDisplayed } from './live-choice.js';
-import { cameraPower, devices, liveTab, page, shortcut } from './live-page.js';
+import { canUseNativeActions, isArchived, isDisplayed, samePhysical } from './live-choice.js';
+import { cameraPower, devices, page, shortcut } from './live-page.js';
 import { reserveCatalogConnectionRetry } from './live-policy.js';
 import { archive } from './live-review.js';
 import { mount } from './runtime.js';
@@ -34,51 +34,52 @@ export function clearCatalogueWakeup() {
   catalogueWakeAt = Infinity;
 }
 
+/**
+ * When the list may be read beside the pictures of these lenses: at once where nothing plays, and a moment after a
+ * live picture began. A picture that is still opening goes first.
+ * @param {Camera[]} lenses
+ */
+function pictureSettledAt(lenses) {
+  let at = 0;
+  for (const lens of lenses) {
+    if (!lens.wanted && !lens.player) continue;
+    if (!lens.live) return undefined;
+    at = Math.max(at, (lens.liveSince ?? 0) + 1500);
+  }
+  return at;
+}
+
 async function warmCatalogue() {
   if (!page.canControl || !page.active || document.hidden) return;
   if (!page.inventoryAvailable || page.catalogueWarmup || archive.active) return;
   const now = performance.now();
   const cameras = [...devices.values()];
-  const occupiedGroups = new Set(
-    cameras
-      .filter(camera => camera.wanted || camera.player)
-      .map(camera => camera.features?.group)
-      .filter(Boolean),
-  );
-  /** @type {{camera: Camera, viaLive: boolean, nextAt: number, priority: number}[]} */
+  /** @type {{camera: Camera, nextAt: number, priority: number}[]} */
   const candidates = [];
   for (const camera of cameras) {
     const power = cameraPower.get(camera.features?.group);
     if (
+      !camera.features?.catalogWarmup ||
       power?.busy ||
       power?.on === false ||
       power?.on === null ||
-      camera.features?.powerPending ||
+      camera.features.powerPending ||
       !isDisplayed(camera) ||
       !canUseNativeActions(camera) ||
-      camera.features?.addressStatus !== 'ready' ||
+      camera.features.addressStatus !== 'ready' ||
       isArchived(camera)
     )
       continue;
-    const live =
-      camera.features.catalogLiveTrial &&
-      camera.native &&
-      !camera.sharedNative &&
-      camera.live &&
-      camera.catalogUnsupportedPlayer !== camera.player;
-    const idle =
-      camera.features.catalogWarmup && !camera.wanted && !camera.player && !occupiedGroups.has(camera.features.group);
-    if (!live && !idle) continue;
-    const nextAt = live
-      ? Math.max(camera.catalogLiveAfter ?? 0, (camera.liveSince ?? 0) + 1500)
-      : (camera.catalogIdleAfter ?? 0);
+    const settledAt = pictureSettledAt(cameras.filter(other => other === camera || samePhysical(other, camera)));
+    if (settledAt === undefined) continue;
+    const nextAt = Math.max(camera.catalogAfter ?? 0, settledAt);
     const priority =
       camera.review?.timelineVisible || camera.id === page.focusId || camera.id === page.fullscreenId
         ? 0
-        : live
+        : camera.live
           ? 1
           : 2;
-    candidates.push({ camera, viaLive: Boolean(live), nextAt, priority });
+    candidates.push({ camera, nextAt, priority });
   }
   const candidate = candidates
     .filter(value => value.nextAt <= now)
@@ -88,28 +89,20 @@ async function warmCatalogue() {
       scheduleCatalogueRefresh(Math.max(100, Math.min(...candidates.map(value => value.nextAt)) - now));
     return;
   }
-  const { camera, viaLive } = candidate;
-  const action = viaLive ? 'catalog-live' : 'catalog-warmup';
-  const deadline = viaLive ? 'catalogLiveAfter' : 'catalogIdleAfter';
-  const player = camera.player;
+  const { camera } = candidate;
   const controller = new AbortController();
-  page.catalogueWarmup = { controller, camera, viaLive };
+  page.catalogueWarmup = { controller, camera };
   let retry = 30000;
   let cacheChanged = false;
   camera.review?.backgroundChanged();
   try {
-    /** @type {Record<string, string>} */
-    const headers = { 'X-Camera-Action': action };
-    const body = viaLive ? JSON.stringify({ view: camera.owner, tab: liveTab }) : undefined;
-    if (body) headers['Content-Type'] = 'application/json';
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(58000)]);
-    const response = await fetch(mount + '/api/devices/' + camera.id + '/' + action, {
+    const response = await fetch(mount + '/api/devices/' + camera.id + '/catalog-warmup', {
       method: 'POST',
-      headers,
-      ...(body && { body }),
+      headers: { 'X-Camera-Action': 'catalog-warmup' },
       signal,
     });
-    const result = /** @type {{status?: string, retryInMs?: number, reason?: string, error?: string}} */ (
+    const result = /** @type {{status?: string, retryInMs?: number, reason?: string}} */ (
       await readJson(response, signal, 1024 * 1024)
     );
     if (
@@ -120,16 +113,14 @@ async function warmCatalogue() {
     ) {
       retry = Math.min(300000, Math.max(1000, result.retryInMs));
       cacheChanged = result.status !== 'deferred';
-      if (!viaLive && result.status === 'deferred' && result.reason === 'connectionCooldown') {
+      if (result.status === 'deferred' && result.reason === 'connectionCooldown') {
         reserveCatalogConnectionRetry(camera, [...devices.values()], performance.now() + retry);
       }
-    } else if (viaLive && ['unsupported', 'sessionExpired'].includes(result.error ?? '') && camera.player === player) {
-      camera.catalogUnsupportedPlayer = player;
     }
   } catch {
     /* The catalogue panel keeps its saved data and manual refresh. */
   } finally {
-    camera[deadline] = Math.max(camera[deadline] ?? 0, performance.now() + retry + Math.random() * 1000);
+    camera.catalogAfter = Math.max(camera.catalogAfter ?? 0, performance.now() + retry + Math.random() * 1000);
     page.catalogueWarmup = undefined;
     camera.review?.backgroundChanged(cacheChanged);
     scheduleCatalogueRefresh(350);

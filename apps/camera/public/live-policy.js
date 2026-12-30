@@ -2,7 +2,7 @@
  * What these rules read of a camera on the page.
  * @typedef {{
  *   id: string, wanted?: boolean, player?: unknown, mounting?: unknown, locating?: unknown,
- *   catalogIdleAfter?: number | undefined, authAddressBlocked?: boolean, engineAuthBlocked?: boolean,
+ *   catalogAfter?: number | undefined, authAddressBlocked?: boolean, engineAuthBlocked?: boolean,
  *   nextLocateAt?: number | undefined, features?: {group?: string} | undefined,
  *   archivePaused?: boolean, audioBlocked?: boolean, soundEnabled?: boolean
  * }} LiveCamera
@@ -153,8 +153,7 @@ export function reserveAddressLookup(camera, peers, until) {
 
 /** @param {LiveCamera} camera @param {LiveCamera[]} peers @param {number} until */
 export function reserveCatalogConnectionRetry(camera, peers, until) {
-  for (const other of physicalPeers(camera, peers))
-    other.catalogIdleAfter = Math.max(other.catalogIdleAfter ?? 0, until);
+  for (const other of physicalPeers(camera, peers)) other.catalogAfter = Math.max(other.catalogAfter ?? 0, until);
 }
 
 // A rejected MISS proof may have been presented to an obsolete address.

@@ -476,7 +476,7 @@ test('HTTPS portal isolates permissions, relays streams, and revokes open connec
       'POST',
       'live-recording',
     ]),
-    ...['locate', 'catalog-warmup', 'catalog-live'].map(verb => [cameraApi + '/' + verb, 'POST', verb]),
+    ...['locate', 'catalog-warmup'].map(verb => [cameraApi + '/' + verb, 'POST', verb]),
     ['/api/xiaomi-account', 'GET'],
     ['/api/xiaomi-account/signin', 'POST', 'xiaomi-account'],
     [downloadPath, 'GET'],

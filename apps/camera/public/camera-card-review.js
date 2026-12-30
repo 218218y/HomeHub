@@ -9,7 +9,7 @@ import { mount } from './runtime.js';
 
 /**
  * @typedef {import('./archive-contracts.js').Catalog} Catalog
- * @typedef {'live' | 'catalog' | 'opening' | 'archive'} Phase
+ * @typedef {'live' | 'opening' | 'archive'} Phase
  * @typedef {import('./archive-controller.js').Target & {
  *   card: HTMLElement, live: boolean, wanted: boolean, soundEnabled: boolean, audioBlocked?: boolean,
  *   archiveVolume?: number | undefined, talk: {stopAndConfirm: () => Promise<boolean>}, cancelMove: () => void,
@@ -65,7 +65,12 @@ export function bindCardReview(camera, host) {
   const view = mountCardWorkspace(
     { id: camera.id, card: camera.card, screen: camera.tile.screen },
     closedDock,
-    { load: loadRecordings, returnLive: () => returnLive(true), browse: () => host.browse(camera), day: chooseDay },
+    {
+      load: () => void loadRecordings(shownDay()),
+      returnLive: () => returnLive(true),
+      browse: () => host.browse(camera),
+      day: chooseDay,
+    },
     emptyWorkspace,
   );
   /** @type {string | undefined} */
@@ -83,6 +88,8 @@ export function bindCardReview(camera, host) {
   let cacheTimer;
   /** @type {Promise<Partial<Catalog> | undefined> | undefined} */
   let cacheOperation;
+  /** The read of the card that the viewer waits for, beside the live picture. @type {object | undefined} */
+  let loading;
   /** @type {string | undefined} */
   let today;
   const controller = archiveController(view, {
@@ -95,7 +102,7 @@ export function bindCardReview(camera, host) {
     async beforeRead(signal, purpose) {
       // The next read of the same picture: the camera is already held for it.
       if (purpose === 'continue' && ownerGroup !== undefined) return;
-      setPhase(purpose === 'catalog' ? 'catalog' : 'opening');
+      setPhase('opening');
       if (ownerGroup !== undefined) return;
       const group = camera.features?.group;
       if (!group) throw new Error('פרטי החיבור למצלמה אינם זמינים.');
@@ -130,7 +137,7 @@ export function bindCardReview(camera, host) {
       setPhase('archive');
     },
     onReadOutcome(outcome) {
-      if (outcome === 'catalog' || outcome === 'catalog-error' || ownerGroup === undefined) {
+      if (outcome === 'catalog' || ownerGroup === undefined) {
         controller.release();
         restoreLive();
         return;
@@ -142,18 +149,18 @@ export function bindCardReview(camera, host) {
   });
 
   function showCatalog() {
-    const working = host.warmingUp(camera) || Boolean(catalog?.refreshing);
+    const working = loading !== undefined || host.warmingUp(camera) || Boolean(catalog?.refreshing);
     const stamp = catalog?.checkedAt && new Date(catalog.checkedAt);
     const age = stamp && Number.isFinite(stamp.getTime()) ? 'נבדק ' + checkedAt.format(stamp) : '';
     const label = catalogLabels[catalog?.catalogStatus ?? ''];
     const activity = working
-      ? 'טוען רשימת הקלטות ברקע…'
+      ? 'טוען רשימת הקלטות…'
       : catalog?.lastRefresh === 'partial' && label !== 'רשימה חלקית'
         ? 'העדכון האחרון היה חלקי'
         : '';
     view.showDock({
       ready: catalog !== undefined && catalog.catalogStatus !== 'miss',
-      working: working || phase === 'catalog',
+      working,
       catalog: [activity, label, age].filter(Boolean).join(' · '),
     });
   }
@@ -170,7 +177,7 @@ export function bindCardReview(camera, host) {
   /** @param {string | undefined} [date] */
   async function cache(date, quiet = false) {
     clearTimeout(cacheTimer);
-    if (!opened || phase !== 'live' || (quiet && document.hidden)) return;
+    if (!opened || phase !== 'live' || loading || (quiet && document.hidden)) return;
     const request = controller.readCached({ date, quiet });
     cacheOperation = request;
     const result = await request;
@@ -226,17 +233,24 @@ export function bindCardReview(camera, host) {
   function updateLive() {
     updateClock();
     const live = camera.live ? 'חי' : camera.wanted ? 'מתחבר לשידור חי…' : 'השידור מושהה';
-    const modes = { live, catalog: 'טוען הקלטות מהכרטיס…', opening: 'פותח הקלטה…', archive: 'הקלטות' };
+    const modes = { live, opening: 'פותח הקלטה…', archive: 'הקלטות' };
     view.showDock({ mode: modes[phase] });
   }
 
-  function loadRecordings() {
+  const shownDay = () =>
+    catalog?.catalogStatus === 'miss' && !selectedDay ? undefined : (catalog?.date ?? selectedDay);
+
+  /** Reads the card while the live picture goes on. @param {string | undefined} date */
+  async function loadRecordings(date) {
     if (!opened || phase !== 'live') return;
     clearTimeout(cacheTimer);
-    void controller.load({
-      refresh: true,
-      date: catalog?.catalogStatus === 'miss' && !selectedDay ? undefined : (catalog?.date ?? selectedDay),
-    });
+    const request = (loading = {});
+    showCatalog();
+    await controller.load({ refresh: true, date });
+    if (loading !== request) return;
+    loading = undefined;
+    showCatalog();
+    scheduleCache();
   }
 
   /** @param {string} day */
@@ -244,7 +258,9 @@ export function bindCardReview(camera, host) {
     selectedDay = day || undefined;
     view.showDock({ day });
     controller.presentation.closeMenu('information', true);
-    void cache(selectedDay);
+    // The days share one list, so a read that is on its way goes on for the new day.
+    if (loading) void loadRecordings(selectedDay);
+    else void cache(selectedDay);
   }
 
   return {
@@ -255,6 +271,10 @@ export function bindCardReview(camera, host) {
     },
     get engaged() {
       return phase !== 'live';
+    },
+    /** The viewer asked for the list, and it is on its way beside the live picture. */
+    get loading() {
+      return loading !== undefined;
     },
     updateLive,
     hold: controller.hold,
@@ -296,7 +316,7 @@ export function bindCardReview(camera, host) {
     },
     close() {
       opened = false;
-      cacheOperation = selectedDay = catalog = today = undefined;
+      cacheOperation = loading = selectedDay = catalog = today = undefined;
       clearTimeout(cacheTimer);
       clearInterval(clockTimer);
       returnLive(false);

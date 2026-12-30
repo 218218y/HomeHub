@@ -347,7 +347,8 @@ async function cameraArchive(
   const view = params.get('view');
   const session = endpoint === 'session';
   const catalog = endpoint === 'catalog';
-  const cacheOnly = catalog && params.get('cacheOnly') === '1';
+  // The list of a day is read without holding the camera. Playing from it needs the page's own view.
+  const listOnly = catalog && !params.has('at') && view === null;
   const allowed = session
     ? ['camera', 'view']
     : catalog
@@ -379,7 +380,7 @@ async function cameraArchive(
     !camera.recordings ||
     camera.power !== 'allowed' ||
     camera.freshness !== 'current' ||
-    (!cacheOnly && camera.direct !== Boolean(view))
+    (!listOnly && camera.direct !== Boolean(view))
   )
     return json(res, 409, { error: 'shortcutUnavailable' });
   const query = new URLSearchParams(params);

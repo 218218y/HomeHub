@@ -1,5 +1,6 @@
 // Who holds each physical camera now: a native worker, pages that watch through the engine, or a page that was
-// promised the camera next. Every operation that opens a camera passes `exclusive`.
+// promised the camera next. Every operation that opens a camera passes `exclusive`, except the list of recordings,
+// which is read beside a live picture (`recording-list-reader.mts`).
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { EngineStreams } from './camera-addresses.mts';
@@ -119,7 +120,9 @@ export function createCameraOccupancy({
   ) {
     await power.load();
     power.assertPowered(target);
-    if (!warming) void idleReads.preempt(target.group);
+    // A live picture leaves the list of recordings alone. Everything else waits until it was put aside.
+    const watching = session !== undefined && !session.review;
+    if (!warming) void idleReads.preempt(target.group, watching ? 'fastVideo' : undefined);
     let reservation: Reservation | undefined;
     const lease = await busy.acquire(
       target.group,
@@ -146,6 +149,7 @@ export function createCameraOccupancy({
       },
     );
     try {
+      if (!warming && !watching) await idleReads.preempt(target.group);
       signal.throwIfAborted();
       return await task(reservation?.trace);
     } catch (error) {

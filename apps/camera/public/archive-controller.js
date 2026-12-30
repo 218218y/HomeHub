@@ -33,10 +33,10 @@ import { archiveState } from './archive-parts.js';
  *   mount?: string, fetcher?: typeof fetch, active?: boolean, externalFullscreen?: boolean, zoomMode?: () => 'page' | 'focus' | 'fullscreen' | undefined,
  *   claim?: (group: string | undefined) => void, blocked?: () => boolean,
  *   liveOwner?: (target: T) => string | undefined, releaseLive?: (target: T) => void,
- *   beforeRead?: (signal: AbortSignal, purpose?: 'catalog' | 'continue') => unknown,
+ *   beforeRead?: (signal: AbortSignal, purpose?: 'continue') => unknown,
  *   onCatalog?: (catalog: Catalog, at?: number) => void, onRequest?: (at: number) => void,
  *   onPosition?: (at: number) => void, onFrame?: () => void, onReady?: () => void, onUnavailable?: () => void,
- *   onReadOutcome?: (outcome: 'catalog' | 'catalog-error' | 'gap' | 'ended' | 'error') => void,
+ *   onReadOutcome?: (outcome: 'catalog' | 'gap' | 'ended' | 'error') => void,
  *   onNavigate?: (at: number, options: {person?: number | undefined}) => boolean,
  *   onTogglePlayback?: () => void, onChooseSpeed?: () => void, onTimeline?: (open: boolean) => void, sharedInstant?: () => number | undefined,
  *   recordAudio?: (() => boolean) | undefined, emptyMessage?: string

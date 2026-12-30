@@ -82,7 +82,7 @@ function PhaseButtons({ dock: { phase, picture, ready, working }, actions }: { d
         className="button camera-archive-load"
         aria-label={label}
         title={label}
-        hidden={phase !== 'live' && phase !== 'catalog'}
+        hidden={phase !== 'live'}
         disabled={working}
         onClick={actions.load}
       >

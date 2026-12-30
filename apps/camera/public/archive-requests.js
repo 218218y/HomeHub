@@ -1,4 +1,4 @@
-// Reads the list of recordings of a camera, and holds the connection that playback and lists share.
+// Reads the list of recordings of a camera, and holds the connection that recordings are played on.
 import { decodeArchiveCatalog, readArchiveJson } from './archive-contracts.js';
 import { recordingConnection } from './archive-media-lifecycle.js';
 import { checked } from './camera-http.js';
@@ -31,14 +31,22 @@ export function archiveRequests({ claim, liveOwner, releaseLive, mount = '', fet
     );
   }
 
-  /** @param {T} target @param {URLSearchParams} params @param {AbortSignal} signal */
-  async function lookupCache(target, params, signal) {
-    params.set('cacheOnly', '1');
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+  /** The list of one day, without holding the camera. @param {T} target @param {URLSearchParams} params @param {AbortSignal} signal @param {number} timeout */
+  async function day(target, params, signal, timeout) {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
     const response = await checked(read(pathFor(target) + '?' + params, { signal: deadline }));
     const date = params.get('date');
     return readArchiveJson(response, deadline, value => decodeArchiveCatalog(value, date === null ? {} : { date }));
   }
+
+  /** The list that the service keeps. @param {T} target @param {URLSearchParams} params @param {AbortSignal} signal */
+  function lookupCache(target, params, signal) {
+    params.set('cacheOnly', '1');
+    return day(target, params, signal, 5000);
+  }
+
+  /** The list on the card, which the service reads beside a live picture. @param {T} target @param {URLSearchParams} params @param {AbortSignal} signal */
+  const lookupCard = (target, params, signal) => day(target, params, signal, 30000);
 
   /** Holds the camera for playback without reading its list.
    * @param {T} target @param {boolean} replace */
@@ -47,12 +55,11 @@ export function archiveRequests({ claim, liveOwner, releaseLive, mount = '', fet
     return ownerFor(target, replace);
   }
 
-  /** @param {T} target @param {URLSearchParams} params @param {AbortSignal} signal */
+  /** The recording at one moment, on the connection that will play it.
+   * @param {T} target @param {URLSearchParams} params @param {AbortSignal} signal */
   async function lookup(target, params, signal, fresh = false) {
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
-    const date = params.get('date');
-    const at = params.get('at');
-    const query = { ...(date !== null && { date }), ...(at !== null && { at: Number(at) }) };
+    const query = { at: Number(params.get('at')) };
     /** @param {boolean} replace */
     const run = async replace => {
       deadline.throwIfAborted();
@@ -77,5 +84,5 @@ export function archiveRequests({ claim, liveOwner, releaseLive, mount = '', fet
     claim?.(undefined);
   }
 
-  return { mount, pathFor, ownerFor, hold, lookupCache, lookup, release };
+  return { mount, pathFor, ownerFor, hold, lookupCache, lookupCard, lookup, release };
 }

@@ -17,10 +17,10 @@ import type { createRecordingRoutes } from './device-recording-routes.mts';
 import type { Reply, Send } from './device-request.mts';
 import { bindDeviceSession, type ViewingSession } from './device-session.mts';
 import { startTool } from './device-tool.mts';
-import type { idleCatalog } from './idle-catalog.mts';
 import type { liveRecordings } from './live-recording.mts';
 import { type Clip } from './recording-catalog.mts';
 import type { createRecordingCatalogService } from './recording-catalog-service.mts';
+import type { RecordingListReader } from './recording-list-reader.mts';
 
 export type Sources = Inventory['sources'];
 export type RecordingRoutes = ReturnType<typeof createRecordingRoutes>;
@@ -34,7 +34,7 @@ export type Receiver = (
 export interface ArchiveRoutesOptions {
   sessions: Map<string, ViewingSession>;
   catalogs: ReturnType<typeof createRecordingCatalogService>;
-  idleReads: ReturnType<typeof idleCatalog>;
+  lists: RecordingListReader;
   archives: ReturnType<typeof archiveQueue>;
   files: ReturnType<typeof archiveFiles>;
   recordings: ReturnType<typeof liveRecordings> | null | undefined;

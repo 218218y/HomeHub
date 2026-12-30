@@ -61,7 +61,7 @@ function closeSiblingReviews(camera) {
 
 /**
  * Every camera keeps its own recording until it is sent back to live. A timeline that only lies over
- * a live picture gives its place to the next one.
+ * a live picture gives its place to the next one, unless its list is being read.
  * @param {Camera} camera @param {boolean} fullscreen
  */
 export function openCardReview(camera, fullscreen) {
@@ -69,7 +69,7 @@ export function openCardReview(camera, fullscreen) {
   const review = (camera.review ??= bindCardReview(camera, cardReviewHost));
   if (page.cardReviews.has(review)) review.setFullscreen(fullscreen);
   else {
-    for (const open of [...page.cardReviews]) if (!open.engaged) closeCardReview(open.camera);
+    for (const open of [...page.cardReviews]) if (!open.engaged && !open.loading) closeCardReview(open.camera);
     page.cardReviews.add(review);
     review.open(fullscreen);
   }

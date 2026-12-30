@@ -8,7 +8,6 @@ import { playbackOptions } from './archive-request.mts';
 import { cameraInventory } from './device-inventory.mts';
 import { DeviceError, videoType } from './device-protocol.mts';
 import { groupKey } from './device-request.mts';
-import { runTool } from './device-tool.mts';
 import { catalogDay, needsLookupCatalog, recordedSinceList, needsPlaybackCatalog } from './recording-catalog.mts';
 import { createArchivePlayback } from './device-archive-playback.mts';
 import {
@@ -21,8 +20,7 @@ import {
 export type { ArchiveReply } from './device-archive-reader.mts';
 
 export function createArchiveRoutes(options: ArchiveRoutesOptions) {
-  const { catalogs, idleReads, archives, files, recordings, backgroundRecovery, exclusive, waitCamera, headers, send } =
-    options;
+  const { catalogs, lists, archives, files, recordings, headers, send } = options;
   const reader = createArchiveReader(options);
   const { currentSession, readClip, saveCapture } = reader;
   const playClip = createArchivePlayback(options, reader);
@@ -34,13 +32,12 @@ export function createArchiveRoutes(options: ArchiveRoutesOptions) {
     start?: number,
     refresh = false,
   ): Promise<Index> {
-    const { url, abort, id, target, configured, revision, owner, session, indexKey } = request;
-    await idleReads.preempt(target.group);
-    abort.signal.throwIfAborted();
+    const { url, abort, id, target, revision, owner, session, indexKey } = request;
     const foreground = start !== undefined || url.searchParams.has('at');
     const result = await catalogs.refresh(indexKey, abort.signal, {
       foreground,
-      cancelWhenUnobserved: !owner,
+      // A read that nobody waits for any more still leaves its list behind.
+      cancelWhenUnobserved: false,
       read: (signal, onPromote) =>
         archives.run(
           target.group,
@@ -61,17 +58,7 @@ export function createArchiveRoutes(options: ArchiveRoutesOptions) {
             }
             const entries: { partial: boolean } = owner
               ? await session!.command('catalog', {}, signal)
-              : JSON.parse(
-                  (
-                    await exclusive(target, signal, async () => {
-                      await waitCamera(target.did, configured, signal);
-                      const result = await runTool(target, 'catalog', {}, signal);
-                      signal.throwIfAborted();
-                      backgroundRecovery.authenticated(target);
-                      return result;
-                    })
-                  ).toString(),
-                );
+              : await lists.readNow(target, signal);
             signal.throwIfAborted();
             if ((await cameraInventory({ cachedOnly: true })).revision !== revision) {
               throw new DeviceError('sessionExpired', 410);

@@ -81,10 +81,10 @@ type CameraCall = DeviceCall & { target: CameraTarget };
 type Archive = ReturnType<typeof archiveOptions>;
 
 const matcher =
-  /^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk|power|settings|events|event-image|catalog-warmup|catalog-live|quality)(?:\/(\d{1,10}))?)$/;
-const commands = new Set(['step', 'locate', 'control', 'talk', 'catalog-warmup', 'catalog-live', 'quality']);
+  /^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk|power|settings|events|event-image|catalog-warmup|quality)(?:\/(\d{1,10}))?)$/;
+const commands = new Set(['step', 'locate', 'control', 'talk', 'catalog-warmup', 'quality']);
 // These answer from what is known already. They never start the native program to list the cameras.
-const cachedActions = new Set(['catalog-warmup', 'catalog-live', 'quality']);
+const cachedActions = new Set(['catalog-warmup', 'quality']);
 const hasBody = (req: IncomingMessage) =>
   Boolean(req.headers['transfer-encoding']) || Number(req.headers['content-length'] || 0) !== 0;
 
@@ -295,21 +295,9 @@ export function createDeviceRoutes({
         ) {
           throw new DeviceError('sessionExpired', 410);
         }
-        if (catalogRefresh.reading(session)) throw new DeviceError('cameraBusy', 409);
         await session.command('quality', { liveQuality: quality }, abort.signal);
       }
       if (!abort.signal.aborted) json({ sent: true });
-    },
-
-    async 'catalog-live'(call) {
-      const { req, id, target, revision, abort, json } = call;
-      if (!target) throw new DeviceError('invalidRequest', 400);
-      plainRequest(call);
-      const { view, tab } = (await input(req)) ?? {};
-      if (![view, tab].every(value => typeof value === 'string' && viewId.test(value)))
-        throw new DeviceError('invalidRequest', 400);
-      const result = await catalogRefresh.refreshLiveCatalogue(target, id, revision, view, tab, abort.signal);
-      if (!abort.signal.aborted) json(result);
     },
 
     async 'catalog-warmup'(call) {
@@ -361,13 +349,8 @@ export function createDeviceRoutes({
       plainRequest(call);
       const session = sessions.get(target.group);
       const value = await input(req, talkRequestLimit);
-      if (
-        session &&
-        value?.action === 'start' &&
-        (catalogRefresh.reading(session) || otherTalkActive(sessions.values(), session))
-      ) {
+      if (session && value?.action === 'start' && otherTalkActive(sessions.values(), session))
         throw new DeviceError('cameraBusy', 409);
-      }
       json(await talkCommand(session, id, value, abort.signal));
     },
   };
@@ -398,7 +381,7 @@ export function createDeviceRoutes({
       releaseControl(target, id, { tab, owner, ticket: release });
       return json({});
     }
-    await idleReads.preempt(target.group);
+    await idleReads.preempt(target.group, 'fastVideo');
     abort.signal.throwIfAborted();
     await power.load();
     json({ ticket: prepareControl(target, configured, id, { tab, owner }) });
@@ -472,12 +455,11 @@ export function createDeviceRoutes({
     return active?.id === id && active.owner === owner ? active : undefined;
   };
 
-  async function step({ req, id, target, configured, startText, abort, json }: CameraCall, owner: string | null) {
+  async function step({ req, id, target, configured, abort, json }: CameraCall, owner: string | null) {
     // The picture and the pad open together. The session may be a moment behind.
     for (let attempt = 0; owner && !sessions.has(target.group) && !shared.has(target.group) && attempt < 10; attempt++)
       await delay(150, undefined, { signal: abort.signal });
     const session = ownSession(target, id, owner);
-    if (catalogRefresh.reading(session) && startText !== undefined) throw new DeviceError('cameraBusy', 409);
     const body = await input(req);
     if (!body || !directions.has(body.direction)) throw new DeviceError('invalidRequest', 400);
     const sharedSession = owner && shared.get(target.group);
@@ -506,7 +488,7 @@ export function createDeviceRoutes({
     cacheOnly: boolean,
     reply: ArchiveReply,
   ) {
-    const { url, id, target, configured, revision, startText } = call;
+    const { url, id, target, configured, revision } = call;
     const review = url.searchParams.get('mode') === 'archive';
     if (!supportsAction(target, action, review)) throw new DeviceError('unsupported', 404);
     const indexKey = recordingIndexKey(target, revision);
@@ -529,7 +511,6 @@ export function createDeviceRoutes({
     if (action === 'session') return openSession(call, owner, review);
     if (action === 'step') return step(call, owner);
     const session = ownSession(target, id, owner);
-    if (catalogRefresh.reading(session) && startText !== undefined) throw new DeviceError('cameraBusy', 409);
     await serveArchive({ ...call, ...archive, owner, session, cachedExport, indexKey }, reply);
   }
 

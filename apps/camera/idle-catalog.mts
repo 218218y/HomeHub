@@ -1,30 +1,27 @@
-/** Two kinds of background reading. Each does one camera at a time, and never the same camera together. */
+/** Two kinds of background reading. Each does one camera at a time, and never the same camera together.
+ * A read that somebody waits for has no lane: it only keeps the others away from its own camera. */
 export type IdleLane = 'catalogue' | 'fastVideo';
 interface IdleRead {
   group: string;
-  lane: IdleLane;
+  lane: IdleLane | undefined;
   controller: AbortController;
   done: Promise<void>;
 }
 
-// A warming read never queues behind another owner. When preempted, it
-// retains its slot until the worker exits and its physical lease is released.
+// A background read never queues behind another one. When preempted, it
+// retains its slot until the worker exits.
 export function idleCatalog() {
   const active = new Set<IdleRead>();
   const find = (matches: (read: IdleRead) => boolean) => [...active].find(matches);
   let closed = false;
   return {
-    /** A catalogue is being read. */
-    get active() {
-      return find(read => read.lane === 'catalogue') !== undefined;
-    },
-    run(
-      group: string,
-      requester: AbortSignal,
-      read: (signal: AbortSignal) => Promise<void>,
-      lane: IdleLane = 'catalogue',
-    ) {
-      if (closed || requester.aborted || find(other => other.group === group || other.lane === lane)) return;
+    run(group: string, requester: AbortSignal, read: (signal: AbortSignal) => Promise<void>, lane?: IdleLane) {
+      if (
+        closed ||
+        requester.aborted ||
+        find(other => other.group === group || (lane !== undefined && other.lane === lane))
+      )
+        return;
       const controller = new AbortController();
       const signal = AbortSignal.any([controller.signal, requester]);
       const done = Promise.resolve()
@@ -36,8 +33,9 @@ export function idleCatalog() {
       active.add(entry);
       return done;
     },
-    preempt(group: string) {
-      const entry = find(read => read.group === group);
+    /** Ends the read of this camera, or only a read of the given kind, and waits for its worker. */
+    preempt(group: string, lane?: IdleLane) {
+      const entry = find(read => read.group === group && (!lane || read.lane === lane));
       entry?.controller.abort();
       return entry?.done.catch(() => {});
     },

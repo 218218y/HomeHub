@@ -558,6 +558,9 @@ test(
       (await fetch(archive + 'catalog' + params + '&date=2026-11-24&refresh=1', { headers: header })).status,
       200,
     );
+    const list = archive + 'catalog?camera=' + id;
+    assert.equal((await fetch(list + '&refresh=1', { headers: header })).status, 200, 'the list needs no view');
+    assert.equal((await fetch(list + '&at=1760000000', { headers: header })).status, 409);
     const lookup = archive + 'catalog' + params + '&at=1760000000';
     assert.equal((await fetch(lookup, { headers: header })).status, 200);
     assert.equal((await fetch(lookup + '&date=2026-11-24', { headers: header })).status, 400);
