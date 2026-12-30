@@ -1,4 +1,4 @@
-//! Qualified L20 room shortcut writes. No arbitrary vendor action endpoint.
+//! Qualified native shortcut writes. No arbitrary vendor action endpoint.
 use super::*;
 use crate::fault::Intact;
 use crate::{commands, drive, exclusion_run, manual_control};
@@ -133,6 +133,19 @@ fn encode(stages: &[Stage], original: Option<&Value>) -> anyhow::Result<Value> {
         } else {
             None
         };
+        if stage
+            .rooms
+            .iter()
+            .any(|r| r.room_id == room_task::WHOLE_HOME)
+        {
+            ensure!(
+                stage.rooms.len() == 1
+                    && previous.is_some_and(
+                        |old| old.len() == 1 && old[0].room_id == room_task::WHOLE_HOME
+                    ),
+                "whole-home targets require a matching original stage"
+            );
+        }
         let mut rooms = Vec::new();
         let mut unique = HashSet::new();
         for room in &stage.rooms {
@@ -226,6 +239,16 @@ async fn verify_change(robot: &Robot, intent: &Intent) -> anyhow::Result<bool> {
         }
     }
     Ok(true)
+}
+
+fn targets_available(stages: &[Stage], map: &dreame_map::Map) -> bool {
+    stages.iter().flat_map(|stage| &stage.rooms).all(|task| {
+        task.room_id == room_task::WHOLE_HOME
+            || task
+                .room_number()
+                .and_then(|id| map.rooms.get(&id))
+                .is_some_and(|room| !room.hidden)
+    })
 }
 
 async fn plan(robot: &Robot, device: Uuid, edit: Edit) -> anyhow::Result<(Intent, Value)> {
@@ -339,13 +362,7 @@ async fn plan(robot: &Robot, device: Uuid, edit: Edit) -> anyhow::Result<(Intent
         json!({"id": id, "type": 4})
     } else if let Some(stages) = stages {
         let raw = encode(&stages, (!create).then_some(&observation.detail))?;
-        ensure!(
-            stages.iter().flat_map(|stage| &stage.rooms).all(|room| map
-                .rooms
-                .get(&room.room_id)
-                .is_some_and(|room| !room.hidden)),
-            "room changed"
-        );
+        ensure!(targets_available(&stages, &map), "room changed");
         observation.detail = raw;
         if create {
             json!({"id":id,"mapId":floor,"type":1,"name":STANDARD.encode(&name),"tasks":observation.detail})
@@ -392,7 +409,7 @@ pub(crate) async fn save(
 ) -> Api<ResultView> {
     let (robot, epoch) = robot_context(&app)?;
     check_device(&app.live.read().intact(), device, epoch)?;
-    if !known_model(&robot) {
+    if !editor_supported(&robot) {
         return Err(StatusCode::FORBIDDEN);
     }
     let stop = app.stop.subscribe();
@@ -562,6 +579,26 @@ async fn save_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_home_edits_preserve_the_vendor_target_and_require_its_source() {
+        let raw = json!([[[-1, 2, 32, 1, 2, 1]]]);
+        let mut stages = [Stage {
+            source: Some(0),
+            rooms: tasks(&raw).unwrap().remove(0),
+        }];
+        stages[0].rooms[0].passes = 2;
+        assert_eq!(
+            encode(&stages, Some(&raw)).unwrap(),
+            json!([[[-1, 2, 32, 2, 2, 1]]])
+        );
+        assert!(encode(&stages, Some(&json!([[[1, 2, 32, 1, 2, 1]]]))).is_err());
+        stages[0].source = None;
+        assert!(encode(&stages, None).is_err());
+        assert!(tasks(&json!([[[-1, 2, 32, 1, 2, 1], [1, 2, 32, 1, 2, 1]]])).is_none());
+        assert!(tasks(&json!([[[-2, 2, 32, 1, 2, 1]]])).is_none());
+    }
+
     #[test]
     fn a_delete_only_verifies_with_every_other_row_preserved() {
         let mut catalogue = json!([{"id":32,"name":"A"},{"id":33,"name":"B"}]);

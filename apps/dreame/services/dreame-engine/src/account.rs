@@ -304,8 +304,16 @@ pub(super) async fn qualification_robot(
     data: &std::path::Path,
     expected_model: &str,
 ) -> anyhow::Result<(Uuid, dreame::Robot)> {
-    use dreame_cloud::TokenStore;
     let selected = std::fs::read_to_string(data.join("device"))?.parse::<Uuid>()?;
+    qualification_robot_by_id(data, expected_model, selected).await
+}
+
+pub(super) async fn qualification_robot_by_id(
+    data: &std::path::Path,
+    expected_model: &str,
+    selected: Uuid,
+) -> anyhow::Result<(Uuid, dreame::Robot)> {
+    use dreame_cloud::TokenStore;
     let location = data.join("session.dpapi");
     let saved = Vault::new(location.clone())
         .read()

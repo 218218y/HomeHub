@@ -231,6 +231,19 @@ fn floor_binding(raw: &Value, shortcut_id: u32) -> Option<i64> {
     entry["mapId"].as_i64().filter(|&id| id > 0)
 }
 
+// Editing and physical dispatch have separate hardware qualification.
+fn editor_profile(model: &str, firmware: &str) -> bool {
+    matches!(
+        (model, firmware),
+        (MODEL, FIRMWARE) | ("dreame.vacuum.r2416c", "4.3.9_1771")
+    )
+}
+
+fn editor_supported(robot: &Robot) -> bool {
+    let device = &robot.cloud_link().device;
+    editor_profile(&device.model, &device.firmware)
+}
+
 pub(super) fn known_model(robot: &Robot) -> bool {
     let device = &robot.cloud_link().device;
     device.model == MODEL && device.firmware == FIRMWARE
@@ -267,8 +280,16 @@ fn detail_view(qualified_model: bool, shortcut: Shortcut, binding: &Value, raw: 
             .to_string()
             .as_bytes(),
     );
-    let tasks = qualified_model.then(|| tasks(raw)).flatten();
-    let start_supported = (26..=128).contains(&id) && map_id.is_some() && tasks.is_some();
+    let tasks = tasks(raw);
+    let start_supported = qualified_model
+        && (26..=128).contains(&id)
+        && map_id.is_some()
+        && tasks.as_ref().is_some_and(|stages| {
+            stages
+                .iter()
+                .flatten()
+                .all(|task| task.room_number().is_some())
+        });
     Detail {
         shortcut,
         map_id,
@@ -324,8 +345,8 @@ pub(super) async fn list(State(app): State<App>, Path(device): Path<Uuid>) -> Ap
         Some(raw) => Ok(Json(Catalogue {
             status: "online",
             shortcuts: summaries(&raw).map_err(|_| StatusCode::BAD_GATEWAY)?,
-            write_supported: known_model(&robot),
-            delete_supported: known_model(&robot),
+            write_supported: editor_supported(&robot),
+            delete_supported: editor_supported(&robot),
             write_pending: editor::pending(&app, device),
             catalogue_revision: Some(editor::catalogue_revision(&raw)),
             start_blocked: editor::pending(&app, device)
@@ -536,9 +557,9 @@ pub(crate) async fn prepare_start(
         .ok_or_else(|| anyhow::anyhow!("unsupported shortcut tasks"))?;
     anyhow::ensure!(
         stages.is_none_or(|n| n == steps.len())
-            && steps.iter().flatten().all(|task| map
-                .rooms
-                .get(&task.room_id)
+            && steps.iter().flatten().all(|task| task
+                .room_number()
+                .and_then(|id| map.rooms.get(&id))
                 .is_some_and(|room| !room.hidden)),
         "shortcut rooms changed"
     );
@@ -583,6 +604,20 @@ mod tests {
         assert!(detail.start_supported);
         assert_eq!(detail.tasks.unwrap().len(), 3);
         assert!(!view(false, 32, &binding, &raw).start_supported);
+        assert!(editor_profile("dreame.vacuum.r2416c", "4.3.9_1771"));
+        assert!(!editor_profile("dreame.vacuum.r2416c", FIRMWARE));
+        assert!(editor_profile(MODEL, FIRMWARE));
+        assert!(!editor_profile("other", "4.3.9_1771"));
+        let home = json!([[[-1, 2, 32, 1, 2, 1]]]);
+        for can_dispatch in [true, false] {
+            let detail = view(can_dispatch, 32, &binding, &home);
+            assert!(!detail.start_supported);
+            assert_eq!(
+                room_task::encode_room_stages(&detail.tasks.unwrap()).unwrap(),
+                home
+            );
+        }
+        assert!(view(false, 32, &binding, &raw).tasks.is_some());
         assert!(!view(true, 32, &json!([]), &raw).start_supported);
         assert!(!view(true, 32, &binding, &json!([[[1, 1, 3, 1, 9, 33]]])).start_supported);
     }
@@ -706,6 +741,43 @@ mod tests {
                 "action": "4.1", "in": [{"piid": 1, "value": 25}, {"piid": 10, "value": "32"}]
             })
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "reads a real, explicitly selected robot"]
+    async fn hardware_shortcut_profile() -> anyhow::Result<()> {
+        let dir = std::env::var("DREAME_SHORTCUT_QUALIFICATION_DATA")?;
+        let model = std::env::var("DREAME_SHORTCUT_RESEARCH_MODEL")?;
+        let id = std::env::var("DREAME_SHORTCUT_READ_DEVICE")?.parse()?;
+        let (_, robot) =
+            crate::account::qualification_robot_by_id(std::path::Path::new(&dir), &model, id)
+                .await?;
+        let raw = required_catalogue(&robot).await?;
+        let entries = summaries(&raw)?;
+        println!(
+            "model={model} firmware={} count={}",
+            robot.cloud_link().device.firmware,
+            entries.len()
+        );
+        let floors = maps::read_floors(&robot).await?;
+        for entry in entries {
+            let observation = stable_observation(&robot, raw.clone(), entry.id).await?;
+            let floor = floor_binding(&observation.binding, entry.id);
+            let decoded = tasks(&observation.detail);
+            println!(
+                "activeFloor={} idle={} recognized={} exactRoundTrip={}",
+                floor.is_some() && floor == floors.active,
+                entry.activity == Activity::Idle,
+                decoded.is_some(),
+                decoded.is_some_and(|v| room_task::encode_room_stages(&v)
+                    .is_ok_and(|out| out == observation.detail))
+            );
+        }
+        println!(
+            "ready={}",
+            crate::commands::shortcut_qualification_ready(&robot).await?
+        );
+        Ok(())
     }
 
     // Deliberately not exposed through HTTP or the normal application build.

@@ -41,7 +41,7 @@ export function changeNativeMode(room: NativeShortcutTask, mode: NativeShortcutT
 export function nativeRoomEncodable(room: NativeShortcutTask): boolean {
   return (
     Number.isInteger(room.roomId) &&
-    room.roomId >= 1 &&
+    (room.roomId === -1 || room.roomId >= 1) &&
     room.roomId <= 63 &&
     nativeModes.includes(room.mode) &&
     nativePowers.includes(room.suction) &&
@@ -136,7 +136,9 @@ export function nativeStagesValid(
         new Set(stage.rooms.map(room => room.roomId)).size === stage.rooms.length &&
         stage.rooms.every(
           room =>
-            roomIds.includes(room.roomId) &&
+            (room.roomId === -1
+              ? stage.rooms.length === 1 && original?.rooms.length === 1 && original.rooms[0]?.roomId === -1
+              : roomIds.includes(room.roomId)) &&
             (nativeRoomEncodable(room) || original?.rooms.some(old => sameNativeRoom(room, old))),
         )
       );

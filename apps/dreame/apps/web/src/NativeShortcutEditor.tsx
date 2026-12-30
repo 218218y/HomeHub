@@ -293,7 +293,11 @@ export function NativeShortcutEditor({
                   {t('nativeStage')} {index + 1}
                 </strong>
                 <small>
-                  {stage.rooms.length ? `${stage.rooms.length} · ${t('nativeSelectedRooms')}` : t('nativePickRooms')}
+                  {stage.rooms[0]?.roomId === -1
+                    ? t('all')
+                    : stage.rooms.length
+                      ? `${stage.rooms.length} · ${t('nativeSelectedRooms')}`
+                      : t('nativePickRooms')}
                 </small>
               </div>
               <span className="native-stage-actions">
@@ -323,7 +327,11 @@ export function NativeShortcutEditor({
                   title={t('nativeDuplicateStage')}
                   aria-label={`${t('nativeDuplicateStage')} ${index + 1}`}
                   disabled={
-                    locked || stages.length >= 6 || !stage.rooms.length || !stage.rooms.every(nativeRoomEncodable)
+                    locked ||
+                    stages.length >= 6 ||
+                    stage.rooms[0]?.roomId === -1 ||
+                    !stage.rooms.length ||
+                    !stage.rooms.every(nativeRoomEncodable)
                   }
                   onClick={() => add(duplicateNativeStage(stage), index)}
                 >
@@ -342,57 +350,61 @@ export function NativeShortcutEditor({
                 </button>
               </span>
             </header>
-            <div className="native-room-heading">
-              <span>{t('nativePickRooms')}</span>
-              <div className="native-room-quick">
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={locked || !roomIds.some(id => !stage.rooms.some(room => room.roomId === id))}
-                  onClick={() => replace(index, { ...stage, rooms: appendNativeRooms(stage.rooms, roomIds) })}
-                >
-                  {t('nativeSelectAll')}
-                </button>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={locked || !stage.rooms.length}
-                  onClick={() => replace(index, { ...stage, rooms: [] })}
-                >
-                  {t('nativeClearRooms')}
-                </button>
-              </div>
-            </div>
-            <div className="native-room-picks" role="group" aria-label={t('nativePickRooms')}>
-              {rooms.map(room => {
-                const order = stage.rooms.findIndex(task => task.roomId === room.id);
-                const chosen = order >= 0;
-                return (
-                  <button
-                    type="button"
-                    key={room.id}
-                    className="secondary-button"
-                    aria-pressed={chosen}
-                    aria-label={roomName(room.id)}
-                    disabled={locked}
-                    onClick={() =>
-                      replace(index, {
-                        ...stage,
-                        rooms: chosen
-                          ? stage.rooms.filter(task => task.roomId !== room.id)
-                          : appendNativeRooms(stage.rooms, [room.id]),
-                      })
-                    }
-                  >
-                    <span className="native-room-mark" aria-hidden="true">
-                      {chosen ? order + 1 : <Plus size={13} />}
-                    </span>
-                    <span dir="auto">{roomName(room.id)}</span>
-                    {chosen && <Check size={14} aria-hidden="true" />}
-                  </button>
-                );
-              })}
-            </div>
+            {stage.rooms[0]?.roomId !== -1 && (
+              <>
+                <div className="native-room-heading">
+                  <span>{t('nativePickRooms')}</span>
+                  <div className="native-room-quick">
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={locked || !roomIds.some(id => !stage.rooms.some(room => room.roomId === id))}
+                      onClick={() => replace(index, { ...stage, rooms: appendNativeRooms(stage.rooms, roomIds) })}
+                    >
+                      {t('nativeSelectAll')}
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={locked || !stage.rooms.length}
+                      onClick={() => replace(index, { ...stage, rooms: [] })}
+                    >
+                      {t('nativeClearRooms')}
+                    </button>
+                  </div>
+                </div>
+                <div className="native-room-picks" role="group" aria-label={t('nativePickRooms')}>
+                  {rooms.map(room => {
+                    const order = stage.rooms.findIndex(task => task.roomId === room.id);
+                    const chosen = order >= 0;
+                    return (
+                      <button
+                        type="button"
+                        key={room.id}
+                        className="secondary-button"
+                        aria-pressed={chosen}
+                        aria-label={roomName(room.id)}
+                        disabled={locked}
+                        onClick={() =>
+                          replace(index, {
+                            ...stage,
+                            rooms: chosen
+                              ? stage.rooms.filter(task => task.roomId !== room.id)
+                              : appendNativeRooms(stage.rooms, [room.id]),
+                          })
+                        }
+                      >
+                        <span className="native-room-mark" aria-hidden="true">
+                          {chosen ? order + 1 : <Plus size={13} />}
+                        </span>
+                        <span dir="auto">{roomName(room.id)}</span>
+                        {chosen && <Check size={14} aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
             {!!stage.rooms.length && (
               <div className="native-stage-settings">
                 <div className="native-stage-settings-heading">

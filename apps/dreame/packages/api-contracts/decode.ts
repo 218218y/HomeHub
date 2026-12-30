@@ -169,7 +169,7 @@ export const decodeNativeShortcutWrite = shape({
   id: checked(positiveInteger, id => id <= 128),
 });
 const nativeTask = shape({
-  roomId: checked(positiveInteger, id => id <= 63),
+  roomId: checked(integer, id => id === -1 || (id >= 1 && id <= 63)),
   mode: choice('sweep', 'mop', 'both', 'sweepThenMop'),
   passes: checked(positiveInteger, n => n <= 3),
   suction: choice('quiet', 'standard', 'strong', 'turbo'),
@@ -186,7 +186,8 @@ export const decodeNativeShortcut: Decoder<NativeShortcutDetail> = checked(
         list(
           checked(
             unique(list(nativeTask), task => task.roomId),
-            rooms => rooms.length > 0 && rooms.length <= 63,
+            rooms =>
+              rooms.length > 0 && rooms.length <= 63 && (rooms.length === 1 || rooms.every(room => room.roomId !== -1)),
           ),
         ),
         stages => stages.length > 0 && stages.length <= 16,

@@ -32,7 +32,7 @@ pub(super) enum Route {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Task {
-    pub(super) room_id: u32,
+    pub(super) room_id: i32,
     mode: Mode,
     pub(super) passes: u8,
     suction: Suction,
@@ -40,13 +40,23 @@ pub(super) struct Task {
     route: Option<Route>,
 }
 
-fn read_room(row: &Value, unique: &mut HashSet<u32>) -> Option<Task> {
+pub(super) const WHOLE_HOME: i32 = -1;
+
+impl Task {
+    pub(super) fn room_number(&self) -> Option<u32> {
+        u32::try_from(self.room_id)
+            .ok()
+            .filter(|n| (1..=63).contains(n))
+    }
+}
+
+fn read_room(row: &Value, unique: &mut HashSet<i32>) -> Option<Task> {
     let [room, power, water, repeats, mode, packed] = row.as_array()?.as_slice() else {
         return None;
     };
-    let room_id = u32::try_from(room.as_u64()?)
+    let room_id = i32::try_from(room.as_i64()?)
         .ok()
-        .filter(|id| (1..=63).contains(id) && unique.insert(*id))?;
+        .filter(|id| (*id == WHOLE_HOME || (1..=63).contains(id)) && unique.insert(*id))?;
     let passes = u8::try_from(repeats.as_u64()?)
         .ok()
         .filter(|count| (1..=3).contains(count))?;
@@ -129,6 +139,13 @@ pub(super) fn tasks(raw: &Value) -> Option<Vec<Vec<Task>>> {
             let rooms = stage
                 .as_array()
                 .filter(|rooms| (1..=63).contains(&rooms.len()))?;
+            if rooms.len() > 1
+                && rooms
+                    .iter()
+                    .any(|r| r[0].as_i64() == Some(i64::from(WHOLE_HOME)))
+            {
+                return None;
+            }
             let mut unique = HashSet::new();
             rooms
                 .iter()
@@ -138,7 +155,7 @@ pub(super) fn tasks(raw: &Value) -> Option<Vec<Vec<Task>>> {
         .collect()
 }
 
-// Canonical rows for the L20 manual room editor. Existing vendor rows may
+// Canonical rows for the native shortcut editor. Existing vendor rows may
 // carry presets or extra fields and should be preserved when left unedited.
 pub(super) fn encode_room_stages(stages: &[Vec<Task>]) -> anyhow::Result<Value> {
     use anyhow::{Context, ensure};
@@ -159,7 +176,9 @@ pub(super) fn encode_room_stages(stages: &[Vec<Task>]) -> anyhow::Result<Value> 
                 .iter()
                 .map(|task| {
                     ensure!(
-                        (1..=63).contains(&task.room_id) && unique.insert(task.room_id),
+                        ((stage.len() == 1 && task.room_id == WHOLE_HOME)
+                            || (1..=63).contains(&task.room_id))
+                            && unique.insert(task.room_id),
                         "room IDs must be unique within the stage and in range"
                     );
                     ensure!((1..=3).contains(&task.passes), "passes must be in 1–3");

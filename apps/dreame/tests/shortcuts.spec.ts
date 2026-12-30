@@ -551,3 +551,56 @@ test('native shortcut studio creates and edits ordered room stages only after ex
     stages: [{ source: 1 }, { source: 0 }],
   });
 });
+
+test('X40 whole-home shortcut remains a single home target after editing', async ({ page }) => {
+  const floor = { id: '7', name: 'Main floor', revision: 'native-map' };
+  await mockBridge(page, { activeMap: floor.id, maps: [floor] });
+  await page.route('**/api/v1/maps/7?*', route =>
+    route.fulfill({ json: { ...demoMaps.main, id: floor.id, revision: floor.revision, deviceId: device.id } }),
+  );
+
+  const task = { roomId: -1, mode: 'both', passes: 1, suction: 'strong', wetness: 32, route: 'standard' } as const;
+  const detail: NativeShortcutDetail = {
+    shortcut: { id: 34, name: 'Home X40', activity: 'idle' },
+    mapId: '7',
+    revision: 'a'.repeat(64),
+    startSupported: false,
+    tasks: [[task]],
+  };
+  const writes: NativeShortcutEdit[] = [];
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts', route => {
+    if (route.request().method() === 'POST') {
+      writes.push(route.request().postDataJSON());
+      return route.fulfill({ json: { status: 'verified', id: 34 } });
+    }
+    return route.fulfill({
+      json: {
+        status: 'online',
+        shortcuts: [detail.shortcut],
+        startBlocked: false,
+        writeSupported: true,
+        deleteSupported: true,
+        writePending: false,
+        catalogueRevision: 'b'.repeat(64),
+      },
+    });
+  });
+  await page.route('**/api/v1/devices/test-robot/native-shortcuts/34', route => route.fulfill({ json: detail }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Cleaning shortcuts', exact: false }).first().click();
+  await page.getByRole('button', { name: 'Home X40', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Edit shortcuts' }).click();
+  await expect(dialog.locator('.native-plan-room-card').getByText('Whole home')).toBeVisible();
+  await expect(dialog.getByText('#-1')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Edit stages' }).click();
+  await expect(dialog.locator('.native-room-picks')).toHaveCount(0);
+  await dialog.getByLabel('Passes', { exact: true }).selectOption('2');
+  await dialog.getByRole('button', { name: 'Save to robot' }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toMatchObject({
+    operation: 'content',
+    id: 34,
+    stages: [{ source: 0, rooms: [{ ...task, passes: 2 }] }],
+  });
+});

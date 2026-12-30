@@ -18,7 +18,7 @@ const ignore = () => undefined;
 export function ShortcutMapPreview({
   map,
   deviceId,
-  rooms,
+  rooms: targets,
   exclusion,
   t,
 }: {
@@ -28,6 +28,7 @@ export function ShortcutMapPreview({
   exclusion?: Bounds;
   t: (key: TextKey) => string;
 }) {
+  const rooms = targets[0] === -1 ? [] : targets;
   const stage = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<Point>();
   useLayoutEffect(() => {

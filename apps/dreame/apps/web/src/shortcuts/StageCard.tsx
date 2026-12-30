@@ -7,6 +7,7 @@ import { localizedRoom } from '../map/roomNames';
 import { ShortcutMapPreview } from '../ShortcutMapPreview';
 
 export function roomName(map: MapData | undefined, id: number, t: (key: TextKey) => string) {
+  if (id === -1) return t('all');
   const room = map?.rooms.find(item => item.id === id);
   return room ? localizedRoom(room, false, t) : `#${id}`;
 }
@@ -38,7 +39,7 @@ export function StageCard({
             {t('nativeStage')} {stageIndex + 1}
           </h4>
           <small>
-            {stage.length} · {t('nativeSelectedRooms')}
+            {roomIds[0] === -1 ? t('all') : `${stage.length} · ${t('nativeSelectedRooms')}`}
             {stageModes.length ? ` · ${stageModes.join(' / ')}` : ''}
           </small>
         </div>

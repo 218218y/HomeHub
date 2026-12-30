@@ -41,9 +41,10 @@ export function StartConfirmation({
     askedDetails,
     confirmStart,
   } = model;
+  const previewOnly = askedDetails && !nativeShortcutCanStart(askedDetails);
   return (
     <Modal
-      title={t('nativeStartTitle')}
+      title={t(previewOnly ? 'nativeTitle' : 'nativeStartTitle')}
       closeLabel={t('close')}
       close={() => setConfirming(undefined)}
       className="shortcut-confirm"
@@ -66,7 +67,7 @@ export function StartConfirmation({
       {askedDetails && (!mapMatches || !mapReady) && (
         <p role="status">{t(mapMatches ? 'nativeMapAwaitingVerification' : 'nativeActiveMap')}</p>
       )}
-      {askedDetails && !nativeShortcutCanStart(askedDetails) && <p role="status">{t('nativeStartUnsupported')}</p>}
+      {previewOnly && <p role="status">{t('nativeStartUnsupported')}</p>}
       {askedDetails && nativeShortcutCanStart(askedDetails) && mapMatches && (
         <div className="shortcut-confirm-zone" data-state={zoneNow}>
           {zoneNow !== 'none' && (
@@ -114,25 +115,46 @@ export function StartConfirmation({
           {t('nativeDryingFirst')}
         </p>
       )}
-      {askedDetails && mapReady && !startable && !zoneBlocks(zoneNow) && zoneNow !== 'busy' && !waitingForLedger && (
-        <p role="status" className="info-copy">
-          {t('nativeRobotBusy')}
-        </p>
-      )}
+      {askedDetails &&
+        !previewOnly &&
+        mapReady &&
+        !startable &&
+        !zoneBlocks(zoneNow) &&
+        zoneNow !== 'busy' &&
+        !waitingForLedger && (
+          <p role="status" className="info-copy">
+            {t('nativeRobotBusy')}
+          </p>
+        )}
       {catalogue?.startBlocked && <p role="status">{t('nativeStartBlocked')}</p>}
       <div className="shortcut-confirm-actions">
         <button type="button" className="secondary-button" onClick={() => setConfirming(undefined)}>
           {t('cancelEdit')}
         </button>
-        <button
-          type="button"
-          className="primary-button"
-          disabled={!permitted || askedDetails === undefined}
-          onClick={confirmStart}
-        >
-          <Play size={16} aria-hidden="true" />
-          {t(asksToSkipZone ? 'nativeStartWithoutZone' : canYield ? 'nativeStopDryingStart' : 'nativeStartAction')}
-        </button>
+        {previewOnly ? (
+          catalogue?.writeSupported && (
+            <button
+              type="button"
+              className="primary-button"
+              onClick={() => {
+                setConfirming(undefined);
+                model.openEditor();
+              }}
+            >
+              {t('nativeEditShortcuts')}
+            </button>
+          )
+        ) : (
+          <button
+            type="button"
+            className="primary-button"
+            disabled={!permitted || askedDetails === undefined}
+            onClick={confirmStart}
+          >
+            <Play size={16} aria-hidden="true" />
+            {t(asksToSkipZone ? 'nativeStartWithoutZone' : canYield ? 'nativeStopDryingStart' : 'nativeStartAction')}
+          </button>
+        )}
       </div>
     </Modal>
   );
