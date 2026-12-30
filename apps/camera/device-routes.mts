@@ -5,7 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { archiveQueue } from './archive-queue.mts';
 import { requireArchiveSession } from './archive-request.mts';
 import type { createCameraEvents } from './camera-events.mts';
-import { canSwitchPower, hasLiveQuality, type createCameraPower } from './camera-power.mts';
+import { canSwitchPower, hasCameraSettings, hasLiveQuality, type createCameraPower } from './camera-power.mts';
 import { otherTalkActive, supportsTalk, talkCommand, talkRequestLimit } from './camera-talk.mts';
 import type { backgroundConnectionRecovery } from './connection-recovery.mts';
 import type { CameraAddressing } from './device-addressing.mts';
@@ -28,7 +28,7 @@ import {
   type Reply,
   type Send,
 } from './device-request.mts';
-import { hasReadOnlyCameraSettings, validSettingChange, type createCameraSettings } from './device-settings.mts';
+import { validSettingChange, type createCameraSettings } from './device-settings.mts';
 import { runTool } from './device-tool.mts';
 import type { idleCatalog } from './idle-catalog.mts';
 import { leaseCheckMs } from './live-socket.mts';
@@ -230,13 +230,10 @@ export function createDeviceRoutes({
 
     async settings(call) {
       const { req, target, abort, json } = call;
-      if (!target || !(canSwitchPower(target) || hasReadOnlyCameraSettings(target)))
-        throw new DeviceError('unsupported', 404);
+      if (!target || !hasCameraSettings(target)) throw new DeviceError('unsupported', 404);
       plainRequest(call);
-      if (req.method === 'GET') {
-        const report = await settings.read(target, abort.signal);
-        json(canSwitchPower(target) ? report : { ...report, writable: [], surveillanceWindowWritable: undefined });
-      } else if (req.method === 'POST') {
+      if (req.method === 'GET') json(await settings.read(target, abort.signal));
+      else if (req.method === 'POST') {
         const request = await input(req);
         if (request && typeof request === 'object' && Object.hasOwn(request, 'action')) {
           abort.signal.throwIfAborted();
@@ -263,7 +260,6 @@ export function createDeviceRoutes({
           json(result);
           return;
         }
-        if (!canSwitchPower(target)) throw new DeviceError('unsupported', 404);
         if (!validSettingChange(request)) throw new DeviceError('invalidRequest', 400);
         abort.signal.throwIfAborted();
         json(await settings.write(target, request));

@@ -1,5 +1,8 @@
+/** Two kinds of background reading. Each does one camera at a time, and never the same camera together. */
+export type IdleLane = 'catalogue' | 'fastVideo';
 interface IdleRead {
   group: string;
+  lane: IdleLane;
   controller: AbortController;
   done: Promise<void>;
 }
@@ -7,33 +10,41 @@ interface IdleRead {
 // A warming read never queues behind another owner. When preempted, it
 // retains its slot until the worker exits and its physical lease is released.
 export function idleCatalog() {
-  let active: IdleRead | undefined;
+  const active = new Set<IdleRead>();
+  const find = (matches: (read: IdleRead) => boolean) => [...active].find(matches);
   let closed = false;
   return {
+    /** A catalogue is being read. */
     get active() {
-      return active !== undefined;
+      return find(read => read.lane === 'catalogue') !== undefined;
     },
-    run(group: string, requester: AbortSignal, read: (signal: AbortSignal) => Promise<void>) {
-      if (closed || active || requester.aborted) return;
+    run(
+      group: string,
+      requester: AbortSignal,
+      read: (signal: AbortSignal) => Promise<void>,
+      lane: IdleLane = 'catalogue',
+    ) {
+      if (closed || requester.aborted || find(other => other.group === group || other.lane === lane)) return;
       const controller = new AbortController();
       const signal = AbortSignal.any([controller.signal, requester]);
       const done = Promise.resolve()
         .then(() => read(signal))
         .finally(() => {
-          active = undefined;
+          active.delete(entry);
         });
-      active = { group, controller, done };
+      const entry: IdleRead = { group, lane, controller, done };
+      active.add(entry);
       return done;
     },
     preempt(group: string) {
-      if (active?.group !== group) return;
-      active.controller.abort();
-      return active.done.catch(() => {});
+      const entry = find(read => read.group === group);
+      entry?.controller.abort();
+      return entry?.done.catch(() => {});
     },
-    close() {
+    async close() {
       closed = true;
-      active?.controller.abort();
-      return active?.done.catch(() => {});
+      for (const entry of active) entry.controller.abort();
+      await Promise.all([...active].map(entry => entry.done.catch(() => {})));
     },
   };
 }

@@ -32,6 +32,14 @@ export const cameraErrors = Object.freeze({
   archiveUnverified: 'לא ניתן לאמת שהקטע הגיע במלואו עם רצועות המדיה שלו. הקובץ לא נשמר.',
   archiveCapacity: 'אין כרגע מקום פנוי להכנת הורדה. נסו שוב לאחר סיום הורדות אחרות.',
   timedOut: 'המצלמה לא הגיבה בזמן. נסו שוב.',
+  fastVideoWaits: 'ממתין שהמצלמה תתפנה. הסרטון נבנה רק כשלא צופים בה במחשב שמכין אותו.',
+  fastVideoEmpty: 'לא נמצאו הקלטות בשעות האלה.',
+  fastVideoDiskFull: 'אין במחשב מספיק מקום פנוי. פנו מקום, והעבודה תימשך לבד.',
+  fastVideoCameraMissing: 'המצלמה אינה מוגדרת כרגע במחשב.',
+  fastVideoWriteFailed: 'שמירת הסרטון במחשב נכשלה. המחשב ינסה שוב בעוד זמן קצר.',
+  fastVideosUnreadable: 'אין אפשרות לקרוא את רשימת הסרטונים. הקובץ נשמר לעיון ולא הוחלף.',
+  fastVideoMissing: 'הסרטון כבר אינו קיים. הרשימה מתעדכנת.',
+  fastVideoLimit: 'הגעתם למספר המרבי למצלמה אחת. מחקו פריט ישן ונסו שוב.',
 });
 
 /** @param {{catalogStatus?: string}} data */

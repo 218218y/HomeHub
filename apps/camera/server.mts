@@ -186,7 +186,10 @@ server.on('upgrade', (req, socket, head) => {
   serveStream(req, socket as Socket, head, deviceService, catalog).catch(() => socket.destroy());
 });
 
-if (!preflight) accounts.start();
+if (!preflight) {
+  accounts.start();
+  deviceService.start().catch(() => {});
+}
 managedShutdown(server, async () => {
   accounts.stop();
   await deviceService.drain();

@@ -17,7 +17,8 @@ type surveillanceWindow struct {
 // report a window even when HomeHub has no supported edit for their model.
 func supportsSurveillanceWindow(model string) bool {
 	switch model {
-	case "chuangmi.camera.046c04", "chuangmi.camera.061a03", "mxiang.camera.c301", "mxiang.camera.moc006", "mxiang.camera.c500os":
+	case "chuangmi.camera.046c04", "chuangmi.camera.061a03", "mxiang.camera.c301", "mxiang.camera.moc006", "mxiang.camera.c500os",
+		"isa.camera.hlc9a":
 		return true
 	default:
 		return false

@@ -97,6 +97,7 @@ func TestSurveillanceBoundsAreQualifiedPerProfile(t *testing.T) {
 		"mxiang.camera.c301",
 		"mxiang.camera.moc006",
 		"mxiang.camera.c500os",
+		"isa.camera.hlc9a",
 	} {
 		_, bounds := cameraObservationProperties(model)
 		if !supportsSurveillanceWindow(model) || bounds["surveillanceStart"].Siid != 5 ||
@@ -104,7 +105,7 @@ func TestSurveillanceBoundsAreQualifiedPerProfile(t *testing.T) {
 			t.Errorf("inconsistent surveillance properties for %s", model)
 		}
 	}
-	for _, model := range []string{"isa.camera.hlc7", "isa.camera.hlc9a", "unknown"} {
+	for _, model := range []string{"isa.camera.hlc7", "unknown"} {
 		if supportsSurveillanceWindow(model) {
 			t.Errorf("unexpected writable surveillance window for %s", model)
 		}

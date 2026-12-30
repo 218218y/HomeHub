@@ -45,7 +45,7 @@ export const deviceSettings = mountDeviceSettings(byId('camera-device-controls')
       page.active &&
       devices.get(camera.id) === camera &&
       canUseNativeActions(camera) &&
-      (camera.features?.settings || camera.features?.power),
+      camera.features?.settings,
     ),
   settings: async (camera, signal, change) => {
     const send = async () =>

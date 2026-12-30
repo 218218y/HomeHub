@@ -40,6 +40,8 @@ type CardView = Identity & {
   timelineOpen: boolean | undefined;
   menuOpen: boolean;
   settings: boolean;
+  /** Hours of its recordings can become a short video. */
+  fastVideos: boolean;
   large: boolean;
   sizeHidden: boolean;
   fullscreen: boolean;
@@ -70,6 +72,7 @@ type Actions = {
   edit: () => void;
   menu: () => void;
   settings: () => void;
+  fastVideos: () => void;
   size: () => void;
   fullscreen: () => void;
   focus: () => void;
@@ -100,6 +103,7 @@ const unread: Omit<CardView, keyof Identity> = {
   timelineOpen: undefined,
   menuOpen: false,
   settings: false,
+  fastVideos: false,
   large: false,
   sizeHidden: false,
   fullscreen: false,
@@ -281,6 +285,15 @@ function CornerButtons({ view }: { view: CardProps }) {
           aria-haspopup="dialog"
           hidden={!view.settings}
           onClick={actions.settings}
+        />
+        <TileButton
+          action="fast-videos"
+          camera={name}
+          label="סרטון מהיר"
+          icon="fast-forward"
+          aria-haspopup="dialog"
+          hidden={!view.fastVideos}
+          onClick={actions.fastVideos}
         />
         <TileButton
           action="size"

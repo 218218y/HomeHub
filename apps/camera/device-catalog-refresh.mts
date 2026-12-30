@@ -1,8 +1,6 @@
 // Proactive recording catalogue reads: an idle read takes its own native lease,
 // a live read borrows the session that is already streaming. At most one live
 // read runs at a time, and `reading(session)` lets other commands stay out of it.
-import type { addressRecovery } from './address-recovery.mts';
-import { addressKey } from './camera-persistence.mts';
 import type { archiveQueue } from './archive-queue.mts';
 
 import type { backgroundConnectionRecovery } from './connection-recovery.mts';
@@ -10,7 +8,7 @@ import { cameraInventory, type CameraTarget, type Inventory } from './device-inv
 import { DeviceError } from './device-protocol.mts';
 import type { ViewingSession } from './device-session.mts';
 import { runTool } from './device-tool.mts';
-import type { EngineStreams } from './camera-addresses.mts';
+import type { IdleCamera } from './idle-camera.mts';
 import type { idleCatalog } from './idle-catalog.mts';
 import type { liveRecordings } from './live-recording.mts';
 import type { RecordingIndex } from './recording-catalog.mts';
@@ -18,51 +16,26 @@ import { recordingIndexKey, type createRecordingCatalogService } from './recordi
 
 type Sources = Inventory['sources'];
 type AllowedIds = Set<string> | undefined;
-interface Groups {
-  has: (group: string) => boolean;
-}
 interface CatalogRefreshOptions {
   allowlists: { idleCatalogIds: AllowedIds; liveCatalogIds: AllowedIds };
-  busy: Groups;
-  controls: Groups;
   archives: ReturnType<typeof archiveQueue>;
   sessions: Map<string, ViewingSession>;
   catalogs: ReturnType<typeof createRecordingCatalogService>;
   idleReads: ReturnType<typeof idleCatalog>;
   backgroundRecovery: ReturnType<typeof backgroundConnectionRecovery>;
-  recovery: Pick<ReturnType<typeof addressRecovery>, 'load'>;
   recordings: Pick<ReturnType<typeof liveRecordings>, 'busy'> | null | undefined;
-  addressProjecting: (group: string) => boolean;
-  liveFor: (did: string, configured: Sources) => boolean;
-  engineUsesCamera: (did: string, configured: Sources, streams: EngineStreams) => boolean;
-  readEngineStreams: (options: { signal: AbortSignal }) => Promise<EngineStreams | null>;
-  prepareTarget: (target: CameraTarget, configured: Sources) => Promise<unknown>;
-  exclusive: (
-    target: CameraTarget,
-    signal: AbortSignal,
-    task: () => Promise<void>,
-    session: undefined,
-    warming: boolean,
-  ) => Promise<unknown>;
+  idle: IdleCamera;
 }
 
 export function createCatalogRefresh({
   allowlists,
-  busy,
-  controls,
   archives,
   sessions,
   catalogs,
   idleReads,
   backgroundRecovery,
-  recovery,
   recordings,
-  addressProjecting,
-  liveFor,
-  engineUsesCamera,
-  readEngineStreams,
-  prepareTarget,
-  exclusive,
+  idle,
 }: CatalogRefreshOptions) {
   const { idleCatalogIds, liveCatalogIds } = allowlists;
   const serviceCatalogSubscriber = new AbortController().signal;
@@ -82,12 +55,6 @@ export function createCatalogRefresh({
     if (!catalogWarmupAllowed(target, id) || !revision) throw new DeviceError('unsupported', 404);
     const key = recordingIndexKey(target, revision);
     const interval = 300000;
-    const occupied = () =>
-      busy.has(target.group) ||
-      controls.has(target.group) ||
-      archives.has(target.group) ||
-      addressProjecting(target.group) ||
-      liveFor(target.did, configured);
     const current = await catalogs.current(key);
     const skip = catalogs.proactive(key, current, interval);
     if (skip?.status === 'fresh') return skip;
@@ -99,57 +66,34 @@ export function createCatalogRefresh({
       };
     if (skip) return skip;
     const defer = () => catalogs.attempt(key, catalogs.get(key) ?? current, 'deferred', Date.now() + 15000);
-    if (occupied() || liveCatalogue) return defer();
+    if (idle.occupied(target, configured) || liveCatalogue) return defer();
     let result: RecordingIndex | undefined;
-    await idleReads.run(target.group, signal, async idleSignal => {
-      const records = await recovery.load().catch(() => null);
-      if (!records || records[addressKey(target)] || occupied()) return;
-      await prepareTarget(target, configured);
-      if (occupied() || (await cameraInventory({ cachedOnly: true })).revision !== revision) return;
-      idleSignal.throwIfAborted();
-      if (occupied()) return;
-      await exclusive(
-        target,
-        idleSignal,
-        async () => {
-          const engine = await readEngineStreams({ signal: AbortSignal.any([idleSignal, AbortSignal.timeout(2300)]) });
-          idleSignal.throwIfAborted();
-          if (
-            backgroundRecovery.retryAt(target) ||
-            !engine ||
-            engineUsesCamera(target.did, configured, engine) ||
-            liveFor(target.did, configured) ||
-            catalogs.state(key).refreshing
-          )
-            return;
-          result = await catalogs.refresh(key, serviceCatalogSubscriber, {
-            // Hold the warming lease until the native process has actually exited.
-            cancelWhenUnobserved: false,
-            async read(jobSignal) {
-              const readSignal = AbortSignal.any([idleSignal, jobSignal]);
-              try {
-                const reply = await runTool(target, 'catalog', {}, readSignal);
-                const result = JSON.parse(reply.toString());
-                readSignal.throwIfAborted();
-                backgroundRecovery.authenticated(target);
-                if ((await cameraInventory({ cachedOnly: true })).revision !== revision)
-                  throw new DeviceError('sessionExpired', 410);
-                readSignal.throwIfAborted();
-                const value = catalogs.publish(key, result, readSignal);
-                return { value, partial: result.partial };
-              } catch (error) {
-                if (readSignal.aborted) throw new DeviceError('cameraCancelled', 499);
-                throw error;
-              }
-            },
-            fallback(error) {
-              throw error ?? new DeviceError('archiveUnavailable');
-            },
-          });
+    await idle.use({ target, configured, revision }, 'catalogue', signal, async idleSignal => {
+      if (catalogs.state(key).refreshing) return;
+      result = await catalogs.refresh(key, serviceCatalogSubscriber, {
+        // Hold the warming lease until the native process has actually exited.
+        cancelWhenUnobserved: false,
+        async read(jobSignal) {
+          const readSignal = AbortSignal.any([idleSignal, jobSignal]);
+          try {
+            const reply = await runTool(target, 'catalog', {}, readSignal);
+            const result = JSON.parse(reply.toString());
+            readSignal.throwIfAborted();
+            backgroundRecovery.authenticated(target);
+            if ((await cameraInventory({ cachedOnly: true })).revision !== revision)
+              throw new DeviceError('sessionExpired', 410);
+            readSignal.throwIfAborted();
+            const value = catalogs.publish(key, result, readSignal);
+            return { value, partial: result.partial };
+          } catch (error) {
+            if (readSignal.aborted) throw new DeviceError('cameraCancelled', 499);
+            throw error;
+          }
         },
-        undefined,
-        true,
-      );
+        fallback(error) {
+          throw error ?? new DeviceError('archiveUnavailable');
+        },
+      });
     });
     signal.throwIfAborted();
     return result ? catalogs.afterRefresh(key, result, interval) : defer();

@@ -10,6 +10,7 @@ import {
   usesNative,
   usesShared,
 } from './live-choice.js';
+import { fastVideos } from './live-fast-videos.js';
 import { requestFocus, toggleFullscreen } from './live-focus.js';
 import { editPresentation, setPresentation } from './live-names.js';
 import { cameraLayout, moveCamera, reorder, savePreferences } from './live-order.js';
@@ -152,6 +153,10 @@ function cardActions(camera) {
     settings() {
       closeTileActions(true);
       deviceSettings.open(camera);
+    },
+    fastVideos() {
+      closeTileActions(true);
+      fastVideos.open(camera, page.canControl);
     },
     size() {
       reorder.cancel();

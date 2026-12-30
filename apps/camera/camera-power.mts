@@ -36,6 +36,9 @@ export const canSwitchPower = (target: PowerTarget | null | undefined) =>
   target?.power && !target.missing && qualifiedPowerModels.has(target.model);
 const liveQualityModels = new Set([...qualifiedPowerModels, 'isa.camera.hlc9a']);
 export const hasLiveQuality = (target: PowerTarget) => liveQualityModels.has(target.model) && !target.missing;
+/** The AW200 goes on sending its picture while it is off, so it has settings and no switch. */
+export const hasCameraSettings = (target: PowerTarget | null | undefined) =>
+  Boolean(target?.power && hasLiveQuality(target));
 
 // `now` measures elapsed time. The wall clock can be corrected backwards, which
 // would keep an old reading fresh and postpone the next check.

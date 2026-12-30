@@ -1483,7 +1483,9 @@ async function exerciseRecordingControl(browser, mount = '') {
                 liveQuality: true,
                 originalHighProfile: true,
                 talk: true,
-                ...(settingsOnly ? { settings: true } : { power: true }),
+                settings: true,
+                recordings: true,
+                ...(!settingsOnly && { power: true }),
                 move: true,
                 group: id,
               },
@@ -1536,6 +1538,27 @@ async function exerciseRecordingControl(browser, mount = '') {
           ...(saved && { filename: 'fixture.mp4' }),
         },
       });
+    });
+    const fast = { videos: [], plans: [] };
+    const fastChanges = [];
+    await page.route('**/api/devices/' + id + '/fast-videos**', async route => {
+      const path = new URL(route.request().url()).pathname;
+      assert.ok(path.startsWith(mount + '/api/devices/' + id + '/fast-videos'));
+      if (!path.endsWith('/fast-videos')) return route.fulfill({ contentType: 'video/mp4', body: 'fixture' });
+      if (route.request().method() === 'POST') {
+        assert.equal(route.request().headers()['x-camera-action'], 'fast-videos');
+        const change = route.request().postDataJSON();
+        fastChanges.push(change);
+        if (change.action === 'order')
+          fast.videos.unshift({
+            ...{ id: generation, from: change.from, to: change.to, length: change.length, planned: false },
+            ...{ state: 'waiting', progress: 0, seconds: 0, bytes: 0, problem: 'fastVideoWaits' },
+          });
+        if (change.action === 'plan') fast.plans.push({ ...change, action: undefined, id: '6' + generation.slice(1) });
+        if (change.action === 'remove') fast.videos.length = 0;
+        if (change.action === 'removePlan') fast.plans.length = 0;
+      }
+      return route.fulfill({ json: fast });
     });
     let powered = true;
     const powerCommands = [];
@@ -1621,19 +1644,17 @@ async function exerciseRecordingControl(browser, mount = '') {
             alarmInterval: 10,
             speakerVolume,
           },
-          writable: settingsOnly
-            ? []
-            : [
-                'humanTracking',
-                'detectPeople',
-                'indicatorLight',
-                'nightShot',
-                'detectionSensitivity',
-                'alarmInterval',
-                'speakerVolume',
-              ],
+          writable: [
+            'humanTracking',
+            'detectPeople',
+            'indicatorLight',
+            'nightShot',
+            'detectionSensitivity',
+            'alarmInterval',
+            'speakerVolume',
+          ],
           storageTicket: 'fixture-ticket',
-          surveillanceWindowWritable: settingsOnly ? undefined : true,
+          surveillanceWindowWritable: true,
           storageActions: settingsOnly ? [] : ['recordingMode', 'localStorage', 'format', 'restart'],
           recordingModes: settingsOnly ? [] : ['continuous', 'motion', 'off'],
           observations: {
@@ -1696,9 +1717,11 @@ async function exerciseRecordingControl(browser, mount = '') {
       .evaluateAll(buttons => buttons.map(button => [button.dataset.action, button.getBoundingClientRect().left]));
     assert.deepEqual(
       actions.map(([name]) => name),
-      ['settings', 'size', 'record'],
+      ['settings', 'fast-videos', 'size', 'record'],
     );
-    assert.ok(actions[0][1] < actions[1][1] && actions[1][1] < actions[2][1]);
+    assert.ok(actions.every(([, left], index) => !index || actions[index - 1][1] < left));
+    await exerciseFastVideos(page, tile, { fast, changes: fastChanges, mount });
+    await openActions();
     await tile.locator('[data-action=play]').click();
     await page.waitForFunction(
       () => document.querySelector('[data-action=record]')?.getAttribute('aria-disabled') === 'false',
@@ -1935,10 +1958,10 @@ async function exerciseRecordingControl(browser, mount = '') {
       await openActions();
       await tile.locator('[data-action=settings]').click();
       await deviceSettings.getByRole('region', { name: 'הקלטה ואחסון' }).waitFor();
-      assert.equal(await peopleSwitch.isDisabled(), true);
+      // A camera that has no switch of its own still has settings that can be changed.
       assert.equal(await power.count(), 0);
-      await report.getByText('קריאה בלבד במצלמה זו').waitFor();
-      assert.equal(await report.getByRole('button', { name: 'עריכת שעות ניטור' }).count(), 0);
+      assert.equal(await peopleSwitch.isEnabled(), true);
+      await deviceSettings.getByRole('button', { name: 'עריכת שעות ניטור' }).waitFor();
     }
     if (mount) {
       // The account of the cameras is managed from every address, by whoever controls them.
@@ -1960,6 +1983,7 @@ async function exerciseRecordingControl(browser, mount = '') {
       await page.waitForFunction(
         () =>
           document.querySelector('[data-action=settings]').hidden &&
+          !document.querySelector('[data-action=fast-videos]').hidden &&
           document.querySelector('[data-action=talk]').hidden &&
           document.querySelector('[data-action=record]').hidden &&
           document.querySelector('.tile-quality-choice').hidden &&
@@ -1971,6 +1995,44 @@ async function exerciseRecordingControl(browser, mount = '') {
   } finally {
     await context.close();
   }
+}
+
+/** Hours of recordings become a short video: ordered, planned, shown when ready and removed after a question. */
+async function exerciseFastVideos(page, tile, { fast, changes, mount }) {
+  await tile.locator('[data-action=fast-videos]').click();
+  const dialog = page.locator('.fast-videos[open]');
+  await dialog.getByText('עדיין אין סרטונים').waitFor();
+  await dialog.getByRole('button', { name: 'היממה האחרונה' }).click();
+  await dialog.getByRole('button', { name: '15 שניות' }).click();
+  await dialog.getByText('כל שנייה בסרטון תראה 96 דקות.').waitFor();
+  await dialog.getByRole('button', { name: 'הכנת הסרטון' }).click();
+  await dialog.getByText('ממתין שהמצלמה תתפנה').waitFor();
+  assert.deepEqual([changes[0].action, changes[0].to - changes[0].from, changes[0].length], ['order', 86400, 15]);
+  await dialog.locator('input[type=datetime-local]').first().fill('2020-01-01T10:00');
+  assert.equal(await dialog.getByRole('button', { name: 'הכנת הסרטון' }).isDisabled(), true);
+  await dialog.getByRole('button', { name: 'קבוע לפי ימים' }).click();
+  for (const day of ['ו׳', 'ש׳']) await dialog.getByRole('button', { name: day }).click();
+  await dialog.getByRole('button', { name: 'שמירת התזמון' }).click();
+  await dialog.getByRole('region', { name: 'תזמונים קבועים' }).waitFor();
+  assert.deepEqual(changes[1], { action: 'plan', days: [6, 0, 1, 2, 3], from: '08:00', to: '18:00', length: 15 });
+  // The list is read again by itself, so a finished video appears in an open window.
+  Object.assign(fast.videos[0], { state: 'ready', progress: 1, seconds: 15, bytes: 24856223, problem: undefined });
+  await dialog.getByRole('button', { name: 'ניגון', exact: true }).click();
+  const address = mount + '/api/devices/' + 'c'.repeat(24) + '/fast-videos/' + fast.videos[0].id;
+  assert.equal(await dialog.locator('video').getAttribute('src'), address);
+  const download = dialog.getByRole('link', { name: 'הורדת הסרטון' });
+  assert.equal(await download.getAttribute('href'), address + '?download=1');
+  assert.equal(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  await dialog.getByRole('button', { name: 'מחיקת הסרטון' }).click();
+  assert.equal(changes.length, 2, 'a video is removed only after a question');
+  await dialog.getByRole('button', { name: 'השארה' }).click();
+  await dialog.getByRole('button', { name: 'מחיקת הסרטון' }).click();
+  await dialog.getByRole('group', { name: 'מחיקת הסרטון' }).getByRole('button', { name: 'מחיקת הסרטון' }).click();
+  await dialog.getByText('עדיין אין סרטונים').waitFor();
+  assert.equal(await dialog.locator('video').count(), 0);
+  assert.deepEqual(changes[2], { action: 'remove', id: changes[2].id });
+  await dialog.getByRole('button', { name: 'סגירה' }).click();
+  await page.waitForFunction(() => !document.querySelector('.fast-videos').open);
 }
 
 async function exerciseContinuous(browser) {

@@ -726,3 +726,23 @@ test('a revision change during native event work prevents publication even when 
   assert.equal(service.health().imageReferences, 0);
   await service.close();
 });
+
+test('a fast video and a catalogue read different cameras together, and never one camera twice', async () => {
+  const idle = idleCatalog();
+  const held = signal =>
+    new Promise(resolve => {
+      if (signal.aborted) resolve();
+      else signal.addEventListener('abort', resolve);
+    });
+  const page = new AbortController();
+  const catalogue = idle.run('yard', page.signal, held);
+  assert.equal(idle.active, true);
+  assert.equal(idle.run('yard', page.signal, held, 'fastVideo'), undefined);
+  const video = idle.run('door', page.signal, held, 'fastVideo');
+  assert.equal(idle.run('lobby', page.signal, held, 'fastVideo'), undefined);
+  await idle.preempt('yard');
+  await catalogue;
+  assert.equal(idle.active, false, 'a fast video does not delay the reading of a catalogue');
+  await idle.close();
+  await video;
+});

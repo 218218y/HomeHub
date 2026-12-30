@@ -72,6 +72,7 @@ export function LiveWorkspace() {
       <div id="camera-account-controls" />
       <div id="camera-edit-controls" />
       <div id="camera-device-controls" />
+      <div id="camera-fast-videos" />
       <div id="camera-power-controls" />
       <div id="camera-archive-controls" />
     </>

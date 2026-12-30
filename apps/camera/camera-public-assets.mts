@@ -41,6 +41,7 @@ export const cameraPublicAssets = Object.freeze([
   'live-card.js',
   'live-catalog.js',
   'live-choice.js',
+  'live-fast-videos.js',
   'live-focus.js',
   'live-names.js',
   'live-order.js',

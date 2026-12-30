@@ -13,10 +13,6 @@ import {
 import { DeviceError } from './device-protocol.mts';
 import { runTool } from './device-tool.mts';
 
-// The switch and the picture settings of the AW200 were only read. Its card is managed like that of every model.
-export const hasReadOnlyCameraSettings = (target: CameraTarget | null | undefined) =>
-  !!target && !target.missing && target.model === 'isa.camera.hlc9a' && (target.lens === '0' || !target.lens);
-
 const cameraSettingNames = new Set([
   'surveillance',
   'motionTracking',

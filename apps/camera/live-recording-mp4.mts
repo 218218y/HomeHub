@@ -1,6 +1,6 @@
 // This format is the single-sample fMP4 packet emitted by sessionMux and
 // go2rtc's pinned MP4 library. It is not the go2rtc proxy wire format.
-interface Box {
+export interface Box {
   type: string;
   start: number;
   body: number;
@@ -23,7 +23,7 @@ function readBox(data: Buffer, start: number, end: number): Box {
   return { type: data.toString('latin1', start + 4, start + 8), start, body: start + 8, end: start + length };
 }
 
-function boxes(data: Buffer, start = 0, end = data.length) {
+export function boxes(data: Buffer, start = 0, end = data.length) {
   const list: Box[] = [];
   while (start < end) {
     if (list.length === 32) invalid();
@@ -49,18 +49,18 @@ export function go2rtcFragments(data: Buffer): Buffer[] {
   return fragments;
 }
 
-function children(data: Buffer, box: Box) {
+export function children(data: Buffer, box: Box) {
   return boxes(data, box.body, box.end);
 }
 
-function one(list: Box[], type: string, length = 0) {
+export function one(list: Box[], type: string, length = 0) {
   const matches = list.filter(box => box.type === type);
   const box = matches[0];
   if (matches.length !== 1 || !box || box.end - box.body < length) return invalid();
   return box;
 }
 
-function wrap(type: string, items: Buffer[]) {
+export function wrap(type: string, items: Buffer[]) {
   const header = Buffer.alloc(8);
   header.writeUInt32BE(8 + items.reduce((sum, item) => sum + item.length, 0));
   header.write(type, 4, 'latin1');
@@ -177,6 +177,7 @@ export function recordingFragment(data: Buffer) {
     id,
     dts,
     duration: BigInt(duration),
+    sample: data.subarray(mdat.body),
     keyframe: (video: Track) => id === video.id && flags === 0x02000000 && randomAccess(data, mdat.body, video),
     rebase(origin: bigint, sequence: number) {
       // Copy just the headers. The immutable sample is shared with the live sink.

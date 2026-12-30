@@ -2,9 +2,9 @@
 
 Open a camera tile's action menu and choose Settings. The dialog reads the
 camera's current values through Xiaomi. Models with a qualified power control
-use the same confirmation and readback as before. AW200 exposes its settings
-and storage report without a power switch, with editing disabled pending
-qualification of that route. Both channels on a C500
+use the same confirmation and readback as before. AW200 has the same settings
+and storage report without a power switch, because switching it off did not
+stop its picture. Both channels on a C500
 Dual refer to one physical camera. Home Surveillance and available tracking
 switches are read on demand. A write compares the value originally read,
 sends one MIoT request and reads the result back. Settings are sourced from
@@ -13,7 +13,7 @@ the camera rather than copied to Supabase.
 | Model                    | Home Surveillance read/write | Tracking read/write             |
 | ------------------------ | ---------------------------- | ------------------------------- |
 | isa.camera.hlc7          | service 5, property 1        | unavailable                     |
-| isa.camera.hlc9a (AW200) | 5.1 read-only                | unavailable                     |
+| isa.camera.hlc9a (AW200) | 5.1                          | unavailable                     |
 | chuangmi.camera.046c04   | 5.1                          | motion 2.8                      |
 | chuangmi.camera.061a03   | 5.1                          | human 2.11                      |
 | mxiang.camera.c301       | 5.1                          | motion 2.8                      |
@@ -28,7 +28,7 @@ read back and restored on the owner's installed models:
 | Model                  | Additional verified read/write settings                                           |
 | ---------------------- | --------------------------------------------------------------------------------- |
 | isa.camera.hlc7        | Indicator light, time watermark                                                   |
-| isa.camera.hlc9a       | Indicator light, time watermark (read-only in HomeHub)                            |
+| isa.camera.hlc9a       | Indicator light, time watermark                                                   |
 | chuangmi.camera.046c04 | Indicator light, wide dynamic range, low-light color                              |
 | chuangmi.camera.061a03 | Indicator light, time watermark, low-light color, distortion correction           |
 | mxiang.camera.c301     | Indicator light, time watermark, low-light color                                  |
@@ -62,10 +62,9 @@ readback is authoritative if firmware rejects or normalizes a choice.
 
 ### Surveillance hours
 
-046c04, 061a03, C301, C500 Dual and MOC006 offer an editor when both times
+046c04, 061a03, C301, C500 Dual, MOC006 and AW200 offer an editor when both times
 (5.4 and 5.5) are reported; their MIoT profiles declare both as writable.
-AW200 reports the times read-only, and HLC7 reports none, so its dialog shows
-no hours. On the installed cameras a whole day reads as 00:00:00–23:59:59, or
+HLC7 reports none, so its dialog shows no hours. On the installed cameras a whole day reads as 00:00:00–23:59:59, or
 00:00:00–23:59:00 on two of them. The dialog calls both "all day" and writes
 the first form. The editor accepts overnight windows and leaves the
 surveillance switch alone. It does not interpret equal times as a request for
@@ -73,7 +72,10 @@ all-day coverage. C500 Dual and MOC006 also declare repeat days (5.6), which
 HomeHub neither reads nor changes. The bridge compares both existing times before sending changed
 properties as one request and confirms both reported times on readback.
 This path has been tested with a simulated camera, including a partial
-update and a lost reply. Firmware write validation is still pending.
+update and a lost reply. On 2026-12-30 the end was changed to 23:58:00 on one
+installed camera of each of the six models, read back separately and restored.
+Each write took four to five seconds, the surveillance switch did not change,
+and an accepted value kept its seconds.
 
 ### Speaker volume
 

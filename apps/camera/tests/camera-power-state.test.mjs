@@ -4,9 +4,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { createCameraPower } from '../camera-power.mts';
+import { canSwitchPower, createCameraPower, hasCameraSettings } from '../camera-power.mts';
 import { DeviceError } from '../device-protocol.mts';
 import { cameraPowerKey, cameraPowerState } from '../camera-power-state.mts';
+
+test('a camera that goes on sending while it is off has settings and no switch', () => {
+  const camera = model => ({ did: 'camera', group: 'camera', lens: '0', power: true, model });
+  const offered = target => [Boolean(canSwitchPower(target)), hasCameraSettings(target)];
+  assert.deepEqual(offered(camera('isa.camera.hlc9a')), [false, true]);
+  assert.deepEqual(offered(camera('mxiang.camera.c301')), [true, true]);
+  assert.deepEqual(offered({ ...camera('isa.camera.hlc9a'), missing: true }), [false, false]);
+  assert.deepEqual(offered({ ...camera('isa.camera.hlc9a'), power: false }), [false, false]);
+  assert.deepEqual(offered(camera('unknown.camera')), [false, false]);
+});
 
 test('power intent survives a restart and both lenses share it within the same account', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'homehub-power-state-'));

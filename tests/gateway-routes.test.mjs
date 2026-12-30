@@ -37,12 +37,15 @@ const routes = {
       'GET ' + cameraDevice + 'archive',
       'GET ' + cameraDevice + 'archive/{clip}',
       'POST ' + cameraDevice + 'archive/{clip}',
+      'GET ' + cameraDevice + 'fast-videos',
+      'GET ' + cameraDevice + 'fast-videos/{ticket}',
     ],
     control: ['step', 'control', 'quality', 'talk', 'power', 'settings', 'locate', 'catalog-warmup', 'catalog-live']
       .map(action => 'POST ' + cameraDevice + action)
       .concat(
         'GET ' + cameraDevice + 'power',
         'GET ' + cameraDevice + 'settings',
+        'POST ' + cameraDevice + 'fast-videos',
         'PATCH /api/cameras/{camera}/presentation',
         ['start', 'follow', 'stop', 'status', 'ticket', 'release'].map(
           action => 'POST /api/live-recordings/{camera}/' + action,
@@ -527,7 +530,8 @@ test('the camera service matches only paths with a remote decision', async () =>
         [...paths].filter(path => path.startsWith(prefix)).map(path => path.slice(prefix.length).split('/')[0]),
       ),
     ].sort();
-  assert.deepEqual(actions[1].split('|').sort(), listed(cameraDevice));
+  // The fast videos have a module and a matcher of their own, compared below.
+  assert.deepEqual([...actions[1].split('|'), 'fast-videos'].sort(), listed(cameraDevice));
   assert.deepEqual(recording[1].split('|').sort(), listed('/api/live-recordings/{camera}/'));
 
   // The device routes were compared above; every other module of the service is read here.
@@ -546,6 +550,7 @@ test('the camera service matches only paths with a remote decision', async () =>
     [
       String.raw`^\/api\/cameras\/([0-9a-f]{24})\/live-network$`,
       String.raw`^\/api\/cameras\/([0-9a-f]{24})\/presentation$`,
+      String.raw`^\/api\/devices\/([a-f0-9]{24})\/fast-videos(?:\/([a-f0-9-]{36}))?$`,
       String.raw`^\/api\/xiaomi-account(?:\/(?:preview|import|refresh|saved\/[a-f0-9]{64}(?:\/refresh)?))?$`,
     ],
     'camera server matchers changed: give each new path a remote decision',

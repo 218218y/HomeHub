@@ -2,6 +2,7 @@ import type { Registry } from './runtime-contract.mts';
 
 const segment = '[A-Za-z0-9_.:%-]+';
 const cameraId = '[a-f0-9]{24}';
+const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}';
 // Exclusion endpoints use Axum Path<(Uuid, i64)>. Unlike legacy routes,
 // accept only canonical UUIDs and signed 64-bit decimal floor IDs.
 const dreamePlans =
@@ -46,6 +47,7 @@ const policy = {
       route('/api/(?:cameras(?:/presentation)?|device-capabilities)'),
       route('/api/devices/' + cameraId + '/(?:session|events|event-image|archive(?:/\\d{1,10})?)'),
       route('/api/devices/' + cameraId + '/archive/\\d{1,10}', 'POST'),
+      route('/api/devices/' + cameraId + '/fast-videos(?:/' + uuid + ')?'),
     ],
     control: [
       route(
@@ -53,8 +55,9 @@ const policy = {
         'POST',
       ),
       route('/api/devices/' + cameraId + '/(?:power|settings)', 'GET'),
+      route('/api/devices/' + cameraId + '/fast-videos', 'POST'),
       route('/api/live-recordings/' + cameraId + '/(?:start|follow|stop|status|ticket|release)', 'POST'),
-      route('/api/live-recordings/download/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', 'GET'),
+      route('/api/live-recordings/download/' + uuid, 'GET'),
       route('/api/cameras/' + cameraId + '/presentation', 'PATCH'),
       route('/api/cameras/' + cameraId + '/live-network'),
       route('/api/xiaomi-account'),

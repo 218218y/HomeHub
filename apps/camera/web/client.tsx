@@ -5,6 +5,8 @@ export { mountCameraEditor } from './camera-editor.tsx';
 export { mountCameraAccount } from './camera-account.tsx';
 export type { SettingsActions } from './camera-settings.tsx';
 export { mountDeviceSettings, type DeviceReply } from './device-settings.tsx';
+export { mountFastVideos } from './fast-videos.tsx';
+export type { FastVideoReport } from '../fast-video-rules.mts';
 export { mountPowerConfirmation } from './power-confirmation.tsx';
 export { mountArchiveDialog } from './archive-dialog.tsx';
 export { mountArchiveTimeline } from './archive-timeline-view.tsx';

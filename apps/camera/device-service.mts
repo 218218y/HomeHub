@@ -1,8 +1,8 @@
 // The camera service of this computer: joins who holds each camera, its address, its sessions, recordings and routes.
 import { createHash } from 'node:crypto';
 import { addressKey } from './camera-persistence.mts';
-import type { OutgoingHttpHeaders } from 'node:http';
-import { isAbsolute } from 'node:path';
+import type { IncomingMessage, OutgoingHttpHeaders } from 'node:http';
+import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { addressConflicts } from './address-conflicts.mts';
@@ -12,7 +12,7 @@ import { archiveQueue } from './archive-queue.mts';
 import type { UpdateStream } from './camera-addresses.mts';
 import { createCameraEvents } from './camera-events.mts';
 import { cameraPowerState } from './camera-power-state.mts';
-import { createCameraPower, hasLiveQuality } from './camera-power.mts';
+import { createCameraPower, hasCameraSettings, hasLiveQuality } from './camera-power.mts';
 import { supportsTalk } from './camera-talk.mts';
 import { backgroundConnectionRecovery } from './connection-recovery.mts';
 import { createCameraAddressing } from './device-addressing.mts';
@@ -24,10 +24,14 @@ import { createLiveSessions, sharedPair } from './device-live.mts';
 import { createCameraOccupancy, engineUsesCamera, type ReadEngineStreams } from './device-occupancy.mts';
 import { DeviceError } from './device-protocol.mts';
 import { createRecordingRoutes } from './device-recording-routes.mts';
-import { channelAllowlist, groupKey, targetFor, type Send } from './device-request.mts';
+import { channelAllowlist, groupKey, targetFor, type Reply, type Send } from './device-request.mts';
 import { createDeviceRoutes } from './device-routes.mts';
-import { hasReadOnlyCameraSettings, createCameraSettings } from './device-settings.mts';
+import { createCameraSettings } from './device-settings.mts';
 import { activeWorkers, runTool, stopWorkers, verifyBuild } from './device-tool.mts';
+import { readPictures } from './fast-video-reader.mts';
+import { fastVideoRoutes } from './fast-video-routes.mts';
+import { fastVideos } from './fast-videos.mts';
+import { idleCamera } from './idle-camera.mts';
 import { idleCatalog } from './idle-catalog.mts';
 import { liveRecordings } from './live-recording.mts';
 import { waitForNativeRelease } from './native-camera-leases.mts';
@@ -44,12 +48,15 @@ interface DeviceServiceOptions {
   origin: string;
 }
 
+const recordingDirectory = () =>
+  process.env.CAMERA_LIVE_RECORDING_DIRECTORY || fileURLToPath(new URL('live-recordings/', dataDirectory));
+
 // Recordings of the live picture on this computer, unless the folder or the limit that was set is not usable.
 function localRecordings() {
   const path = process.env.CAMERA_LIVE_RECORDING_DIRECTORY;
   const budget = Number(process.env.CAMERA_LIVE_RECORDING_MAX_MIB ?? 10240);
   if ((path && !isAbsolute(path)) || !Number.isSafeInteger(budget) || budget < 16 || budget > 102400) return undefined;
-  return liveRecordings(path || fileURLToPath(new URL('live-recordings/', dataDirectory)), {
+  return liveRecordings(recordingDirectory(), {
     maxBytes: budget * 1024 * 1024,
   });
 }
@@ -94,22 +101,25 @@ export function createDeviceService({
       archiveRecordingIds: channelAllowlist(process.env.CAMERA_ARCHIVE_RECORDING_IDS),
     },
   });
+  const idle = idleCamera({
+    occupancy,
+    archives,
+    idleReads,
+    backgroundRecovery,
+    recovery,
+    addressProjecting: projecting,
+    engineUsesCamera,
+    readEngineStreams,
+    prepareTarget,
+  });
   const catalogRefresh = createCatalogRefresh({
-    busy,
-    controls,
     archives,
     sessions,
     catalogs,
     idleReads,
     backgroundRecovery,
-    recovery,
     recordings,
-    liveFor,
-    engineUsesCamera,
-    readEngineStreams,
-    prepareTarget,
-    exclusive,
-    addressProjecting: projecting,
+    idle,
     allowlists: {
       idleCatalogIds: channelAllowlist(process.env.CAMERA_CATALOG_IDLE_IDS),
       liveCatalogIds: channelAllowlist(process.env.CAMERA_CATALOG_LIVE_IDS),
@@ -142,6 +152,23 @@ export function createDeviceService({
     rememberError,
     cameraId,
   });
+  // The media folder outlives an update of HomeHub, which gives every version a data folder of its own.
+  const videos = fastVideos({
+    directory: join(recordingDirectory(), 'fast-videos'),
+    async camera(identity) {
+      const { sources: configured, revision, issue } = await cameraInventory();
+      if (issue) throw new DeviceError(issue, 503);
+      const name = [...identities(configured)].find(([, value]) => value === identity)?.[0];
+      const target = targetFor(configured.get(name!));
+      if (!target?.recordings || target.missing) return undefined;
+      return {
+        target,
+        whileIdle: (signal, read) => idle.use({ target, configured, revision }, 'fastVideo', signal, read),
+      };
+    },
+    read: readPictures,
+  });
+  const handleFastVideos = fastVideoRoutes({ videos, cameraId, identities, send, headers, origin });
   const { handle } = createDeviceRoutes({
     occupancy,
     addressing,
@@ -214,7 +241,7 @@ export function createDeviceService({
             locate: singleSource === true,
             addressStatus,
             ...power.capability(target),
-            ...(hasReadOnlyCameraSettings(target) && { settings: true }),
+            ...(hasCameraSettings(target) && { settings: true }),
             ...(recordings && !target.missing && { eventMetadata: true }),
             ...(hasLiveQuality(target) && { liveQuality: true }),
             ...(target.model === 'isa.camera.hlc7' && { originalHighProfile: true }),
@@ -293,6 +320,7 @@ export function createDeviceService({
   }
 
   async function drain() {
+    const closingVideos = videos.close();
     recordingRoutes.closeCaptures('serviceStopping');
     const saving = recordings?.drain();
     archives.close();
@@ -306,11 +334,14 @@ export function createDeviceService({
     await warming;
     if (saving) await Promise.race([saving, delay(6000, undefined, { ref: false })]);
     await files.close();
-    await Promise.all([closingCatalogs, closingEvents]);
+    await Promise.all([closingCatalogs, closingEvents, closingVideos]);
   }
 
   return {
-    handle,
+    /** Begins the work that no page asks for. */
+    start: () => videos.start(),
+    handle: async (req: IncomingMessage, res: Reply, url: URL) =>
+      (await handleFastVideos(req, res, url)) || (await handle(req, res, url)),
     holdLive: liveSessions.holdLive,
     holdArchive: liveSessions.holdArchive,
     streamLive: liveSessions.streamLive,
