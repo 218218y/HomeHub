@@ -17,6 +17,9 @@ const accessNotices = {
   full: 'cameraFull',
 } as const satisfies Record<string, TextKey | undefined>;
 
+// The robot closes its camera about a minute after the code, also between photos.
+const reopens: ReadonlySet<string> = new Set(['photoRefused', 'cameraClosed'] satisfies TextKey[]);
+
 /** `moving`: the robot is driven by hand now. Photos wait until it stands. */
 export function useRobotCamera({ link, moving, opened }: { link: CameraLink; moving: boolean; opened: () => void }) {
   // Closed: the camera cannot be opened here now, and the notice tells why.
@@ -28,19 +31,51 @@ export function useRobotCamera({ link, moving, opened }: { link: CameraLink; mov
   const [watching, setWatching] = useState(false);
   const [outdated, setOutdated] = useState(false);
   const session = useRef('');
+  // Only while the window is open: the robot asks for the code again about every minute.
+  const code = useRef<string>(undefined);
   const movedSince = useRef(false);
   const page = useRef<AbortController>(undefined);
   const whenOpened = useRef(opened);
   whenOpened.current = opened;
 
+  /** Asks the robot to open its camera. Tells whether it did. */
+  const enter = useCallback(
+    async (entered: string | undefined, signal: AbortSignal) => {
+      const access = await link.open(entered, signal);
+      if (signal.aborted) return false;
+      const isOpen = access.state === 'open' && !!access.session;
+      code.current = isOpen ? entered : undefined;
+      session.current = access.session ?? '';
+      setTriesLeft(access.triesLeft);
+      setNotice(accessNotices[access.state]);
+      setPhase(isOpen ? 'open' : access.state === 'codeNeeded' || access.state === 'codeRefused' ? 'code' : 'closed');
+      return isOpen;
+    },
+    [link],
+  );
+
   const take = useCallback(async () => {
     const signal = page.current?.signal;
     if (!signal) return;
+    const request = () => {
+      movedSince.current = false;
+      return link.photo(session.current, signal);
+    };
     setTaking(true);
     setNotice(undefined);
-    movedSince.current = false;
     try {
-      const taken = await link.photo(session.current, signal);
+      let taken: CameraPhoto;
+      try {
+        taken = await request();
+      } catch (error) {
+        if (signal.aborted) return;
+        if (!(error instanceof ApiError && reopens.has(error.message))) throw error;
+        if (!(await enter(code.current, signal))) {
+          setWatching(false);
+          return setNotice(told => told ?? 'cameraClosed');
+        }
+        taken = await request();
+      }
       if (signal.aborted) return;
       setPhoto(taken);
       setOutdated(movedSince.current);
@@ -53,32 +88,25 @@ export function useRobotCamera({ link, moving, opened }: { link: CameraLink; mov
     } finally {
       if (!signal.aborted) setTaking(false);
     }
-  }, [link]);
+  }, [link, enter]);
 
   const open = useCallback(
-    async (code?: string) => {
+    async (entered?: string) => {
       const signal = page.current?.signal;
       if (!signal) return;
       setPhase('opening');
       setNotice(undefined);
       try {
-        const access = await link.open(code, signal);
-        if (signal.aborted) return;
-        setTriesLeft(access.triesLeft);
-        setNotice(accessNotices[access.state]);
-        if (access.state === 'open' && access.session) {
-          session.current = access.session;
-          setPhase('open');
-          whenOpened.current();
-          void take();
-        } else setPhase(access.state === 'codeNeeded' || access.state === 'codeRefused' ? 'code' : 'closed');
+        if (!(await enter(entered, signal))) return;
+        whenOpened.current();
+        void take();
       } catch (error) {
         if (signal.aborted) return;
         setPhase('closed');
         setNotice(error instanceof ApiError ? (error.message as TextKey) : 'unavailable');
       }
     },
-    [link, take],
+    [enter, take],
   );
 
   useEffect(() => {

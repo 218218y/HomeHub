@@ -115,6 +115,39 @@ test('watching takes one photo after another and waits while the robot is driven
   expect(photos()).toBe(3);
 });
 
+test('a camera that the robot closed opens again with the same code, and the window forgets it', async ({ page }) => {
+  const { sent } = await mockCamera(page);
+  let refusals = 0;
+  await page.route('**/api/v1/camera', route =>
+    route.request().postDataJSON().action === 'photo' && refusals-- > 0
+      ? route.fulfill({ status: 422, json: { reason: 'photoRefused' } })
+      : route.fallback(),
+  );
+  await page.goto('/');
+  const { dialog, camera } = await openCamera(page, '4821');
+  const photo = camera.getByRole('img');
+  await expect(photo).toHaveAttribute('src', /photo-1/);
+  sent.length = 0;
+  refusals = 1;
+  await camera.getByRole('button', { name: 'Take photo' }).click();
+  await expect(photo).toHaveAttribute('src', /photo-2/);
+  await expect(camera.getByRole('alert')).toHaveCount(0);
+  expect(sent).toEqual([
+    { action: 'open', code: '4821' },
+    { action: 'photo', session: 'opened' },
+  ]);
+  // A robot that refuses for another reason is asked twice, not without end.
+  refusals = 2;
+  await camera.getByRole('button', { name: 'Take photo' }).click();
+  await expect(camera.getByRole('alert')).toContainText('did not accept the photo request');
+  expect(refusals).toBe(0);
+  sent.length = 0;
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await openCamera(page);
+  await expect(camera.getByLabel('Camera code')).toBeVisible();
+  expect(sent).toEqual([{ action: 'open' }]);
+});
+
 test('a camera that closed asks for the code again, and a locked one does not', async ({ page }) => {
   await mockCamera(page);
   let answer: object = { status: 409, json: { reason: 'cameraClosed' } };

@@ -1046,7 +1046,8 @@ export const en: Record<keyof typeof he, string> = {
   robotCamera: 'Robot camera',
   cameraOpening: 'Opening the camera…',
   cameraCode: 'Camera code',
-  cameraCodeHint: 'The four digits set in Dreamehome. The code is sent to the robot and is not kept.',
+  cameraCodeHint:
+    'The four digits set in Dreamehome. The code is sent to the robot and forgotten when this window closes.',
   cameraUnlock: 'Open the camera',
   cameraCodeRefused: 'Wrong code. A few wrong attempts lock the camera.',
   cameraTriesLeft: 'Attempts left: {count}.',

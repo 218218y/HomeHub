@@ -4,6 +4,7 @@
 //! list, so it is the same on every computer. Nothing is stored here and nothing is deleted there.
 mod cloud;
 
+use crate::activity::{self, Level};
 use crate::command_api::IssueError;
 use crate::fault::Intact;
 use crate::{Api, App, Bridge, robot_context, timestamp};
@@ -103,7 +104,10 @@ async fn open(
     if !supported(&link.device) {
         return Err(StatusCode::NOT_FOUND.into());
     }
-    let state = |state: &str| Ok(Json(json!({ "state": state })));
+    let state = |state: &str| {
+        activity::record(Level::Info, "camera-open", state, None);
+        Ok(Json(json!({ "state": state })))
+    };
     let storage = cloud::storage(link).await;
     if storage.is_some_and(|(used, total)| total.saturating_sub(used) < SPACE_NEEDED) {
         return state("full");
@@ -124,6 +128,7 @@ async fn open(
         Access::NoCode => return state("noCode"),
         Access::CodeNeeded { .. } if code.is_none() => return state("codeNeeded"),
         Access::CodeNeeded { tries_left } => {
+            activity::record(Level::Warn, "camera-open", "codeRefused", None);
             return Ok(Json(
                 json!({ "state": "codeRefused", "triesLeft": tries_left }),
             ));
@@ -158,7 +163,8 @@ async fn photo(app: &Bridge, session: &mut Session) -> Result<Json<Value>, Issue
         cloud::photos(link, session.page)
     );
     // The robot often carries out a command whose answer was lost, so only a refusal counts.
-    if reply.is_ok_and(|code| code != 0) {
+    if let Some(code) = reply.ok().filter(|code| *code != 0) {
+        activity::record(Level::Warn, "camera-photo", &format!("robot{code}"), None);
         return Err(refused(StatusCode::UNPROCESSABLE_ENTITY, "photoRefused"));
     }
     let before: HashSet<String> = before

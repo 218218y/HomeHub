@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 const CODE: &str = "4821";
+/// Measured on the L20: a photo 55 seconds after the code was taken, one after 62 was refused.
+const OPEN_FOR: Duration = Duration::from_secs(60);
 
 /// A robot with a camera behind a code, and the cloud that keeps its photos.
 struct Simulated {
@@ -17,8 +19,8 @@ struct Simulated {
     delay: Option<Duration>,
     newest_first: bool,
     free: u64,
-    /// The session that the code opened.
-    unlocked: Mutex<Option<String>>,
+    /// The session that the code opened, and when.
+    unlocked: Mutex<Option<(String, Instant)>>,
     files: Mutex<Vec<(Instant, Value)>>,
     asked: Mutex<Vec<u64>>,
     pages: Mutex<Vec<String>>,
@@ -62,7 +64,7 @@ impl Simulated {
             (4, 1102) => {
                 let right = value["oldcode"] == format!("{:x}", Sha256::digest(CODE));
                 if right {
-                    *self.unlocked.lock().unwrap() = Some(session);
+                    *self.unlocked.lock().unwrap() = Some((session, Instant::now()));
                 }
                 let answer = if right {
                     r#"{"code":2}"#
@@ -72,7 +74,11 @@ impl Simulated {
                 out(json!(answer))
             }
             (1, 5) => {
-                assert_eq!(*self.unlocked.lock().unwrap(), Some(session));
+                let (opened, since) = self.unlocked.lock().unwrap().clone().unwrap();
+                assert_eq!(opened, session);
+                if since.elapsed() > OPEN_FOR {
+                    return json!({ "code": -1 });
+                }
                 if let Some(delay) = self.delay.filter(|_| self.photo_reply == 0) {
                     let mut files = self.files.lock().unwrap();
                     let id = 100 + files.len();
@@ -294,6 +300,20 @@ async fn a_photo_needs_the_open_session() {
     bench.connect(Robot::cloud(link.client.clone(), link.device.clone()));
     assert_eq!(bench.photo(&third).await, closed);
     assert_eq!(bench.asked().iter().filter(|&&piid| piid == 5).count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_robot_that_closed_its_camera_takes_photos_after_the_code_again() {
+    let bench = Bench::new(Simulated::new()).await;
+    let first = bench.open().await;
+    bench.photo(&first).await.unwrap();
+    tokio::time::advance(OPEN_FOR).await;
+    let refused = Err((StatusCode::UNPROCESSABLE_ENTITY, Some("photoRefused")));
+    for _ in 0..2 {
+        assert_eq!(bench.photo(&first).await, refused);
+    }
+    let second = bench.open().await;
+    bench.photo(&second).await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]

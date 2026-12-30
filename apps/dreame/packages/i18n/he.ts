@@ -1001,7 +1001,7 @@ export const he = {
   robotCamera: 'מצלמת השואב',
   cameraOpening: 'פותח את המצלמה…',
   cameraCode: 'קוד המצלמה',
-  cameraCodeHint: 'ארבע הספרות שהוגדרו ב־Dreamehome. הקוד נשלח לשואב ואינו נשמר.',
+  cameraCodeHint: 'ארבע הספרות שהוגדרו ב־Dreamehome. הקוד נשלח לשואב ונשכח כשהחלון נסגר.',
   cameraUnlock: 'פתיחת המצלמה',
   cameraCodeRefused: 'הקוד שגוי. כמה ניסיונות שגויים נועלים את המצלמה.',
   cameraTriesLeft: 'ניסיונות שנותרו: {count}.',
