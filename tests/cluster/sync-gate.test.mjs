@@ -130,7 +130,7 @@ test('every application freshness limit leaves room for at least two refreshes a
   };
   const turn = 2500;
   for (const [refresh, path, pattern, unit = 1] of [
-    [confirmEvery, 'shared/python/local_home/local_home/shared_rows.py', /TRUSTED = (\d+)\n/, 1000],
+    [confirmEvery, 'shared/python/local_home/local_home/shared_rows.py', /^TRUSTED = (\d+)$/m, 1000],
     [confirmEvery, 'apps/aircare/schedules.py', /cloud\.get\("readAt", 0\)\) < (\d+)/],
     [
       viewRepeat,
