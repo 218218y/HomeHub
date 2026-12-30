@@ -105,6 +105,7 @@ fn own(app: &Bridge) -> Option<&'static str> {
         manual_control,
         shortcut_reads: _,
         drive,
+        camera,
         receipts,
         journal,
         stop: _,
@@ -122,6 +123,7 @@ fn own(app: &Bridge) -> Option<&'static str> {
         || maps.poisoned()
         || manual_control.poisoned()
         || drive.poisoned()
+        || camera.poisoned()
         || receipts.is_poisoned()
         || journal.poisoned())
     .then_some("lockPoisoned")

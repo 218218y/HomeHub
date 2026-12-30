@@ -1,5 +1,5 @@
 // The parts of the manual drive window. The decisions and the commands are in useManualDrive.ts.
-import { ArrowDown, ArrowUp, House, LogOut, MapPin, RotateCcw, RotateCw, ScanLine, Square } from 'lucide-react';
+import { ArrowDown, ArrowUp, Camera, House, LogOut, MapPin, RotateCcw, RotateCw, ScanLine, Square } from 'lucide-react';
 import { Modal } from './Modal';
 import { driveKeys, type Direction, type Drive, type TaskNotice } from './useManualDrive';
 
@@ -10,7 +10,9 @@ const directions = [
   ['reverse', ArrowDown],
 ] as const satisfies readonly (readonly [Direction, unknown])[];
 
-export function TargetTools({ drive }: { drive: Drive }) {
+type CameraSwitch = { shown: boolean; toggle: () => void };
+
+export function TargetTools({ drive, camera }: { drive: Drive; camera?: CameraSwitch }) {
   const {
     messages,
     goToAvailable,
@@ -27,6 +29,18 @@ export function TargetTools({ drive }: { drive: Drive }) {
   } = drive;
   return (
     <div className="drive-target-tools">
+      {camera && (
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={drive.t('robotCamera')}
+          title={drive.t('robotCamera')}
+          aria-pressed={camera.shown}
+          onClick={camera.toggle}
+        >
+          <Camera size={19} aria-hidden="true" />
+        </button>
+      )}
       <button
         type="button"
         className="icon-button"

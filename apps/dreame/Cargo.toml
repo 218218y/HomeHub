@@ -28,6 +28,9 @@ dreame-cloud = { git = "https://github.com/rrgmc/dreame-control", rev = "8000662
 dreame-map = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628fdbaa9b379454ff8c9365bd3e05cc5d1" }
 dreame-model = { git = "https://github.com/rrgmc/dreame-control", rev = "80006628fdbaa9b379454ff8c9365bd3e05cc5d1" }
 
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation", "Win32_Storage_FileSystem"] }
 

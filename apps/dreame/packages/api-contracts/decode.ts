@@ -3,7 +3,10 @@
 // Decode only known fields so no unchecked value is published to application state.
 import type {
   Bounds,
+  CameraAccess,
+  CameraAlbum,
   CameraDiagnostic,
+  CameraPhoto,
   Device,
   History,
   HistoryMap,
@@ -298,7 +301,13 @@ const rectangle = checked(
 const pose = shape({ x: number, y: number, angle: number });
 const coverage = shape({ sweep: string, mop: string });
 const floor = shape({ id: nonempty, name: string, revision: optional(nonempty) });
-export const decodeDevice: Decoder<Device> = shape({ id: nonempty, name: string, model: string, firmware: string });
+export const decodeDevice: Decoder<Device> = shape({
+  id: nonempty,
+  name: string,
+  model: string,
+  firmware: string,
+  camera: optional(boolean),
+});
 export const decodeDevices = unique(list(decodeDevice), device => device.id);
 const room = shape({
   id: integer,
@@ -677,6 +686,20 @@ export const decodeSchedules: Decoder<ScheduleList> = shape({
   ),
 });
 export const decodePhotos: Decoder<ObstaclePhoto[]> = list(shape({ id: nonempty, pet: boolean }));
+const amount = checked(integer, n => n >= 0);
+export const decodeCameraAccess: Decoder<CameraAccess> = checked(
+  shape({
+    state: choice('open', 'codeNeeded', 'codeRefused', 'locked', 'noCode', 'full'),
+    session: optional(nonempty),
+    triesLeft: optional(amount),
+  }),
+  access => (access.state === 'open') === (access.session !== undefined),
+);
+export const decodeCameraPhoto: Decoder<CameraPhoto> = shape({ id: nonempty, takenAt: amount });
+export const decodeCameraAlbum: Decoder<CameraAlbum> = shape({
+  photos: unique(list(decodeCameraPhoto), photo => photo.id),
+  storage: nullable(shape({ used: amount, total: amount })),
+});
 export const decodeProfiles: Decoder<RoomProfilesReport> = shape({
   profileRevision: optional(string),
   waterMin: optional(integer),

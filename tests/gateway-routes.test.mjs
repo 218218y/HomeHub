@@ -102,6 +102,9 @@ const routes = {
       'POST /api/v1/device',
       'POST /api/v1/default-device',
       'POST /api/v1/drive',
+      'POST /api/v1/camera',
+      'GET /api/v1/camera/photos',
+      'GET /api/v1/camera/photos/{id}',
       'POST /api/v1/commands',
       'POST /api/v1/commands/{id}',
       ...['view', 'shortcuts', 'exclusion-plans', 'exclusion-run', 'pass-presets'].map(

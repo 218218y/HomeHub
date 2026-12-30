@@ -1,3 +1,4 @@
+import { LazySection, lazyComponent } from '../LazySection';
 import { ManualDrive } from '../ManualDrive';
 import { MapView } from '../MapView';
 import { cleaningZoneCommand } from '../cleaningZones';
@@ -6,6 +7,8 @@ import { positionTime, spotAtRobot } from '../robot/spotAtRobot';
 import { requestMap } from '../robot/useDashboardMaps';
 import { timeFormat } from '../robot/timeFormats';
 import type { Dashboard } from '../robot/useDashboard';
+
+const CameraPanel = lazyComponent(async () => (await import('../camera/CameraPanel')).CameraPanel);
 
 /** Driving by hand and going to a point. Stays mounted while pages change, so a drive is never left behind. */
 export function DriveControl(props: {
@@ -53,6 +56,15 @@ export function DriveControl(props: {
         const receipt = await command({ ...zone, expectedMode: spot.mode });
         return receipt?.status === 'accepted' || receipt?.status === 'verified' ? undefined : 'cleanRefused';
       }}
+      camera={
+        snapshot.device?.camera
+          ? options => (
+              <LazySection t={t}>
+                <CameraPanel {...options} scopedPath={scopedPath} csrf={controlled.csrf} t={t} lang={lang} />
+              </LazySection>
+            )
+          : undefined
+      }
       map={({ headerAction, targetSelection }) => (
         <>
           <MapView

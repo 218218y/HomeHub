@@ -21,6 +21,7 @@ import { documentLanguage, useTranslations } from './useTranslations';
 // Not part of the control dashboard: each loads when its screen is opened.
 const Schedules = lazyComponent(async () => (await import('./Schedules')).Schedules);
 const ObstaclePhotos = lazyComponent(async () => (await import('./ObstaclePhotos')).ObstaclePhotos);
+const CameraAlbum = lazyComponent(async () => (await import('./camera/CameraAlbum')).CameraAlbum);
 const noDemoPhotos = async () => [];
 
 function useText() {
@@ -109,13 +110,16 @@ function SchedulesPage({ dashboard, openJournal }: { dashboard: Dashboard; openJ
 }
 
 function PhotosPage({ dashboard }: { dashboard: Dashboard }) {
-  const { t, demo, robotView, access, scopedPath } = dashboard;
+  const { t, lang, demo, controlled, snapshot, robotView, access, scopedPath } = dashboard;
   const load = useCallback(
     (signal: AbortSignal) => read(scopedPath('/obstacles'), decodePhotos, 'GET', undefined, undefined, signal),
     [scopedPath],
   );
   return (
     <LazySection key={`photos:${robotView.view}`} t={t}>
+      {controlled && snapshot.device?.camera && (
+        <CameraAlbum online={access.liveData} scopedPath={scopedPath} t={t} lang={lang} />
+      )}
       <ObstaclePhotos
         online={demo || access.liveData}
         scopedPath={scopedPath}

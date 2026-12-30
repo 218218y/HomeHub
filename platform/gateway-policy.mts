@@ -111,6 +111,9 @@ const policy = {
       route(dreameAttention, 'POST'),
       route('/api/v1/diagnostics(?:/(?:camera|hardware))?|/api/v1/devices/' + segment + '/voice'),
       route('/api/v1/devices/' + segment + '/voice/(?:official|custom)', 'POST'),
+      // What the robot's camera shows is behind a code, so an account that only views does not get it.
+      route('/api/v1/camera', 'POST'),
+      route('/api/v1/camera/photos(?:/' + segment + ')?'),
     ],
   },
   climate: {

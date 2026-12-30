@@ -541,6 +541,16 @@ test('read-only diagnostics validate nested probe and photo data without exposin
   ]);
   assert.deepEqual(d.decodeProbe({ ...probe, routeProbe: { cleanRoute: null } }).routeProbe, { cleanRoute: null });
   rejects(d.decodePhotos, [[{ id: 'photo', pet: 'false' }]]);
+  rejects(d.decodeCameraAccess, [
+    { state: 'open' },
+    { state: 'codeNeeded', session: 'opened' },
+    { state: 'somethingNew' },
+    { state: 'codeRefused', triesLeft: -1 },
+  ]);
+  assert.equal(d.decodeCameraAccess({ state: 'codeRefused', triesLeft: null }).triesLeft, undefined);
+  rejects(d.decodeCameraPhoto, [{ id: '', takenAt: 1 }, { id: 'photo' }, { id: 'photo', takenAt: '1' }]);
+  const shot = { id: 'photo', takenAt: 1 };
+  rejects(d.decodeCameraAlbum, [{ photos: [shot, shot], storage: null }, { photos: [shot] }]);
 });
 
 test('real browser API boundary rejects malformed successful JSON and never repeats a write', async t => {

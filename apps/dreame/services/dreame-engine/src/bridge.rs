@@ -3,8 +3,8 @@ use crate::command_api::Recorded;
 use crate::fault::Intact;
 use crate::runtime_router::RuntimeEntry;
 use crate::{
-    App, account::Account, attention, drive, exclusion_run, journal, manual_control, map_api,
-    telemetry,
+    App, account::Account, attention, camera, drive, exclusion_run, journal, manual_control,
+    map_api, telemetry,
 };
 use dreame::{Robot, history};
 use serde::Serialize;
@@ -41,6 +41,7 @@ pub(super) struct Bridge {
     pub(super) manual_control: manual_control::ManualControl,
     pub(super) shortcut_reads: tokio::sync::Semaphore,
     pub(super) drive: drive::Drive,
+    pub(super) camera: camera::Camera,
     pub(super) receipts: Mutex<VecDeque<Recorded>>,
     pub(super) journal: Arc<journal::Journal>,
     pub(super) stop: watch::Sender<u64>,
@@ -144,6 +145,7 @@ pub(super) struct Live {
     pub(super) attention: attention::Attention,
     pub(super) history: HashMap<Uuid, history::Job>,
     pub(super) obstacle_photos: HashMap<Uuid, dreame_map::obstacle::PhotoRef>,
+    pub(super) camera_photos: HashMap<Uuid, camera::Photo>,
 }
 
 impl Live {
@@ -189,6 +191,7 @@ impl Bridge {
                 attention: Default::default(),
                 history: HashMap::new(),
                 obstacle_photos: HashMap::new(),
+                camera_photos: HashMap::new(),
             }),
             publish,
             commands: Default::default(),
@@ -197,6 +200,7 @@ impl Bridge {
             manual_control: Default::default(),
             shortcut_reads: tokio::sync::Semaphore::new(2),
             drive: Default::default(),
+            camera: Default::default(),
             receipts: Default::default(),
             stop: watch::channel(0).0,
             shutdown: watch::channel(false).0,
@@ -294,6 +298,7 @@ impl Bridge {
         live.covered = None;
         live.history.clear();
         live.obstacle_photos.clear();
+        live.camera_photos.clear();
         live.robot = None;
         live.telemetry = Default::default();
         live.attention = snapshot["device"]["id"]

@@ -193,7 +193,8 @@ export type Water = 'low' | 'medium' | 'high';
 export type StationAction = 'wash' | 'dry' | 'empty' | 'stopWash' | 'stopDry';
 export type StationMaintenanceAction = 'drainRobotWater' | 'cleanStation';
 export type StationMaintenance = { kind: StationMaintenanceAction; available: boolean };
-export type Device = { id: string; name: string; model: string; firmware: string };
+/** `camera`: the engine can take photos with the robot's own camera. */
+export type Device = { id: string; name: string; model: string; firmware: string; camera?: boolean };
 export type FaultAlert = { code: number; meaning: number };
 export type ScheduleRoomSettings = { room: number; passes: number; suction: number; mode: number; wetness: number };
 export type Schedule = {
@@ -233,6 +234,14 @@ export type ScheduleChange =
   | { kind: 'editRooms'; id: number; tasks: ScheduleRoomSettings[] }
   | { kind: 'delete'; id: number };
 export type ObstaclePhoto = { id: string; pet: boolean };
+export type CameraAccess = {
+  state: 'open' | 'codeNeeded' | 'codeRefused' | 'locked' | 'noCode' | 'full';
+  session?: string;
+  triesLeft?: number;
+};
+/** `takenAt` is zero when the cloud does not tell the time. */
+export type CameraPhoto = { id: string; takenAt: number };
+export type CameraAlbum = { photos: CameraPhoto[]; storage: { used: number; total: number } | null };
 export type DeviceSwitch =
   | 'childLock'
   | 'carpetBoost'

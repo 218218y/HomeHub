@@ -5,7 +5,7 @@ mod account;
 mod activity;
 mod attention;
 mod bridge;
-mod camera_qualification;
+mod camera;
 mod cleaning_defaults;
 mod command_api;
 mod commands;
@@ -115,6 +115,9 @@ fn device_routes(app: App) -> Router {
         )
         .route("/api/v1/obstacles", get(get_obstacle_photos))
         .route("/api/v1/obstacles/{id}/photo", get(get_obstacle_photo))
+        .route("/api/v1/camera", post(camera::command))
+        .route("/api/v1/camera/photos", get(camera::album))
+        .route("/api/v1/camera/photos/{id}", get(camera::picture))
         .route("/api/v1/diagnostics", get(diagnostics))
         .route("/api/v1/diagnostics/camera", get(camera_diagnostics))
         .route("/api/v1/diagnostics/hardware", get(hardware_probe))
@@ -327,9 +330,6 @@ async fn main() -> anyhow::Result<()> {
     }
     if std::env::args().nth(1).as_deref() == Some("--drive-qualification") {
         return drive_qualification::run_from_command_line().await;
-    }
-    if std::env::args().nth(1).as_deref() == Some("--camera-qualification") {
-        return camera_qualification::run_from_command_line().await;
     }
     let port = std::env::var("DREAME_PORT")
         .unwrap_or_else(|_| "38731".into())

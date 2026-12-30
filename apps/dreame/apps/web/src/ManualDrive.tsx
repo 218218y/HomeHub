@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Gamepad2 } from 'lucide-react';
 import { Modal } from './Modal';
@@ -12,15 +12,21 @@ import {
   RecoveryButton,
   RecoveryStatus,
 } from './ManualDriveParts';
-import { useManualDrive } from './useManualDrive';
+import { useManualDrive, type Drive } from './useManualDrive';
+
+type DriveMap = (options: { headerAction: ReactNode; targetSelection: DriveTarget }) => ReactNode;
+type DriveCamera = (options: { moving: boolean; backToDriving: () => void }) => ReactNode;
 
 export function ManualDrive({
   map,
+  camera,
   stationHost,
   ...options
 }: Parameters<typeof useManualDrive>[0] & {
   stationHost: HTMLElement | null;
-  map: (options: { headerAction: ReactNode; targetSelection: DriveTarget }) => ReactNode;
+  /** What the robot sees. Absent: this robot has no camera that HomeHub can use. */
+  camera?: DriveCamera;
+  map: DriveMap;
 }) {
   const { host } = options;
   const drive = useManualDrive(options);
@@ -93,9 +99,7 @@ export function ManualDrive({
           className="drive-modal"
           initialFocusRef={pad}
         >
-          <div className="drive-map">
-            {map({ headerAction: <TargetTools drive={drive} />, targetSelection: navigation.selection })}
-          </div>
+          <DriveStage drive={drive} map={map} camera={camera} />
           <div className="drive-console">
             <DriveMessages drive={drive} />
             <DrivePad drive={drive} />
@@ -103,5 +107,23 @@ export function ManualDrive({
         </Modal>
       )}
     </>
+  );
+}
+
+/** The map, and beside it what the robot sees. The camera closes together with the window. */
+function DriveStage({ drive, map, camera }: { drive: Drive; map: DriveMap; camera?: DriveCamera }) {
+  const { navigation, moving, pad } = drive;
+  const [shown, setShown] = useState(false);
+  const toggle = camera && { shown, toggle: () => setShown(value => !value) };
+  return (
+    <div className="drive-stage" data-camera={!!camera && shown}>
+      <div className="drive-map">
+        {map({
+          headerAction: <TargetTools drive={drive} camera={toggle} />,
+          targetSelection: navigation.selection,
+        })}
+      </div>
+      {shown && camera?.({ moving, backToDriving: () => pad.current?.focus({ preventScroll: true }) })}
+    </div>
   );
 }

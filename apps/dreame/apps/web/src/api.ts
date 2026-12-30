@@ -53,6 +53,10 @@ const namedReasons: ReadonlySet<string> = new Set([
   'requestExpired',
   'nativeShortcutNotReady',
   'nativeStartCheckFailed',
+  'cameraBusy',
+  'cameraClosed',
+  'photoRefused',
+  'photoMissing',
 ]);
 
 // An error answer is a few lines of JSON; the limit keeps a broken proxy page from filling memory.

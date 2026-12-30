@@ -572,6 +572,8 @@ export function useManualDrive({
     letGo,
     messages,
     motionBusy,
+    /** Driven by hand now, or not yet standing after it. */
+    moving: pressed !== undefined || state === 'arming' || state === 'holding' || state === 'stopping',
     navBlocked,
     navigation,
     navigationStatus,
