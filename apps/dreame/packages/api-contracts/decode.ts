@@ -881,7 +881,7 @@ export const decodeProbe: Decoder<Probe> = shape({
   }),
 });
 
-export const decodeExclusionRun = checked(
+const decodeZoneStatus = checked(
   shape({
     levelOverrides: optional(boolean),
     shortcutRunOverrides: optional(boolean),
@@ -904,3 +904,14 @@ export const decodeExclusionRun = checked(
   }),
   value => value.phase !== 'held' || (!!value.plan && !!value.floor && value.restriction !== undefined),
 );
+
+// Older peers expose the terminal receipt after another computer restored the map.
+// Only the explicit inactive receipt can represent a cleared local journal.
+export function decodeExclusionRun(input: unknown) {
+  const status = record(input);
+  return decodeZoneStatus(
+    status.phase === 'reconciled' && status.restriction === 'inactive' && typeof status.floor === 'string'
+      ? { ...status, phase: 'idle' }
+      : status,
+  );
+}

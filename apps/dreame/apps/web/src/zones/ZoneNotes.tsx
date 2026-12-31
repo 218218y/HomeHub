@@ -25,6 +25,11 @@ export function ZoneNotes({ model }: { model: PlanZonesModel }) {
     canHold,
     busy,
     runState,
+    runReadFailed,
+    retryRunRead,
+    readOnly,
+    toggleDisabled,
+    canStart,
     cancel,
     verifyShortcutStop,
     selectedArea,
@@ -51,6 +56,28 @@ export function ZoneNotes({ model }: { model: PlanZonesModel }) {
           : 'mapHoldApplying';
   return (
     <>
+      {!applied && toggleDisabled && readOnly && <p className="info-copy">{t('viewOnlyAccount')}</p>}
+      {!applied && runReadFailed && !busy && (
+        <div role="status" className="info-copy">
+          {t('zoneReadFailed')}
+          <button className="text-button" type="button" onClick={retryRunRead}>
+            {t('retry')}
+          </button>
+        </div>
+      )}
+      {!applied && active && !localActive && !held && (
+        <p className="info-copy">{t(snapshot.sharedRun ? 'activeRunConflict' : 'zoneAwaitingRecovery')}</p>
+      )}
+      {!active &&
+        !busy &&
+        !readOnly &&
+        current &&
+        runState &&
+        !held &&
+        mapReady &&
+        !canStart &&
+        !yields &&
+        snapshot.workActive !== true && <p className="info-copy">{t('zoneWaitingIdle')}</p>}
       {sharedHold && (
         <p role="status" className="plan-run-status">
           {t(

@@ -589,6 +589,8 @@ async fn exclusion_run_advertises_level_overrides_on_the_real_route() {
         (None, "idle", "inactive"),
         (Some("completed"), "completed", "inactive"),
         (Some("restored"), "idle", "inactive"),
+        (Some("reconciled"), "idle", "inactive"),
+        (Some("unexpected"), "recovery", "unknown"),
         (Some("cancelled"), "interrupted", "inactive"),
         (Some("malformed"), "recovery", "unknown"),
     ] {
@@ -597,7 +599,7 @@ async fn exclusion_run_advertises_level_overrides_on_the_real_route() {
         } else if let Some(stored) = stored {
             std::fs::write(
                 records.join(format!("{device}.last.json")),
-                json!({"phase":stored,"levelOverrides":false}).to_string(),
+                json!({"phase":stored,"levelOverrides":false,"link":{"run":"internal"},"evidence":"internal"}).to_string(),
             )
             .unwrap();
         }
@@ -608,6 +610,7 @@ async fn exclusion_run_advertises_level_overrides_on_the_real_route() {
             .unwrap();
         let body: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body["phase"], phase);
+        assert!(body.get("link").is_none() && body.get("evidence").is_none());
         assert_eq!(body["restriction"], restriction);
         assert_eq!(body["levelOverrides"], true);
         assert_eq!(body["shortcutSweepRoute"], true);

@@ -16,6 +16,8 @@ export function useZoneRecords(device: string, floor: string, exclusionBusy: boo
   const runEndpoint = `${base}/exclusion-run`;
   const [saved, setSaved] = useState<SavedLivingKitchen[]>();
   const [runState, setRunState] = useState<RunState>();
+  const [runReadFailed, setRunReadFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<TextKey>();
   const [notice, setNotice] = useState<TextKey>();
@@ -53,9 +55,15 @@ export function useZoneRecords(device: string, floor: string, exclusionBusy: boo
       const version = generation.current;
       try {
         const state = await read(runEndpoint, decodeExclusionRun, 'GET', undefined, undefined, controller.signal);
-        if (!controller.signal.aborted && !inFlight.current && version === generation.current) setRunState(state);
+        if (!controller.signal.aborted && !inFlight.current && version === generation.current) {
+          setRunState(state);
+          setRunReadFailed(false);
+        }
       } catch {
-        if (!controller.signal.aborted && !inFlight.current && version === generation.current) setRunState(undefined);
+        if (!controller.signal.aborted && !inFlight.current && version === generation.current) {
+          setRunState(undefined);
+          setRunReadFailed(true);
+        }
       }
       if (!controller.signal.aborted) timer = setTimeout(poll, 3000);
     }
@@ -64,7 +72,7 @@ export function useZoneRecords(device: string, floor: string, exclusionBusy: boo
       controller.abort();
       clearTimeout(timer);
     };
-  }, [runEndpoint, exclusionBusy]);
+  }, [runEndpoint, exclusionBusy, retry]);
 
   async function exclusive(change: () => Promise<void>) {
     inFlight.current = true;
@@ -83,6 +91,8 @@ export function useZoneRecords(device: string, floor: string, exclusionBusy: boo
   return {
     endpoint,
     runEndpoint,
+    runReadFailed,
+    retryRunRead: () => setRetry(n => n + 1),
     saved,
     setSaved,
     runState,

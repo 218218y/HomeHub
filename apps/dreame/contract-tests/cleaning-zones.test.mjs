@@ -127,6 +127,11 @@ test('saved sequences preserve independent vacuum and mop passes and reject malf
     assert.deepEqual(decodeExclusionRun({ phase }), { phase });
   }
   assert.throws(() => decodeExclusionRun({ phase: 'finished' }));
+  const closed = { phase: 'reconciled', floor: '5', restriction: 'inactive' };
+  assert.equal(decodeExclusionRun(closed).phase, 'idle');
+  for (const restriction of [undefined, 'active', 'unknown']) {
+    assert.throws(() => decodeExclusionRun({ ...closed, restriction }));
+  }
 });
 
 test('exclusion settings preserve explicit levels, default legacy fields and verified manual state', () => {

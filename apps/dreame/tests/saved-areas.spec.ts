@@ -187,9 +187,11 @@ test('a verified map hold separates native Start and Stop from removal', async (
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-plans', route =>
     route.fulfill({ json: [shortcut] }),
   );
+  let status = 'reconciled';
   await page.route('**/api/v1/devices/test-robot/maps/main/exclusion-run', route => {
     expect(route.request().method()).toBe('GET');
-    return route.fulfill({ json: { phase: 'idle', restriction: 'inactive', levelOverrides: true } });
+    if (status === 'unavailable') return route.fulfill({ status: 503 });
+    return route.fulfill({ json: { phase: status, floor: 'main', restriction: 'inactive', levelOverrides: true } });
   });
   const sent: unknown[] = [];
   const recoveryTargets: unknown[] = [];
@@ -265,6 +267,16 @@ test('a verified map hold separates native Start and Stop from removal', async (
   await answerQuestion(page, 'Confirm that the shortcut ended', 'Confirm');
   await expect.poll(() => recoveryTargets).toEqual(['shared-hold']);
   expect(sent[4]).toEqual({ kind: 'stop' });
+  status = 'unavailable';
+  await publish({ ...snapshot, exclusionBusy: false });
+  const add = page.getByRole('button', { name: 'Add temporary no-go' });
+  await expect(page.getByText(/Cannot read the temporary zone status/)).toBeVisible();
+  await expect(add).toBeDisabled();
+  status = 'reconciled';
+  await page.locator('.zone-card').getByRole('button', { name: /retry/i }).click();
+  await expect(add).toBeEnabled();
+  await expect(page.getByText(/Cannot read the temporary zone status/)).toHaveCount(0);
+  expect(sent).toHaveLength(5);
 });
 
 test('temporary no-go progress leaves by itself while a refusal waits to be acknowledged', async ({ page }) => {
