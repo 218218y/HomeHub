@@ -244,9 +244,9 @@ button.swatch[aria-pressed="true"] { border-color: var(--surface); background: v
   padding: 0.5rem 0;
 }
 .flow-channel legend {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 .flow-channel button {
   flex: 1 1 auto;
-  border-radius: 1rem;
+  border-radius: var(--radius-3xl);
 }

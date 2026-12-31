@@ -266,19 +266,19 @@ input[type="checkbox"].switch { appearance: none; width: 50px; height: 30px; min
 .energy-cost {
   justify-content: space-between;
   padding: 0.8rem;
-  border-radius: 1rem;
+  border-radius: var(--radius-3xl);
   background: #1087650d;
-  font-size: 0.9rem;
+  font-size: var(--text-base);
 }
 .energy-cost input {
   width: 7rem;
   max-width: 100%;
   padding: 0.45rem;
   border: 1px solid #849e9755;
-  border-radius: 0.6rem;
+  border-radius: var(--radius-lg);
   color: inherit;
   background: transparent;
 }
 .energy-cost strong {
-  font-size: 1.1rem;
+  font-size: var(--text-xl);
 }

@@ -661,7 +661,7 @@ html[data-home-shortcut][data-presentation]:not(:has(:fullscreen)) { scrollbar-g
   flex-wrap: wrap;
 }
 .position-tags bdi {
-  border-radius: 1rem;
+  border-radius: var(--radius-3xl);
   padding: 0.3rem 0.7rem;
   background: color-mix(in srgb, currentColor 9%, transparent);
   overflow-wrap: anywhere;
