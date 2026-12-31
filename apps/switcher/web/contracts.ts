@@ -38,7 +38,6 @@ export type Device = {
   schedule_summary: ScheduleSummary | null;
 };
 export type ActionEvent = {
-  origin?: 'unknown' | 'homehub';
   id: number;
   name: string;
   device_id: string;
@@ -46,6 +45,10 @@ export type ActionEvent = {
   result: string;
   at: number;
   finished: number | null;
+  /** Why the device changed, for a change that was not asked for here. */
+  cause: string | null;
+  /** The length of the run that ended. */
+  seconds: number | null;
 };
 export type Snapshot = { discovery: string; storage_error: boolean; devices: Device[]; alerts: ActionEvent[] };
 export type Slot = {
@@ -91,14 +94,15 @@ const device = (x: unknown): x is Device =>
   nullable(x.schedule_summary, summary);
 const event = (x: unknown): x is ActionEvent =>
   object(x) &&
-  (x.origin === undefined || x.origin === 'homehub' || x.origin === 'unknown') &&
   num(x.id) &&
   str(x.name) &&
   uid(x.device_id) &&
   str(x.action) &&
   str(x.result) &&
   num(x.at) &&
-  nullable(x.finished, num);
+  nullable(x.finished, num) &&
+  nullable(x.cause, str) &&
+  nullable(x.seconds, num);
 export const snapshot = (x: unknown): Snapshot =>
   decode(
     x,

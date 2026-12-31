@@ -10,6 +10,7 @@
 .tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .tools .choice { flex: 0 1 300px; }
 .tools > select { width: auto; }
+.tools > .search:has(+ select) { margin-inline-end: auto; }
 label.search { position: relative; flex: 0 1 340px; }
 .search .icon { position: absolute; inset-inline-start: 13px; top: 11px; }
 .search input[type="search"] { padding-inline-start: 42px; }

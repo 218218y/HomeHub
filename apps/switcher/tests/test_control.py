@@ -15,10 +15,12 @@ from aioswitcher.device.tools import seconds_to_duration_string
 from fastapi.testclient import TestClient
 
 from application import WEB, create_app
-from control import Control, DeviceError, timer_matches
+from control import Control, DeviceError, Reading, timer_matches
 from protocol import (
     ISRAEL,
+    Counters,
     DeviceApi,
+    DiscoveryBridge,
     local_clock_stamp,
     next_schedule,
     schedule_records,
@@ -76,23 +78,120 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.control.observe(plug())
         self.uid = self.control.snapshot()["devices"][0]["id"]
 
-    async def test_local_origin_and_observed_transitions(self):
-        self.control.observe(plug(state=DeviceState.ON))
-        self.control.observe(plug(state=DeviceState.ON))
-        self.control.observe(plug())
+    def report(self, now, on, left=0, ran=0, limit=1800):
+        with (
+            patch("control.time.time", return_value=now),
+            patch("control.time.monotonic", return_value=now),
+            patch("store.time.time", return_value=now),
+        ):
+            self.control.observe(plug(state=DeviceState.ON if on else DeviceState.OFF), Counters(left, ran, limit))
+
+    def observed(self):
+        return [(row["action"], row["cause"], row["at"], row["seconds"]) for row in reversed(self.store.history())]
+
+    def begin_silent(self, now):
+        """The service has started and heard that the device is off."""
+        self.control.live.clear()
+        self.report(now, False, ran=31)
+        self.assertEqual(self.store.history(), [])
+
+    async def test_run_ends_by_auto_shutdown_timer_or_hand(self):
+        start = datetime(2026, 12, 30, 16, 50, tzinfo=ISRAEL).timestamp()
+        self.begin_silent(start)
+        self.report(start + 1, True, 1800, 0)
+        self.report(start + 50, True, 1751, 49)
+        for second in range(100, 1801, 50):
+            self.report(start + second, True, 1801 - second, second - 1)
+        self.report(start + 1802, False, ran=1800)
+        self.report(start + 1840, True, 600, 2)
+        for second in range(1880, 2440, 40):
+            self.report(start + second, True, 2438 - second, second - 1838)
+        self.report(start + 2439, False, ran=600)
+        self.report(start + 2450, True, 1790, 10)
+        self.report(start + 2470, False, ran=20)
         self.assertEqual(
-            [(e["action"], e["origin"]) for e in self.store.history()], [("off", "unknown"), ("on", "unknown")]
+            self.observed(),
+            [
+                ("on", "person", start + 1, None),
+                ("off", "auto_shutdown", start + 1801, 1800),
+                ("on", "timer", start + 1838, None),
+                ("off", "timer", start + 2438, 600),
+                ("on", "person", start + 2440, None),
+                ("off", "person", start + 2460, 20),
+            ],
         )
         self.assertEqual(self.store.history(alerts=True), [])
+
+    async def test_missed_changes_have_a_time_only_when_the_counters_prove_it(self):
+        start = datetime(2026, 12, 30, 16, 50, tzinfo=ISRAEL).timestamp()
+        self.begin_silent(start)
+        # It was switched on while the computer slept, and a restart does not repeat the line.
+        self.report(start + 1000, True, 1500, 300)
+        self.control.live.clear()
+        self.report(start + 1200, True, 1300, 500)
+        # Less than a run has passed, so the run that ended is the one that was seen.
+        self.report(start + 2600, False, ran=1800)
+        self.report(start + 2700, True, 1799, 1)
+        # Another run could have ended meanwhile.
+        self.report(start + 9000, False, ran=1800)
+        self.report(start + 9100, False, ran=1800)
+        self.assertEqual(
+            self.observed(),
+            [
+                ("on", "person", start + 700, None),
+                ("off", "auto_shutdown", start + 2500, 1800),
+                ("on", "person", start + 2699, None),
+                ("off", "unseen", start + 9000, None),
+            ],
+        )
+
+    async def test_command_of_this_service_is_not_repeated_as_a_report(self):
+        now = datetime(2026, 12, 30, 16, 50, tzinfo=ISRAEL).timestamp()
+        self.begin_silent(now)
+        with patch("store.time.time", return_value=now + 5):
+            self.store.finish(self.store.begin(self.uid, "on"), "unverified")
         live = self.control.live[self.uid]
-        live.reading.at -= 120
-        self.control.observe(plug(state=DeviceState.ON))
-        self.assertEqual(len(self.store.history()), 2)
+        live.reading = Reading(now + 6, "unknown", None, None, None)
+        self.report(now + 7, True, 1799, 1)
         live.defer_broadcast = True
-        self.control.observe(plug())
-        self.assertEqual(len(self.store.history()), 2)
-        self.store.finish(self.store.begin(self.uid, "off"), "verified")
-        self.assertEqual(self.store.history()[0]["origin"], "homehub")
+        self.report(now + 8, False, ran=2)
+        live.defer_broadcast = False
+        self.assertEqual([row["result"] for row in self.store.history()], ["unverified"])
+
+    async def test_schedule_explains_a_change_after_one_read(self):
+        begin = datetime(2026, 12, 30, 23, 30, tzinfo=ISRAEL).timestamp()
+        # Wednesday 23:30 until Thursday 00:15.
+        weekly = slot(2, "23:30", "00:15", 1 << 3, True)
+        self.assertEqual(schedule_view(weekly)["days"], [2])
+        self.begin_silent(begin - 30)
+        calls = []
+
+        async def call(live, method, *args):
+            calls.append(method)
+            return schedules_response(weekly)
+
+        with (
+            patch.object(self.control, "call", call),
+            patch("control.time.monotonic", return_value=begin + 20),
+        ):
+            self.report(begin + 3, True, 2700, 1)
+            self.assertEqual(self.observed()[0][1], "timer")
+            task = asyncio.create_task(self.control.explain())
+            while self.store.history()[0]["cause"] != "schedule":  # noqa: ASYNC110
+                await asyncio.sleep(0)
+            for second in range(40, 2700, 40):
+                self.report(begin + second, True, 2702 - second, second - 2)
+            self.report(begin + 2703, False, ran=2700)
+            task.cancel()
+        self.assertEqual(calls, ["get_schedules"])
+        self.assertEqual(self.observed()[1][:2], ("off", "schedule"))
+
+    async def test_bridge_hands_over_the_counters_of_the_same_broadcast(self):
+        received = []
+        bridge = DiscoveryBridge(lambda device, counters: received.append((device.name, counters)))
+        message = bytes(147) + b"".join(value.to_bytes(4, "little") for value in (0, 1800, 3660)) + bytes(6)
+        bridge._read(lambda data, address: bridge._on_device(plug()), message, "192.168.1.20")
+        self.assertEqual(received, [("שקע בדיקה", Counters(0, 1800, 3660))])
 
     async def test_meter_collects_broadcasts_for_the_right_device(self):
         self.control.meter = type(self.control.meter)(self.store, 55)

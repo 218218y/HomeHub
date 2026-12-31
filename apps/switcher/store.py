@@ -6,6 +6,7 @@ from local_home.command_state import recovery_status
 from local_home.contracts import Json
 from local_home.storage import SQLiteStore
 from models import BackupDevice
+from runs import Change
 
 
 class Store(SQLiteStore):
@@ -40,6 +41,10 @@ class Store(SQLiteStore):
                     "ALTER TABLE events ADD COLUMN finished REAL",
                     "ALTER TABLE events ADD COLUMN acknowledged INTEGER NOT NULL DEFAULT 0",
                     "UPDATE events SET acknowledged=1",
+                ),
+                (
+                    "ALTER TABLE events ADD COLUMN cause TEXT",
+                    "ALTER TABLE events ADD COLUMN seconds INTEGER",
                 ),
             ),
         )
@@ -93,17 +98,40 @@ class Store(SQLiteStore):
     def devices(self) -> list[Json]:
         return [dict(row) for row in self.db.execute("SELECT * FROM devices ORDER BY favorite DESC, room, name, id")]
 
-    def observed(self, uid: str, action: str) -> None:
-        # A device report proves the change, but cannot identify the actor.
+    def observed(self, uid: str, change: Change) -> int:
+        """Keep a change that the device reported and that was not asked for here."""
         with self.transaction():
-            now = time.time()
-            self.db.execute(
-                "INSERT INTO events(device_id,action,result,at,finished) VALUES(?,?,?,?,?)",
-                (uid, action, "observed", now, now),
-            )
+            ((event,),) = self.db.execute(
+                """INSERT INTO events(device_id,action,result,at,finished,cause,seconds)
+                VALUES(?,?,'observed',?,?,?,?) RETURNING id""",
+                (uid, change.action, change.at, time.time(), change.cause, change.seconds),
+            ).fetchall()
             self.db.execute(
                 "DELETE FROM events WHERE result='observed' AND id NOT IN (SELECT id FROM events WHERE result='observed' ORDER BY id DESC LIMIT 500)"
             )
+            return int(event)
+
+    def explain(self, event: int, cause: str) -> None:
+        with self.transaction():
+            self.db.execute("UPDATE events SET cause=? WHERE id=?", (cause, event))
+
+    def last_switch(self, uid: str) -> Json | None:
+        row = self.db.execute(
+            """SELECT action, result, at FROM events WHERE device_id=? AND action IN ('on','off','timer')
+            AND result NOT IN ('failed','pending') ORDER BY at DESC, id DESC LIMIT 1""",
+            (uid,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def turned_on_around(self, uid: str, at: float) -> bool:
+        return (
+            self.db.execute(
+                """SELECT 1 FROM events WHERE device_id=? AND action IN ('on','timer') AND result!='failed'
+                AND at BETWEEN ? AND ? LIMIT 1""",
+                (uid, at - 30, at + 30),
+            ).fetchone()
+            is not None
+        )
 
     def begin(self, uid: str, action: str) -> int:
         with self.transaction():
@@ -151,9 +179,9 @@ class Store(SQLiteStore):
         return [
             dict(row)
             for row in self.db.execute(f"""
-            SELECT events.*, CASE WHEN events.result='observed' THEN 'unknown' ELSE 'homehub' END AS origin, COALESCE(NULLIF(devices.alias, ''), devices.name) AS name
+            SELECT events.*, COALESCE(NULLIF(devices.alias, ''), devices.name) AS name
             FROM events JOIN devices ON devices.id=events.device_id
-            {condition} ORDER BY events.id DESC LIMIT 500
+            {condition} ORDER BY events.at DESC, events.id DESC LIMIT 500
         """)
         ]
 

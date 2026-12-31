@@ -34,7 +34,7 @@ def service_lifespan(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         store = Store(database)
-        listener = None
+        listener = explainer = None
         app.state.listener = None
         app.state.writes = set()
         app.state.stream_count = 0
@@ -44,14 +44,16 @@ def service_lifespan(
             app.state.control = control_factory(store, token)
             if discovery_enabled and not preflight:
                 listener = app.state.listener = asyncio.create_task(app.state.control.listen())
+                explainer = asyncio.create_task(app.state.control.explain())
             yield
         finally:
             app.state.stopping = True
             try:
-                if listener is not None:
-                    await cancel_tasks((listener,))
-                    if not listener.cancelled():
-                        listener.result()
+                if listener is not None and explainer is not None:
+                    await cancel_tasks((listener, explainer))
+                    for task in (listener, explainer):
+                        if not task.cancelled():
+                            task.result()
             finally:
                 try:
                     writes = tuple(app.state.writes)

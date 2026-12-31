@@ -1,13 +1,17 @@
 """Adapters for the pinned aioswitcher packet format."""
 
 import hashlib
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from aioswitcher.api import SwitcherApi, packets
 from aioswitcher.api.messages import SwitcherBaseResponse, SwitcherGetSchedulesResponse
-from aioswitcher.bridge import SWITCHER_UDP_BROADCAST_PORTS, SwitcherBridge
+from aioswitcher.bridge import SWITCHER_UDP_BROADCAST_PORTS, SwitcherBridge, UdpClientProtocol
+from aioswitcher.device import DeviceCategory, SwitcherBase
 from aioswitcher.schedule import Days
 
 from local_home.contracts import Json
@@ -22,6 +26,24 @@ class DeviceError(Exception):
     def __init__(self, code: str, status: int = 409) -> None:
         super().__init__(code)
         self.code, self.status = code, status
+
+
+@dataclass(frozen=True)
+class Counters:
+    """The seconds that a device counts: the rest of this run, the present or last run, and its auto shutdown."""
+
+    left: int
+    ran: int
+    limit: int
+
+
+def broadcast_counters(message: bytes) -> Counters | None:
+    # The library reads the first and the last of these from the broadcast. The middle one it reads
+    # only in the reply to a state request, which has the same layout.
+    if len(message) < 159:
+        return None
+    left, ran, limit = (int.from_bytes(message[at : at + 4], "little") for at in (147, 151, 155))
+    return Counters(left, ran, limit)
 
 
 def schedule_records(response: SwitcherGetSchedulesResponse) -> Records:
@@ -111,6 +133,28 @@ def next_schedule(rows: Iterable[Json], now: datetime) -> Json | None:
 # aioswitcher marks both classes as final, but it has no other way to reach the
 # sockets of the bridge and the schedule commands. The version is pinned.
 class DiscoveryBridge(SwitcherBridge):  # type: ignore[misc]
+    """Hands over each device together with its counters, which the library leaves out."""
+
+    def __init__(self, on_device: Callable[[SwitcherBase, Counters | None], None]) -> None:
+        super().__init__(self._discovered)
+        self._receive = on_device
+        self._message = b""
+
+    async def start(self) -> None:
+        await super().start()
+        for transport in self._transports.values():
+            protocol = transport.get_protocol() if transport else None
+            if isinstance(protocol, UdpClientProtocol):
+                protocol._on_datagram = partial(self._read, protocol._on_datagram)
+
+    def _read(self, parse: Callable[[bytes, Any], None], message: bytes, address: Any) -> None:
+        self._message = message
+        parse(message, address)
+
+    def _discovered(self, device: SwitcherBase) -> None:
+        counted = device.device_type.category in (DeviceCategory.WATER_HEATER, DeviceCategory.POWER_PLUG)
+        self._receive(device, broadcast_counters(self._message) if counted else None)
+
     @property
     def listening(self) -> bool:
         return self.is_running and all(

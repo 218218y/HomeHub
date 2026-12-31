@@ -22,10 +22,13 @@ class ShutdownTests(unittest.IsolatedAsyncioTestCase):
             async def listen():
                 raise RuntimeError("simulated listener failure")
 
+            async def explain():
+                await asyncio.Event().wait()
+
             app = create_app(
                 database,
                 web_directory=root,
-                control_factory=lambda store, token: SimpleNamespace(store=store, listen=listen),
+                control_factory=lambda store, token: SimpleNamespace(store=store, listen=listen, explain=explain),
             )
             write = None
             try:

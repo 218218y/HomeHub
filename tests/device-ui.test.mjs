@@ -378,7 +378,22 @@ const activity = {
   result: 'unverified',
   at: 1796035000,
   finished: 1796035001,
+  cause: null,
+  seconds: null,
 };
+// What the device did without being asked here, with its cause.
+const reported = [
+  { action: 'off', cause: 'auto_shutdown', seconds: 1800 },
+  { action: 'on', cause: 'person', seconds: null },
+  { action: 'off', cause: 'schedule', seconds: 2700 },
+  { action: 'off', cause: null, seconds: null },
+].map((change, index) => ({
+  ...activity,
+  ...change,
+  id: 90 - index,
+  result: 'observed',
+  at: activity.at - 1800 * index,
+}));
 const snapshot = { discovery: 'listening', storage_error: false, devices: [plug], alerts: [activity] };
 const revision = 'a'.repeat(24);
 const weeklySlot = {
@@ -865,7 +880,17 @@ async function exerciseSwitcher(page, clients, actions) {
 
   await openSwitcher(page, 'מכשירים');
   await button('פעולה ממתינה לבדיקה').click();
-  await page.getByRole('listitem').filter({ hasText: plug.name }).waitFor();
+  const lines = page.locator('.log-day li');
+  await lines.filter({ hasText: 'כיבוי אוטומטי · אחרי 30 דק׳' }).waitFor();
+  await lines.filter({ hasText: 'ידני: לחצן המתג או אפליקציה אחרת' }).waitFor();
+  await lines.filter({ hasText: 'מקור לא ידוע' }).waitFor();
+  assert.equal(await lines.count(), 5);
+  if (process.env.HOMEHUB_SWITCHER_LOG_SCREENSHOT)
+    await page.screenshot({ path: process.env.HOMEHUB_SWITCHER_LOG_SCREENSHOT, fullPage: true });
+  await page.getByLabel('סינון לפי מקור').selectOption('schedule');
+  await lines.filter({ hasText: 'תזמון ששמור במתג · אחרי 45 דק׳' }).waitFor();
+  assert.equal(await lines.count(), 1);
+  await page.getByLabel('סינון לפי מקור').selectOption('');
   const log = page.waitForEvent('download');
   await button('ייצוא יומן').click();
   assert.equal((await log).suggestedFilename(), 'switcher-history.json');
@@ -975,7 +1000,7 @@ test(
               return json({ items: [weeklySlot, oneTimeSlot], revision, read_at: Date.now() / 1000 });
             if (path.endsWith('/timer')) return json({ timers: [], verified: true });
             if (path.endsWith('/auto-shutdown')) return json({ seconds: plug.auto_seconds });
-            if (path === '/api/history') return json([activity]);
+            if (path === '/api/history') return json([activity, ...reported]);
             if (path === '/api/diagnostics')
               return json({
                 version: 'fixture',

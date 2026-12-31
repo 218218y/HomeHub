@@ -5,7 +5,7 @@ import sqlite3
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
 
@@ -24,6 +24,7 @@ from local_home.command_state import CommandAttempt, verify_readback
 from local_home.contracts import Json
 from protocol import (
     ISRAEL,
+    Counters,
     DeviceApi,
     DeviceError,
     DiscoveryBridge,
@@ -33,6 +34,7 @@ from protocol import (
     schedule_revision,
     schedule_view,
 )
+from runs import Change, scheduled, turned_off, turned_off_unseen, turned_on
 from schedule_change import ScheduleChange, schedule_write
 from store import Store
 
@@ -52,6 +54,7 @@ class Reading:
     state: str | None
     watts: int | None
     remaining: str | None
+    counters: Counters | None = None
 
 
 @dataclass
@@ -83,7 +86,7 @@ class Control:
         store: Store,
         token: str | None = None,
         api_factory: Callable[..., Any] = DeviceApi,
-        bridge_factory: Callable[[Callable[[SwitcherBase], None]], Any] = DiscoveryBridge,
+        bridge_factory: Callable[[Callable[[SwitcherBase, Counters | None], None]], Any] = DiscoveryBridge,
     ) -> None:
         self.store, self.token, self.api_factory = store, token, api_factory
         self.live: dict[str, Live] = {}
@@ -94,12 +97,13 @@ class Control:
         self.storage_error = False
         self.dirty_devices: set[str] = set()
         self.changed = asyncio.Event()
+        self.unexplained: asyncio.Queue[tuple[str, int, Change]] = asyncio.Queue()
 
     def notify(self) -> None:
         self.changed.set()
         self.changed = asyncio.Event()
 
-    def observe(self, device: SwitcherBase) -> None:
+    def observe(self, device: SwitcherBase, counters: Counters | None = None) -> None:
         if device.device_type.category not in SUPPORTED:
             return
         uid = hashlib.sha256(f"{device.device_type.name}/{device.device_id}/{device.mac_address}".encode()).hexdigest()[
@@ -115,6 +119,7 @@ class Control:
             state,
             device.power_consumption if isinstance(device, SwitcherPowerBase) else None,
             device.remaining_time if isinstance(device, SwitcherTimedBase) else None,
+            counters,
         )
         live = self.live.get(uid)
         if live is None or live.device.name != device.name or uid in self.dirty_devices:
@@ -125,14 +130,15 @@ class Control:
                 self.dirty_devices.add(uid)
                 self.storage_failed()
         if live is None:
-            self.live[uid] = Live(device, now, reading)
+            live = self.live[uid] = Live(device, now, reading)
+            self.record_change(uid, live, reading, None)
         else:
             if live.device.ip_address != device.ip_address:
                 live.tcp, live.tcp_at = None, 0
                 live.schedules, live.auto_seconds = None, None
             live.device, live.seen, live.broadcast = device, now, reading
             if not live.defer_broadcast:
-                self.record_transition(uid, live, reading)
+                self.record_change(uid, live, reading, live.reading)
                 live.reading = reading
         # The broadcast is the regular meter stream. Page views and manual TCP refreshes never add samples.
         if isinstance(device, SwitcherPowerBase) and uid not in self.dirty_devices:
@@ -142,20 +148,58 @@ class Control:
                 self.storage_failed()
         self.notify()
 
-    def record_transition(self, uid: str, live: Live, reading: Reading) -> None:
-        prior = live.reading
-        if (
-            live.defer_broadcast
-            or prior.state not in ("on", "off")
-            or reading.state not in ("on", "off")
-            or prior.state == reading.state
-            or not 0 <= reading.at - prior.at < STALE_AFTER
-        ):
+    def record_change(self, uid: str, live: Live, reading: Reading, prior: Reading | None) -> None:
+        """Keep a change that was not made here. A command of this service has a line of its own."""
+        if live.defer_broadcast or reading.state not in ("on", "off") or uid in self.dirty_devices:
+            return
+        now = time.time()
+        followed = prior is not None and prior.state in ("on", "off") and 0 <= reading.at - prior.at < STALE_AFTER
+        if prior is not None and followed and prior.state == reading.state:
             return
         try:
-            self.store.observed(uid, reading.state)
+            if prior is None or not followed:
+                change = self.missed_change(uid, live, reading, prior, now)
+            elif reading.state == "on":
+                change = turned_on(now, reading.counters)
+            else:
+                change = turned_off(now, reading.counters, now - (reading.at - prior.at), prior.counters)
+            if change is None:
+                return
+            known = live.schedules is not None and scheduled(live.schedules["items"], change)
+            event = self.store.observed(uid, replace(change, cause="schedule") if known else change)
+            if not known and change.cause != "unseen" and live.category in SCHEDULED:
+                self.unexplained.put_nowait((uid, event, change))
         except sqlite3.Error:
             self.storage_failed()
+
+    def missed_change(self, uid: str, live: Live, reading: Reading, prior: Reading | None, now: float) -> Change | None:
+        """What happened while nothing was heard: the service was closed, the computer slept or the network was down."""
+        if reading.state == "on":
+            change = turned_on(now, reading.counters) if reading.counters else None
+            return None if change is None or self.store.turned_on_around(uid, change.at) else change
+        last = self.store.last_switch(uid)
+        if last is None or last["action"] == "off" or last["result"] == "unverified":
+            return None
+        seen = now - (reading.at - prior.at) if prior is not None and prior.state == "on" else last["at"]
+        return turned_off_unseen(now, reading.counters, last["at"], max(seen, last["at"]))
+
+    async def explain(self) -> None:
+        """Compare changes with the schedules of the device, which are read once after such a change."""
+        while True:
+            uid, event, change = await self.unexplained.get()
+            for delay in (0, 2, 10):
+                await asyncio.sleep(delay)
+                try:
+                    plan = await self.schedules(uid)
+                except DeviceError:
+                    continue
+                if plan is not None and scheduled(plan["items"], change):
+                    try:
+                        self.store.explain(event, "schedule")
+                    except sqlite3.Error:
+                        self.storage_failed()
+                    self.notify()
+                break
 
     def storage_failed(self) -> None:
         if not self.storage_error:
@@ -329,11 +373,12 @@ class Control:
             state.state.display,
             getattr(state, "power_consumption", None),
             getattr(state, "time_left", None) if live.category in TIMED else None,
+            reply_counters(state) if live.category in SCHEDULED else None,
         )
         if not live.defer_broadcast:
             for uid, candidate in self.live.items():
                 if candidate is live:
-                    self.record_transition(uid, live, reading)
+                    self.record_change(uid, live, reading, live.reading)
                     break
         live.reading = reading
         if live.category is DeviceCategory.POWER_PLUG:
@@ -487,6 +532,13 @@ def duration_seconds(value: str) -> int:
     if hours < 0 or not 0 <= minutes < 60 or not 0 <= seconds < 60:
         raise ValueError("invalid device duration")
     return 3600 * hours + 60 * minutes + seconds
+
+
+def reply_counters(state: Any) -> Counters | None:
+    try:
+        return Counters(*(duration_seconds(value) for value in (state.time_left, state.time_on, state.auto_shutdown)))
+    except (AttributeError, ValueError):
+        return None
 
 
 def timer_matches(value: str | None, minutes: int) -> bool:

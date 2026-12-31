@@ -6,21 +6,33 @@ import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
 import { api, history, labels, result, type ActionEvent } from './contracts.ts';
 import { resultText } from './format.ts';
 import { Icon, type IconName } from './icons.tsx';
+import { ranText } from './words.ts';
 
 const actionText = (event: ActionEvent) => labels[event.action] ?? event.action;
 const sign = (action: string): IconName =>
   action.startsWith('schedule') ? 'schedules' : action === 'on' || action === 'off' ? 'power' : 'timer';
-const originText = (event: ActionEvent) =>
-  event.origin === 'unknown' ? 'דווח מהמתג · מקור לא ידוע' : 'HomeHub במחשב זה';
+const sources = {
+  homehub: 'HomeHub במחשב זה',
+  person: 'ידני: לחצן המתג או אפליקציה אחרת',
+  auto_shutdown: 'כיבוי אוטומטי',
+  schedule: 'תזמון ששמור במתג',
+  timer: 'טיימר',
+  unseen: 'השתנה כשלא התקבלו דיווחים מהמתג',
+  unknown: 'מקור לא ידוע',
+};
+const sourceOf = (event: ActionEvent) =>
+  event.result !== 'observed' ? 'homehub' : event.cause && event.cause in sources ? event.cause : 'unknown';
+const sourceText = (event: ActionEvent) =>
+  sources[sourceOf(event) as keyof typeof sources] + (event.seconds ? ` · אחרי ${ranText(event.seconds)}` : '');
 const outcomes = {
-  observed: 'שינוי שדווח מהמתג',
+  observed: 'דווח מהמתג',
   verified: 'אומתו',
   unverified: 'טרם אומתו',
   failed: 'נכשלו',
   pending: 'בתהליך',
 };
 
-/** What was asked of the devices and how it ended. What still waits for a look at the device stands first. */
+/** What was asked of the devices and what they did by themselves or by a hand. What still waits for a look at the device stands first. */
 export function Log({
   alerts,
   connected,
@@ -118,11 +130,12 @@ function History({ busy }: { busy: boolean }) {
   const { events, error } = useHistory(busy);
   const [query, setQuery] = useState('');
   const [outcome, setOutcome] = useState('');
+  const [source, setSource] = useState('');
   const term = query.trim().toLocaleLowerCase('he-IL');
   const days = new Map<string, ActionEvent[]>();
   for (const event of events ?? []) {
-    if (outcome && event.result !== outcome) continue;
-    if (!`${event.name} ${actionText(event)} ${originText(event)}`.toLocaleLowerCase('he-IL').includes(term)) continue;
+    if ((outcome && event.result !== outcome) || (source && sourceOf(event) !== source)) continue;
+    if (!`${event.name} ${actionText(event)} ${sourceText(event)}`.toLocaleLowerCase('he-IL').includes(term)) continue;
     const day = nearDay(event.at * 1000);
     const known = days.get(day);
     if (known) known.push(event);
@@ -133,7 +146,7 @@ function History({ busy }: { busy: boolean }) {
       <header className="screen-head">
         <div>
           <h2 data-page-entry>יומן פעולות</h2>
-          <p>שינוי שדווח מהמתג יכול להגיע מלחיצה פיזית, מתזמון או מאפליקציה אחרת.</p>
+          <p>כל הדלקה וכיבוי, גם אלה שלא נעשו מכאן, לפי הדיווחים של המתג עצמו.</p>
         </div>
         <button disabled={!events} onClick={() => downloadJson('switcher-history.json', events)}>
           ייצוא יומן
@@ -150,6 +163,14 @@ function History({ busy }: { busy: boolean }) {
             onChange={event => setQuery(event.target.value)}
           />
         </label>
+        <select aria-label="סינון לפי מקור" value={source} onChange={event => setSource(event.target.value)}>
+          <option value="">כל המקורות</option>
+          {Object.entries(sources).map(([id, label]) => (
+            <option key={id} value={id}>
+              {label}
+            </option>
+          ))}
+        </select>
         <select aria-label="סינון לפי תוצאה" value={outcome} onChange={event => setOutcome(event.target.value)}>
           <option value="">כל התוצאות</option>
           {Object.entries(outcomes).map(([id, label]) => (
@@ -171,7 +192,7 @@ function History({ busy }: { busy: boolean }) {
                 <strong dir="auto">{event.name}</strong>
                 <span>
                   {actionText(event)}
-                  <small className="event-origin">{originText(event)}</small>
+                  <small className="event-origin">{sourceText(event)}</small>
                   {event.result !== 'verified' && event.result !== 'observed' && <small>{resultText(event)}</small>}
                 </span>
                 <time>{clockTime(event.at * 1000)}</time>
