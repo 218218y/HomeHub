@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ThresholdPreview } from './threshold-preview.tsx';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { readJson } from '../../shared/ui/bounded-json.js';
 import { catalog, list, record, names, displayTime, type App, type Row } from './schedule-catalog.mts';
@@ -213,6 +214,7 @@ function Center({
               </a>
             ))}
           </div>
+          {control && sources.split(',').includes('aircare') && <ThresholdPreview gateway={gateway} />}
           <div role="status">
             {selected.map(a => {
               const data = results[a];

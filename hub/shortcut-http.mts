@@ -587,7 +587,14 @@ export async function handleShortcut(
     /^\/api\/v1\/shortcuts\/(climate|lighting|aircare|switcher|dreame|camera)\/@schedules(?:\/([A-Za-z0-9_-]{1,96}))?$/.exec(
       url.pathname,
     );
-  if (catalog && (req.method !== 'GET' || url.search || (catalog[2] && catalog[1] !== 'switcher')))
+  if (
+    catalog &&
+    (req.method !== 'GET' ||
+      url.search ||
+      (catalog[2] &&
+        catalog[1] !== 'switcher' &&
+        !(catalog[1] === 'aircare' && (catalog[2] === 'devices' || /^[a-f0-9]{8}$/.test(catalog[2])))))
+  )
     return refuse(404, 'notFound');
   const match = catalog
     ? [catalog[0], catalog[1], catalog[2] ?? 'catalog']
@@ -688,7 +695,11 @@ export async function handleShortcut(
                     ? catalog[2]
                       ? '/api/devices/' + id + '/schedules'
                       : '/api/devices'
-                    : '/api/schedules'
+                    : app === 'aircare' && catalog[2]
+                      ? id === 'devices'
+                        ? '/api/devices'
+                        : '/api/devices/' + id + '/history'
+                      : '/api/schedules'
                 : readPath(target),
               method: 'GET',
               body: undefined,

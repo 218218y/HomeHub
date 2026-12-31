@@ -55,3 +55,10 @@ test('only a claimed target sends, uncertain provider reply never replays', asyn
   assert.equal(writes, 1);
   assert.deepEqual(outcomes, ['unconfirmed']);
 });
+test('historical thresholds require continuous observations and rearming', async () => {
+  const { crossings } = await import('../hub/frontend/threshold.mts');
+  const samples = [10, 35, 36, 37, 34, 36, 37, 25, 35, 39].map((pm25, i) => ({ time: i * 60, pm25 }));
+  assert.deepEqual(crossings({ samples }, 35, 25, 1, 600), { events: [120, 540], count: 10, stale: false });
+  assert.deepEqual(crossings({ samples: samples.filter(s => s.time !== 120) }, 35, 25, 1, 900).events, [540]);
+  assert.throws(() => crossings({ samples: [samples[0], samples[0]] }, 35, 25, 1, 600));
+});
