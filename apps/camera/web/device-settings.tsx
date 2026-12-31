@@ -94,6 +94,8 @@ export type DeviceReply = {
   storageResult?: 'accepted' | 'verified';
   surveillanceWindowWritable?: boolean;
 };
+type Preset = NonNullable<CameraObservations['presets']>[number];
+type PositionChange = { setting: 'position'; expected: Preset; value: string | null };
 type Change = { setting: string; expected: Value } & ({ on: boolean } | { value: number });
 type Field = { key: string; label: string; detail: string; value: Value; options: Option[]; writable: boolean };
 type Host<Camera> = {
@@ -102,7 +104,7 @@ type Host<Camera> = {
   settings: (
     camera: Camera,
     signal: AbortSignal,
-    change?: Change | StorageChange | WindowChange,
+    change?: Change | StorageChange | WindowChange | PositionChange,
   ) => Promise<DeviceReply | undefined>;
   hasPower: (camera: Camera) => boolean;
   /** Whether the camera is on. */
@@ -133,6 +135,7 @@ type Actions = {
   refresh: () => void;
   change: (field: Field, value: Value) => void;
   storage: (change: StorageChange) => void;
+  position: (change: PositionChange) => Promise<boolean>;
   surveillance: (change: WindowChange) => Promise<boolean>;
   switchPower: (on: boolean) => void;
 };
@@ -162,6 +165,7 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     refresh: () => void load(current),
     change: (field, value) => void change(field, value),
     storage: request => void updateStorage(request),
+    position: updatePosition,
     surveillance: updateSurveillance,
     switchPower: on => void switchPower(on),
   };
@@ -288,6 +292,34 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     if (valid(session)) view.update({ status: message });
   }
 
+  async function updatePosition(change: PositionChange) {
+    const session = current;
+    if (!valid(session) || session.busy) return false;
+    const moving = change.value === null;
+    hold(session, { status: moving ? 'עובר לזווית השמורה…' : 'שומר שם במצלמה…' });
+    let verified = false;
+    try {
+      const reply = await host.settings(session.camera, session.lifetime.signal, change);
+      const result = reply?.observations?.presets?.find(p => p.id === change.expected.id);
+      verified =
+        !!result &&
+        (moving ? result.active && result.revision === change.expected.revision : result.name === change.value);
+    } catch {
+      /* Read the camera again without retrying a write. */
+    }
+    if (!valid(session)) return false;
+    session.busy = false;
+    await load(session);
+    if (!valid(session)) return false;
+    view.update({
+      status: verified
+        ? moving
+          ? 'המצלמה דיווחה שהזווית שנבחרה פעילה.'
+          : 'השם נשמר במצלמה.'
+        : 'השינוי לא אומת. בדקו את הזוויות ורעננו לפני ניסיון נוסף.',
+    });
+    return verified;
+  }
   async function updateSurveillance(change: WindowChange) {
     const session = current;
     if (!valid(session) || session.busy) return false;
@@ -466,7 +498,14 @@ function DeviceSettings({
                   <bdi dir="ltr">{observations.patrolWindow}</bdi>
                 </div>
               )}
-              {observations.positions?.length ? (
+              {observations.presets?.length ? (
+                <PositionPanel
+                  key={observations.presets[0]?.revision}
+                  items={observations.presets}
+                  disabled={busy || power?.on === false}
+                  submit={actions.position}
+                />
+              ) : observations.positions?.length ? (
                 <div className="camera-observation">
                   <strong>עמדות שמורות במצלמה</strong>
                   <div className="position-tags">
@@ -620,5 +659,87 @@ function SettingField({ field, busy, change }: { field: Field; busy: boolean; ch
         />
       )}
     </label>
+  );
+}
+
+function PositionPanel({
+  items,
+  disabled,
+  submit,
+}: {
+  items: Preset[];
+  disabled: boolean;
+  submit: Actions['position'];
+}) {
+  const [editing, edit] = useState<number>();
+  const [name, setName] = useState('');
+  const value = name.trim();
+  const error = !value
+    ? 'הזינו שם'
+    : new TextEncoder().encode(value).length > 48
+      ? 'השם ארוך מדי'
+      : items.some(p => p.id !== editing && p.name === value)
+        ? 'השם כבר בשימוש'
+        : '';
+  return (
+    <div className="preset-list">
+      {items.map(p => (
+        <div key={p.id} className="preset-card" data-active={p.active}>
+          {editing === p.id ? (
+            <form
+              onSubmit={e => {
+                e.preventDefault();
+                if (!disabled && !error && value !== p.name)
+                  void submit({ setting: 'position', expected: p, value }).then(ok => {
+                    if (ok) edit(undefined);
+                  });
+              }}
+            >
+              <input
+                aria-label="שם הזווית"
+                dir="auto"
+                autoFocus
+                value={name}
+                maxLength={48}
+                disabled={disabled}
+                onChange={e => setName(e.target.value)}
+              />
+              <button type="submit" disabled={disabled || !!error || value === p.name}>
+                שמירה
+              </button>
+              <button type="button" disabled={disabled} onClick={() => edit(undefined)}>
+                ביטול
+              </button>
+              {error && <small role="alert">{error}</small>}
+            </form>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="preset-target"
+                disabled={disabled || editing !== undefined || p.active}
+                aria-current={p.active}
+                onClick={() => void submit({ setting: 'position', expected: p, value: null })}
+              >
+                <Icon name="camera" />
+                <bdi>{p.name}</bdi>
+                <span>{p.active ? 'פעילה' : 'מעבר לזווית'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={disabled || editing !== undefined}
+                aria-label={'עריכת שם הזווית ' + p.name}
+                onClick={() => {
+                  edit(p.id);
+                  setName(p.name);
+                }}
+              >
+                עריכת שם
+              </button>
+            </>
+          )}
+        </div>
+      ))}
+    </div>
   );
 }

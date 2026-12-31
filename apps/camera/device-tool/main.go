@@ -466,6 +466,14 @@ func main() {
 			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"storageResult": outcome})
 			return
 		}
+		if req.Settings != nil && req.Settings.Setting == "position" {
+			report, err := writePosition(opening, account, req.DID, req.Model, req.Settings)
+			if err != nil {
+				stop(openingIssue(opening, err, "cameraSettingsUnverified"))
+			}
+			_ = json.NewEncoder(os.Stdout).Encode(cameraSettingsView{Values: map[string]any{}, Writable: []string{}, Observations: report})
+			return
+		}
 		if req.Settings != nil && req.Settings.Setting == "surveillanceWindow" {
 			window, err := writeSurveillance(opening, account, req.DID, req.Model, req.Settings)
 			if errors.Is(err, errSettingRejected) {

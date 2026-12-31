@@ -276,6 +276,10 @@ func validCameraSettings(req request) bool {
 	if req.Settings == nil {
 		return len(settings) > 0
 	}
+	if req.Settings.Setting == "position" {
+		_, _, ok := positionChange(req.Settings, req.Model)
+		return ok
+	}
 	if req.Settings.Setting == "surveillanceWindow" {
 		_, _, valid := windowChange(req.Settings, req.Model)
 		return valid

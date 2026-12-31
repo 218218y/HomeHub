@@ -7,6 +7,7 @@ import {
   isPercentage,
   isRecordingMode,
   validCameraObservations,
+  validPreset,
   validSurveillanceWindow,
   type RecordingMode,
 } from './device-observations.mts';
@@ -71,6 +72,18 @@ export function validSettingChange(request: Record<string, unknown> | null | und
   if (!request || Object.keys(request).length !== 3) return false;
   const { setting, expected } = request as { setting: string; expected: unknown };
   if (observationOnly.has(setting)) return false;
+  if (setting === 'position') {
+    const v = request.value;
+    return (
+      validPreset(expected) &&
+      (v === null ||
+        (typeof v === 'string' &&
+          v.trim() === v &&
+          v.length > 0 &&
+          Buffer.byteLength(v) <= 48 &&
+          !/[\p{Cc}\p{Cf}]/u.test(v)))
+    );
+  }
   if (setting === 'surveillanceWindow') {
     const { value } = request;
     return (
