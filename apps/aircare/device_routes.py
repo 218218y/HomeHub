@@ -52,7 +52,7 @@ class ScheduledCommand(BaseModel):
 def register_overview_routes(app: FastAPI) -> None:
     @app.get("/api/devices")
     async def overview(viewing: str | None = None):
-        return {"devices": app.state.ctl.overview(viewing), "scheduleProtocol": 2}
+        return {"devices": app.state.ctl.overview(viewing), "scheduleProtocol": 2, "dated": True}
 
     @app.get("/api/schedules")
     async def schedules():

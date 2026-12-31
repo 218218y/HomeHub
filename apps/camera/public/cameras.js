@@ -226,4 +226,9 @@ if (savedCatalog) {
     /* The current catalogue remains authoritative. */
   }
 }
-void refreshCatalog();
+void refreshCatalog().then(() => {
+  if (!page.canControl || !location.hash.startsWith('#schedules?')) return;
+  const id = new URLSearchParams(location.hash.slice(11)).get('device');
+  const camera = id && devices.get(id);
+  if (camera && camera.features?.settings) deviceSettings.open(camera);
+});

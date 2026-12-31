@@ -44,7 +44,7 @@ const policy = {
     page: '/cameras/',
     read: [
       route('/cameras/(?:recordings/)?|/favicon\\.svg|/health|' + file),
-      route('/api/(?:cameras(?:/presentation)?|device-capabilities)'),
+      route('/api/(?:cameras(?:/(?:presentation|schedules))?|device-capabilities)'),
       route('/api/devices/' + cameraId + '/(?:session|events|event-image|archive(?:/\\d{1,10})?)'),
       route('/api/devices/' + cameraId + '/archive/\\d{1,10}', 'POST'),
       route('/api/devices/' + cameraId + '/fast-videos(?:/' + uuid + ')?'),

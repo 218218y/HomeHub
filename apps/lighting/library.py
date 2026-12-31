@@ -9,7 +9,7 @@ from pydantic import Field
 from control import Controller
 from local_home.contracts import Json
 from local_home.errors import Conflict, Invalid, NotFound
-from local_home.household_schedules import schedule_source
+from local_home.household_schedules import edit_version, schedule_source
 from local_home.scheduler import next_run, overlapping
 from models import Model, Profile, Schedule, Title, actions_conflict, present, schedule_record
 from store import Store
@@ -88,6 +88,7 @@ class Library:
             "id": identity,
             **form,
             "next": upcoming[0] if upcoming else None,
+            "editVersion": edit_version(item),
             "skipping": skipping,
             "source": schedule_source(self.store(), identity),
         }

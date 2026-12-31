@@ -83,7 +83,10 @@ const lostAnswers: readonly unknown[] = ['cameraSettingsUnverified', 'timedOut']
 
 type Value = boolean | number;
 type Option = { value: number; label: string };
+type TrackingRule = { setting: string; days: number; on: boolean; time: string };
+type Schedule = { version: string; rules: TrackingRule[]; pending: boolean; conflict: boolean };
 export type DeviceReply = {
+  schedule?: Schedule;
   values?: Record<string, unknown>;
   writable?: string[];
   options?: Record<string, Option[]>;
@@ -107,7 +110,7 @@ type Host<Camera> = {
   settings: (
     camera: Camera,
     signal: AbortSignal,
-    change?: Change | StorageChange | WindowChange,
+    change?: Change | StorageChange | WindowChange | { schedule: Pick<Schedule, 'version' | 'rules'> },
   ) => Promise<DeviceReply | undefined>;
   hasPower: (camera: Camera) => boolean;
   /** Whether the camera is on. */
@@ -123,6 +126,7 @@ type Session<Camera> = {
   observations: CameraObservations;
 };
 type View = {
+  schedule: Schedule | undefined;
   name: string;
   adjustable: boolean;
   fastVideos: boolean;
@@ -136,6 +140,7 @@ type View = {
   power: { on: boolean | undefined } | undefined;
 };
 type Actions = {
+  saveSchedule: (version: string, rules: TrackingRule[]) => void;
   closed: () => void;
   refresh: () => void;
   change: (field: Field, value: Value) => void;
@@ -168,6 +173,7 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
       current = undefined;
     },
     refresh: () => void load(current),
+    saveSchedule: (version, rules) => void saveSchedule(version, rules),
     change: (field, value) => void change(field, value),
     storage: request => void updateStorage(request),
     surveillance: updateSurveillance,
@@ -176,6 +182,7 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
   };
   const blank: Omit<View, 'adjustable' | 'fastVideos'> = {
     name: '',
+    schedule: undefined,
     status: '',
     busy: true,
     fields: [],
@@ -200,6 +207,24 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     view.update({ ...shown, busy: true });
   }
 
+  async function saveSchedule(version: string, rules: TrackingRule[]) {
+    const session = current;
+    if (!valid(session) || session.busy || !host.adjustable(session.camera)) return;
+    hold(session, { status: 'שומר תזמון…' });
+    try {
+      const reply = await host.settings(session.camera, session.lifetime.signal, { schedule: { version, rules } });
+      if (!reply?.schedule) throw Error();
+      if (valid(session)) view.update({ schedule: reply.schedule, status: '' });
+    } catch {
+      if (valid(session)) view.update({ status: 'שמירת התזמון לא אומתה. רעננו את ההגדרות לפני שינוי נוסף.' });
+    } finally {
+      if (valid(session)) {
+        session.busy = false;
+        view.update({ busy: false });
+      }
+    }
+  }
+
   async function load(session: Session<Camera> | undefined) {
     if (!valid(session) || session.busy) return;
     const { camera, lifetime } = session;
@@ -220,6 +245,7 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     view.update({
       busy: false,
       fields,
+      schedule: reply?.schedule,
       observations,
       canEditWindow: reply?.surveillanceWindowWritable === true,
       storage: {
@@ -403,7 +429,125 @@ const sections = [
   },
 ];
 
+function TrackingSchedule({
+  schedule,
+  fields,
+  busy,
+  actions,
+}: {
+  schedule: Schedule | undefined;
+  fields: Field[];
+  busy: boolean;
+  actions: Actions;
+}) {
+  const available = fields.filter(f => f.writable && ['humanTracking', 'motionTracking'].includes(f.key));
+  const [time, setTime] = useState('08:00');
+  const [days, setDays] = useState(127);
+  const [setting, setSetting] = useState(available[0]?.key ?? '');
+  const [on, setOn] = useState(false);
+  if (!available.length && !schedule?.rules.length) return null;
+  const duplicate = schedule?.rules.some(r => r.time === time);
+  const week = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
+  return (
+    <details className="tracking-plan">
+      <summary>תזמוני מעקב {schedule?.rules.length ? ' · ' + schedule.rules.length : ''}</summary>
+      {!schedule ? (
+        <p>תזמונים דורשים שירות סנכרון מעודכן וחיבור לבית.</p>
+      ) : (
+        <>
+          <p>לפי שעון ישראל. דרוש מחשב מחובר בזמן הביצוע.</p>
+          {schedule.pending && <p role="status">ממתין לסנכרון. עד לאישור, התזמונים הקודמים עשויים לפעול.</p>}
+          {schedule.conflict && <p role="alert">מחשב אחר שינה את הלוח. מוצגת הגרסה המשותפת.</p>}
+          {schedule.rules.map(r => (
+            <div key={r.time}>
+              <bdi>{r.time}</bdi>
+              <span>
+                {r.setting === 'humanTracking' ? 'מעקב אדם' : 'מעקב תנועה'} · {r.on ? 'הפעלה' : 'כיבוי'}
+                <br />
+                {r.days === 127 ? 'כל יום' : week.filter((_, i) => r.days & (1 << i)).join(' ')}
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  actions.saveSchedule(
+                    schedule.version,
+                    schedule.rules.filter(old => old !== r),
+                  )
+                }
+              >
+                הסרה
+              </button>
+            </div>
+          ))}
+          {available.length > 0 && schedule.rules.length < 12 && (
+            <>
+              <div>
+                <select
+                  disabled={busy}
+                  aria-label="סוג מעקב"
+                  value={setting}
+                  onChange={e => setSetting(e.target.value)}
+                >
+                  {available.map(f => (
+                    <option key={f.key} value={f.key}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  disabled={busy}
+                  aria-label="פעולה מתוזמנת"
+                  value={String(on)}
+                  onChange={e => setOn(e.target.value === 'true')}
+                >
+                  <option value="false">כיבוי</option>
+                  <option value="true">הפעלה</option>
+                </select>
+                <input
+                  aria-label="שעת שינוי המעקב"
+                  type="time"
+                  disabled={busy}
+                  value={time}
+                  onChange={e => setTime(e.target.value)}
+                />
+              </div>
+              <div>
+                {week.map((d, i) => (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    key={d}
+                    aria-pressed={!!(days & (1 << i))}
+                    onClick={() => setDays(days ^ (1 << i))}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+              {duplicate && <p>כבר קיים תזמון בשעה זו. בחרו שעה אחרת.</p>}
+              <button
+                type="button"
+                disabled={busy || !time || !days || duplicate || !available.some(f => f.key === setting)}
+                onClick={() =>
+                  actions.saveSchedule(
+                    schedule.version,
+                    [...schedule.rules, { time, days, on, setting }].sort((a, b) => a.time.localeCompare(b.time)),
+                  )
+                }
+              >
+                הוספת תזמון
+              </button>
+            </>
+          )}
+        </>
+      )}
+    </details>
+  );
+}
+
 function DeviceSettings({
+  schedule,
   dialog,
   name,
   adjustable,
@@ -446,6 +590,15 @@ function DeviceSettings({
           />
         )}
         {power && <PowerSwitch on={power.on} busy={busy} change={actions.switchPower} />}
+        {adjustable && (
+          <TrackingSchedule
+            key={name + fields.map(f => f.key).join(',')}
+            schedule={schedule}
+            fields={fields}
+            actions={actions}
+            busy={busy}
+          />
+        )}
         {surveillanceStart && surveillanceEnd && (
           <SurveillanceHours
             key={JSON.stringify([name, surveillanceStart, surveillanceEnd])}

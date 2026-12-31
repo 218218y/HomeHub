@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useScheduleRequest } from '../../../shared/ui/react/schedule-link.ts';
 import type { Reading } from '../../../shared/ui/react/usePolling.ts';
 import { AppHeader } from '../../../shared/ui/react/AppHeader.tsx';
 import { jsonObject, viewOnlyPage } from '../../../shared/ui/react/device-client.ts';
@@ -40,7 +41,9 @@ const statesRequiringReview = new Set([
 export function App() {
   const feed = useDeviceFeed(connect, overview, 30000);
   const data = feed.value;
-  const [tab, setTab] = useState<Tab>('light');
+  const [tab, setTab] = useState<Tab>(() =>
+    /^#schedules(?:\?|$)/.test(globalThis.location?.hash ?? '') ? 'schedules' : 'light',
+  );
   const [profile, setProfile] = useState<Profile | null>();
   const [schedule, setSchedule] = useState<Schedule | null>();
   const [day, setDay] = useState<number>();
@@ -76,15 +79,17 @@ export function App() {
       setProfile(undefined);
     }, 'הפרופיל נשמר');
   }
+  const { scheduleQuery, resetScheduleRequest } = useScheduleRequest();
   async function saveSchedule(body: Rule) {
     if (
       await mutate(
-        '/schedules' + (schedule?.id ? '/' + schedule.id : ''),
+        '/schedules' + (schedule?.id ? '/' + schedule.id : '') + scheduleQuery(body, schedule ?? undefined),
         schedule?.id ? 'PATCH' : 'POST',
         body,
         'התזמון נשמר',
       )
     ) {
+      resetScheduleRequest();
       setSchedule(undefined);
     }
   }

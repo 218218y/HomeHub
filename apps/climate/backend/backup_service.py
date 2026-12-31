@@ -25,7 +25,7 @@ class Backup(BaseModel):
 
 
 def export_backup(controller: Controller, schedules: Schedules, groups: Groups, display: Json, timers: Timers) -> Json:
-    derived = {"id", "source", "next", "next_action", "skipping"}
+    derived = {"id", "source", "next", "next_action", "skipping", "editVersion"}
     return {
         "version": 1,
         "display": display,

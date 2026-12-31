@@ -27,6 +27,21 @@ begin
       (h,node_b,actor_b,decode(repeat('04',32),'hex'),clock_timestamp());
     set local role authenticated;
     perform test.actor(actor_a::text);
+    result := public.homehub_aircare_schedule_mutate_v3(h,1,extended_id,
+        v||'{"device":"88888888","date":"2031-01-05","days":1,"minute":480}',0,mutation,null);
+    perform test.check(result->>'conflict'='false','dated definition');
+    perform test.check(not (public.homehub_aircare_schedule_read_v2(h,1)->'items' ? extended_id::text),'legacy clients cannot treat a date as weekly');
+    perform test.check(public.homehub_aircare_schedule_read_v3(h,1)->'items' ? extended_id::text,'dated read');
+    perform test.check((public.homehub_aircare_schedule_mutate_v2(h,1,extended_id,null,1,gen_random_uuid(),null)->>'conflict')::boolean,'legacy edit rejected');
+    reset role;
+    perform test.check(homehub_private.aircare_claim_at_v2(h,actor_a,extended_id,1,'88888888','zhimi.airp.mb5','2031-01-12 06:00:01+00') is null,'not repeated next week');
+    update homehub_private.aircare_schedule set updated_at='2031-01-01' where id=extended_id;
+    perform test.check(homehub_private.aircare_claim_at_v2(h,actor_a,extended_id,1,'88888888','zhimi.airp.mb5','2031-01-05 06:00:01+00') is not null,'dated occurrence');
+    delete from homehub_private.aircare_occurrence where home_id=h and aircare_occurrence.schedule=extended_id;
+    delete from homehub_private.aircare_schedule where home_id=h and id=extended_id;
+    extended_id:=gen_random_uuid();
+    set local role authenticated;
+    perform test.actor(actor_a::text);
     result := public.homehub_aircare_schedule_mutate_v2(h,1,schedule,v,0,mutation,null);
     perform test.check(result->>'conflict'='false','first definition');
     perform test.check(public.homehub_aircare_schedule_mutate_v2(h,1,schedule,v,0,mutation,null)=result,'replay returns same revision');

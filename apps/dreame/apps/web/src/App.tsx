@@ -33,7 +33,9 @@ function useText() {
 
 export function App() {
   const { lang, t } = useText();
-  const [page, setPage] = useState<Page>('control');
+  const [page, setPage] = useState<Page>(() =>
+    /^#schedules(?:\?|$)/.test(globalThis.location?.hash ?? '') ? 'schedules' : 'control',
+  );
   const dashboard = useDashboard({ lang, t, openPage: setPage });
   return <Application dashboard={dashboard} page={page} setPage={setPage} />;
 }

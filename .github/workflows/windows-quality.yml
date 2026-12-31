@@ -100,6 +100,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/catalog.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/camera-presentation.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/camera-angles.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/cluster/camera-rules.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-default-device.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-cleaning-defaults.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/climate-timers.sql
@@ -145,6 +146,8 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Schedule core
+        run: LOCALAPPDATA="$RUNNER_TEMP/homehub-schedules" node --test tests/schedule-center.test.mjs
       - name: Formatting
         shell: bash
         run: npm run format:check 2>&1 | tee "$RUNNER_TEMP/homehub-lint.log"

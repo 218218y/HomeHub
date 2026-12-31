@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from local_home.contracts import Json
 from local_home.errors import Conflict, Invalid, NotFound
-from local_home.household_schedules import schedule_source
+from local_home.household_schedules import edit_version, schedule_source
 
 from . import scheduler
 from .controller import Controller
@@ -32,6 +32,7 @@ class Schedules:
             **clean,
             "next": upcoming[0] if upcoming else None,
             "next_action": upcoming[1] if upcoming else None,
+            "editVersion": edit_version(item),
             "skipping": bool(item.get("skip")),
         }
 

@@ -127,6 +127,23 @@ export class ControlPlane {
     );
   }
 
+  cameraRules() {
+    return this.#rpc('camera_rules_read', {}, true, 1024 * 1024);
+  }
+  changeCameraRules(id: string, rules: unknown, expected: number, mutation: string, previous: string | null) {
+    return this.#rpc(
+      'camera_rules_mutate',
+      { p_id: id, p_rules: rules, p_expected: expected, p_mutation: mutation, p_previous: previous },
+      true,
+    );
+  }
+  claimCameraRule(id: string, revision: number, rule: unknown) {
+    return this.#rpc('camera_rule_claim', { p_id: id, p_revision: revision, p_rule: rule }, true);
+  }
+  finishCameraRule(permit: string, outcome: string) {
+    return this.#rpc('camera_rule_finish', { p_permit: permit, p_outcome: outcome }, true);
+  }
+
   cameraAngles() {
     return this.#rpc('camera_angles_read', {}, true, 1024 * 1024);
   }
@@ -256,22 +273,32 @@ export class ControlPlane {
   }
 
   aircareSchedules() {
-    return this.#rpc('aircare_schedule_read_v2', {}, true, 512 * 1024);
+    return this.#rpc('aircare_schedule_read_v3', {}, true, 512 * 1024).catch(error => {
+      if (error?.status !== 404) throw error;
+      return this.#rpc('aircare_schedule_read_v2', {}, true, 512 * 1024);
+    });
   }
 
-  changeAircareSchedule(id: string, value: unknown, expected: number, mutation: string, previous: string | null) {
+  changeAircareSchedule(
+    id: string,
+    value: unknown,
+    expected: number,
+    mutation: string,
+    previous: string | null,
+    dated = false,
+  ) {
     return this.#rpc(
-      'aircare_schedule_mutate_v2',
+      dated ? 'aircare_schedule_mutate_v3' : 'aircare_schedule_mutate_v2',
       { p_id: id, p_value: value, p_expected: expected, p_mutation: mutation, p_previous: previous },
       true,
       4096,
     );
   }
 
-  claimAircareSchedule(id: string, revision: number, device: string, model: string) {
+  claimAircareSchedule(id: string, revision: number, device: string, model: string, sample?: unknown) {
     return this.#rpc(
-      'aircare_schedule_claim_v2',
-      { p_id: id, p_revision: revision, p_device: device, p_model: model },
+      sample ? 'aircare_schedule_claim_v3' : 'aircare_schedule_claim_v2',
+      { p_id: id, p_revision: revision, p_device: device, p_model: model, ...(sample ? { p_sample: sample } : {}) },
       true,
       4096,
     );

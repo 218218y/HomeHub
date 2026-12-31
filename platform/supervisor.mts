@@ -765,7 +765,7 @@ function worker(action: string, pass: Promise<unknown> | null | undefined | void
   if (pass) void incidents.watch('system', action, () => pass);
 }
 const applicationSync = new ApplicationSync(
-  applicationTasks({ aircare: componentPort(registry, 'aircare') }),
+  applicationTasks({ aircare: componentPort(registry, 'aircare'), camera: componentPort(registry, 'camera') }),
   [
     {
       component: 'dreame',

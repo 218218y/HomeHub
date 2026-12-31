@@ -1,4 +1,11 @@
-import { clientHeader, cookieNames, commandPlan, readPath, validTarget } from './frontend/native-shortcut-contract.mts';
+import {
+  clientHeader,
+  cookieNames,
+  commandPlan,
+  readPath,
+  validTarget,
+  nativeApp,
+} from './frontend/native-shortcut-contract.mts';
 import {
   decodeDreameShortcut,
   decodeDreameShortcutReceipt,
@@ -563,6 +570,49 @@ async function dreameExchange(
   return { status: 200, value };
 }
 
+function schedulePath(app: string, device?: string) {
+  if (app === 'lighting') return '/api/lighting/schedules';
+  if (app === 'switcher') return device ? '/api/devices/' + device + '/schedules' : '/api/devices';
+  if (app === 'aircare' && device) return device === 'devices' ? '/api/devices' : '/api/devices/' + device + '/history';
+  return '/api/schedules';
+}
+
+async function cameraScheduleList(upstream: string, signal: AbortSignal) {
+  const result = await fetch(upstream + '/api/cameras/schedules', { signal, redirect: 'error' });
+  if (!result.ok) {
+    await result.body?.cancel();
+    throw Error('Camera schedules unavailable');
+  }
+  return { status: 200, value: await upstreamJson(result) };
+}
+
+async function dreameScheduleList(upstream: string, signal: AbortSignal) {
+  const inbound = await fetch(upstream + '/api/v1/session', { redirect: 'error', signal });
+  const token = inbound.headers
+    .getSetCookie()
+    .map(v => v.split(';')[0] ?? '')
+    .find(v => v.startsWith('dreame_local='));
+  if (!inbound.ok || !token || !dreameIdentity(token.slice('dreame_local='.length))) {
+    await inbound.body?.cancel();
+    throw new Error('Session unavailable');
+  }
+  const { snapshot } = await upstreamJson(inbound);
+  const device = snapshot?.device?.id,
+    generation = snapshot?.runtimeGeneration;
+  if (!dreameIdentity(device) || !dreameIdentity(generation)) throw new Error('No robot');
+  const query = new URLSearchParams({ runtimeDevice: device, runtimeGeneration: generation });
+  const result = await fetch(upstream + '/api/v1/schedules?' + query, {
+    signal,
+    redirect: 'error',
+    headers: { cookie: token },
+  });
+  if (!result.ok) {
+    await result.body?.cancel();
+    throw new Error('Schedules unavailable');
+  }
+  return { status: 200, value: { list: await upstreamJson(result), device, name: snapshot.device.name } };
+}
+
 export async function handleShortcut(
   req: RequestMessage,
   res: Reply,
@@ -576,17 +626,31 @@ export async function handleShortcut(
     res.setHeader('X-HomeHub-Dispatch', 'none');
     return json(res, status, { error });
   };
-  const match =
-    /^\/api\/v1\/shortcuts\/([a-z]+)\/([A-Za-z0-9_:-]{1,96})(?:\/receipts\/([a-f0-9-]{36})|\/(power|talk|recording)|\/recording\/download\/([a-f0-9-]{36})|\/archive\/(session|catalog|\d{1,10}))?$/.exec(
+  const catalog =
+    /^\/api\/v1\/shortcuts\/(climate|lighting|aircare|switcher|dreame|camera)\/@schedules(?:\/([A-Za-z0-9_-]{1,96}))?$/.exec(
       url.pathname,
     );
+  if (
+    catalog &&
+    (req.method !== 'GET' ||
+      url.search ||
+      (catalog[2] &&
+        catalog[1] !== 'switcher' &&
+        !(catalog[1] === 'aircare' && (catalog[2] === 'devices' || /^[a-f0-9]{8}$/.test(catalog[2])))))
+  )
+    return refuse(404, 'notFound');
+  const match = catalog
+    ? [catalog[0], catalog[1], catalog[2] ?? 'catalog']
+    : /^\/api\/v1\/shortcuts\/([a-z]+)\/([A-Za-z0-9_:-]{1,96})(?:\/receipts\/([a-f0-9-]{36})|\/(power|talk|recording)|\/recording\/download\/([a-f0-9-]{36})|\/archive\/(session|catalog|\d{1,10}))?$/.exec(
+        url.pathname,
+      );
   if (!match || !match[1] || !match[2] || (url.search && !match[6]) || !Object.hasOwn(ports, match[1]))
     return refuse(404, 'notFound');
   const [, app, id, receiptId, cameraAction, ticket, archive] = match;
   const dreame = app === 'dreame';
   const camera = app === 'camera';
   if (
-    !(camera ? cameraShortcutIdentity(id) : dreame ? dreameIdentity(id) : validTarget(app, id)) ||
+    (!catalog && !(camera ? cameraShortcutIdentity(id) : dreame ? dreameIdentity(id) : validTarget(app, id))) ||
     (receiptId && (!dreame || !dreameIdentity(receiptId) || req.method !== 'GET')) ||
     (cameraAction && (!camera || req.method !== 'POST')) ||
     (ticket && (!camera || !uuid.test(ticket) || req.method !== 'GET')) ||
@@ -608,7 +672,9 @@ export async function handleShortcut(
   let exchange: ((signal: AbortSignal) => Promise<{ status: number; value: unknown }>) | undefined;
   let native;
   try {
-    if (camera) {
+    if (catalog && camera) exchange = signal => cameraScheduleList(upstream, signal);
+    else if (catalog && dreame) exchange = signal => dreameScheduleList(upstream, signal);
+    else if (camera) {
       const payload = req.method === 'POST' ? await incoming(req, cameraAction === 'talk' ? 11000 : 1024) : undefined;
       if (cameraAction === 'power') {
         const intent = cameraPowerIntent(payload);
@@ -626,11 +692,15 @@ export async function handleShortcut(
     } else if (dreame) {
       const intent = req.method === 'POST' ? readDreameIntent(await incoming(req)) : undefined;
       exchange = signal => dreameExchange(upstream, id, intent, receiptId, signal, mock);
-    } else if (validTarget(app, id)) {
+    } else if (nativeApp(app) && (catalog || validTarget(app, id))) {
       const target = { app, id };
       const plan =
         req.method === 'GET'
-          ? { path: readPath(target), method: 'GET', body: undefined }
+          ? {
+              path: catalog ? schedulePath(app, catalog[2]) : readPath(target),
+              method: 'GET',
+              body: undefined,
+            }
           : commandPlan(target, await incoming(req));
       native = { target, plan };
     }

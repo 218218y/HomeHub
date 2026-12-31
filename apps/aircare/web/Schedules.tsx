@@ -1,3 +1,4 @@
+import { scheduleTarget } from '../../../shared/ui/react/schedule-link.ts';
 import { useCallback, useState } from 'react';
 import { CardActions, DayMarks, Sign } from '../../../shared/ui/react/device-screens.tsx';
 import { useOperation } from '../../../shared/ui/react/device-ui.tsx';
@@ -34,17 +35,20 @@ function ScheduleCard({
 }) {
   const last = row.last && `${outcomes[row.last.outcome] ?? 'לא אומת'} · ${nearTime(row.last.at)}`;
   return (
-    <article className="schedule-card" aria-label={value.name} data-enabled={value.enabled}>
+    <article {...scheduleTarget(row.id)} className="schedule-card" aria-label={value.name} data-enabled={value.enabled}>
       <span className="schedule-sign" data-on={value.power}>
         <Sign path={value.power ? signs.air : signs.power} />
       </span>
       <div className="schedule-what">
         <h3 dir="auto">{value.name}</h3>
-        <p>{scheduleSummary(value)}</p>
+        <p>
+          {scheduleSummary(value)}
+          {value.sensor && ' · בתנאי PM2.5 ≥ ' + value.threshold}
+        </p>
       </div>
       <div className="schedule-when">
         <strong dir="ltr">{scheduleTime(value.minute)}</strong>
-        <DayMarks days={weekOrder.filter(day => value.days & dayBit(day))} />
+        {value.date ? <bdi>{value.date}</bdi> : <DayMarks days={weekOrder.filter(day => value.days & dayBit(day))} />}
       </div>
       <button
         type="button"
@@ -80,7 +84,7 @@ function ListNotes({ state, empty }: { state: ReturnType<typeof scheduleState>; 
   );
 }
 
-export function Schedules({ device, control }: { device: Device; control: boolean }) {
+export function Schedules({ device, control, devices }: { device: Device; control: boolean; devices: Device[] }) {
   const [epoch, setEpoch] = useState(0);
   const [draft, setDraft] = useState<{ row?: ScheduleRow; value: ScheduleValue }>();
   const operation = useOperation();
@@ -111,6 +115,8 @@ export function Schedules({ device, control }: { device: Device; control: boolea
           device={device}
           existing={Boolean(draft.row)}
           initial={draft.value}
+          devices={devices}
+          dated={state?.dated === true}
           extended={state?.scheduleProtocol === 2}
           busy={operation.busy}
           save={value => change(draft.row, value)}

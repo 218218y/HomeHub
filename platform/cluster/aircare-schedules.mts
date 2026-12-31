@@ -13,6 +13,9 @@ type Schedule = {
   model: string;
   name: string;
   minute: number;
+  date?: string;
+  sensor?: string;
+  threshold?: number;
   days: number;
   power: boolean;
   enabled: boolean;
@@ -45,7 +48,19 @@ function settings(input: unknown): Settings | undefined {
 
 function schedule(input: unknown): Schedule | null {
   if (input === null) return null;
-  const { device, model, name, minute, days, power, enabled, settings: configured } = jsonObject(input);
+  const {
+    device,
+    model,
+    name,
+    minute,
+    days,
+    power,
+    enabled,
+    date,
+    sensor,
+    threshold,
+    settings: configured,
+  } = jsonObject(input);
   if (
     typeof device !== 'string' ||
     !/^[a-f0-9]{8}$/.test(device) ||
@@ -57,13 +72,27 @@ function schedule(input: unknown): Schedule | null {
     /[\x00-\x1f\x7f]/u.test(name) ||
     !number(minute, 0, 1439) ||
     !number(days, 1, 127) ||
+    ((sensor !== undefined || threshold !== undefined) &&
+      (typeof sensor !== 'string' || !/^[a-f0-9]{8}$/.test(sensor) || !number(threshold, 1, 1000))) ||
+    (date !== undefined && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date))) ||
     typeof power !== 'boolean' ||
     typeof enabled !== 'boolean'
   )
     throw new Error('Invalid AirCare schedule');
   const operating = settings(configured);
   if (operating && !power) throw new Error('Invalid AirCare power-off settings');
-  return { device, model, name, minute, days, power, enabled, ...(operating && { settings: operating }) };
+  return {
+    device,
+    model,
+    name,
+    minute,
+    days,
+    power,
+    enabled,
+    ...(date && { date }),
+    ...(typeof sensor === 'string' && typeof threshold === 'number' && { sensor, threshold }),
+    ...(operating && { settings: operating }),
+  };
 }
 function row(input: unknown): Row {
   const entry = jsonObject(input);
@@ -91,7 +120,14 @@ const israel = new Intl.DateTimeFormat('en-US', {
 // first, and the last one still has time to cover for them.
 const claimWindow = 12;
 const claimStep = 3;
+const civil = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Jerusalem',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
 function due(value: Schedule, serverNow: number, rank: number) {
+  if (value.date && civil.format(serverNow) !== value.date) return false;
   const time = Object.fromEntries(israel.formatToParts(serverNow).map(part => [part.type, part.value]));
   const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(time.weekday ?? '');
   return (
@@ -150,6 +186,7 @@ const israelMinute = new Intl.DateTimeFormat('en-US', {
   hourCycle: 'h23',
 });
 function minuteMatches(value: Schedule, at: number) {
+  if (value.date && civil.format(at) !== value.date) return false;
   const time = Object.fromEntries(israelMinute.formatToParts(at).map(part => [part.type, part.value]));
   const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(time.weekday ?? '');
   return (
@@ -190,6 +227,7 @@ export async function aircareScheduleMinute(directory: string, now = Date.now())
 export async function syncAircareSchedules(directory: string, api: Api, local: Local, rank = 0) {
   const file = join(directory, 'aircare-schedule-cloud.json');
   const scope = replicaScope(api);
+  const datedScope = scope + '|aircare-date-v3';
   const richScope = scope + '|aircare-settings-v2';
   const previous = jsonObject(await optional(file, {}));
   const receivedAt = performance.now();
@@ -210,12 +248,18 @@ export async function syncAircareSchedules(directory: string, api: Api, local: L
         jsonObject(input).editScope === richScope ||
         (jsonObject(input).value && jsonObject(jsonObject(input).value).settings !== undefined),
     );
-  const localView = extended ? jsonObject(await local.devices()) : undefined;
+  const localView = extended || snapshot.dated === true ? jsonObject(await local.devices()) : undefined;
   const compatible = !extended || localView?.scheduleProtocol === 2;
+  const supportsConditions = snapshot.dated === true && localView?.dated === true;
   const changes: [string, Edit][] = [];
   for (const [id, input] of Object.entries(edits)) {
     const edit = jsonObject(input);
     if (!isUuid(id)) throw new Error('Invalid AirCare schedule edit');
+    if (
+      (!supportsConditions && (edit.editScope === datedScope || items[id]?.value?.sensor || items[id]?.value?.date)) ||
+      ((items[id]?.value?.sensor || items[id]?.value?.date) && edit.editScope !== datedScope)
+    )
+      continue;
     const needsSettings =
       edit.editScope === richScope || items[id]?.value?.settings || (edit.value && jsonObject(edit.value).settings);
     if (compatible || !needsSettings) changes.push([id, edit]);
@@ -225,21 +269,32 @@ export async function syncAircareSchedules(directory: string, api: Api, local: L
       name: 'AirCare schedule',
       value: schedule,
       row: (input, id) => ({ ...row(input), last: items[id]?.last ?? null }),
-      change: (...change) => api.changeAircareSchedule(...change),
+      change: (...change) => api.changeAircareSchedule(...change, snapshot.dated === true),
     },
     changes,
     {
       items,
       receipts: previousReceipts(previous, scope),
-      accepts: editScope => editScope === scope || editScope === richScope,
+      accepts: editScope =>
+        editScope === scope || editScope === richScope || (snapshot.dated === true && editScope === datedScope),
       budget,
     },
   );
-  const projected = compatible
-    ? items
-    : Object.fromEntries(Object.entries(items).filter(([, item]) => !item.value?.settings));
-  await write(file, { scope, items: projected, processed, readAt: Date.now(), scheduleProtocol: 2 });
-  const candidates = Object.entries(items).filter(
+  const projected = Object.fromEntries(
+    Object.entries(items).filter(
+      ([, item]) =>
+        (compatible || !item.value?.settings) && (supportsConditions || (!item.value?.date && !item.value?.sensor)),
+    ),
+  );
+  await write(file, {
+    scope,
+    items: projected,
+    processed,
+    readAt: Date.now(),
+    ...(supportsConditions && { dated: true }),
+    scheduleProtocol: 2,
+  });
+  const candidates = Object.entries(projected).filter(
     ([, item]) => item.value && due(item.value, (snapshot.serverNow as number) + performance.now() - receivedAt, rank),
   );
   if (!candidates.length) return complete;
@@ -262,8 +317,26 @@ export async function syncAircareSchedules(directory: string, api: Api, local: L
         )
       )
         return;
+      let sample: { sensor: string; checkedAt: number; pm25: number } | undefined;
+      if (target.sensor) {
+        const probe = available.find(d => d?.id === target.sensor && d.availability === 'online');
+        const pm25 = probe?.values?.pm25,
+          checkedAt = probe?.checkedAt;
+        const age = (snapshot.serverNow as number) + performance.now() - receivedAt - checkedAt * 1000;
+        if (
+          !Number.isSafeInteger(checkedAt) ||
+          age < -3000 ||
+          age > 45000 ||
+          typeof pm25 !== 'number' ||
+          !Number.isFinite(pm25) ||
+          pm25 > 1000 ||
+          pm25 < target.threshold!
+        )
+          return;
+        sample = { sensor: target.sensor, checkedAt, pm25 };
+      }
       const started = performance.now();
-      const raw = await api.claimAircareSchedule(id, item.revision, target.device, target.model);
+      const raw = await api.claimAircareSchedule(id, item.revision, target.device, target.model, sample);
       if (raw === null) return;
       const permit = jsonObject(raw);
       if (
