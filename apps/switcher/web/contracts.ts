@@ -38,6 +38,7 @@ export type Device = {
   schedule_summary: ScheduleSummary | null;
 };
 export type ActionEvent = {
+  origin?: 'unknown' | 'homehub';
   id: number;
   name: string;
   device_id: string;
@@ -90,6 +91,7 @@ const device = (x: unknown): x is Device =>
   nullable(x.schedule_summary, summary);
 const event = (x: unknown): x is ActionEvent =>
   object(x) &&
+  (x.origin === undefined || x.origin === 'homehub' || x.origin === 'unknown') &&
   num(x.id) &&
   str(x.name) &&
   uid(x.device_id) &&

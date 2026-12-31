@@ -665,11 +665,11 @@ html[data-home-shortcut][data-presentation]:not(:has(:fullscreen)) { scrollbar-g
   display: grid; place-items: center; width: var(--corner); height: var(--corner); min-height: 0;
   --corner: clamp(28px, 10.5cqw, 48px); padding: calc(var(--corner) * .2) 0 0 calc(var(--corner) * .2);
   border: solid #e8f2ff36; border-width: 1px 0 0 1px; border-radius: 100% 0 0;
-  color: #fff; background: var(--tile-surface); transition: background-color .16s ease, border-color .16s ease;
+  color: #fff; background: #09152342; transition: background-color .16s ease, border-color .16s ease;
 }
-.angles-button svg { width: calc(var(--corner) * .56); height: calc(var(--corner) * .56); }
-.angles-button:hover:not(:disabled) { border-color: #ffffffaa; background: #475767; }
-.angles-button[aria-expanded="true"] { border-color: #a2e6f9; background: #263e4c; }
+.angles-button svg { filter: drop-shadow(0 1px 2px #000b); width: calc(var(--corner) * .56); height: calc(var(--corner) * .56); }
+.angles-button:hover:not(:disabled) { border-color: #ffffffaa; background: #25374899; }
+.angles-button[aria-expanded="true"] { border-color: #a2e6f9; background: #263e4cb3; }
 .angles-button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
 .angles-button:disabled { opacity: .52; }
 .tile-screen:has(.tile-recovery button:not([hidden])) .angles-corner { display: none; }

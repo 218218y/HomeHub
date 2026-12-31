@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import Coroutine
 from contextlib import suppress
+from datetime import date
 from importlib.metadata import version
 from typing import Annotated, Any, Literal
 
@@ -117,11 +118,25 @@ def register_overview_routes(app: FastAPI, *, preflight: bool) -> None:
 
 def register_device_routes(app: FastAPI) -> None:
     @app.get("/api/devices/{uid}/energy")
-    async def energy(uid: Uid, period: Literal["day", "week"] = "day") -> Json:
+    async def energy(
+        uid: Uid,
+        period: Literal["day", "week", "month", "custom"] = "day",
+        start: date | None = None,
+        end: date | None = None,
+    ) -> Json:
         store = app.state.control.store
         if not any(device["id"] == uid for device in store.devices()):
             raise HTTPException(404, "unknown_device")
-        return energy_history(store.db, uid, 24 if period == "day" else 168)
+        if period == "custom":
+            if start is None or end is None:
+                raise HTTPException(422, "missing_range")
+            try:
+                return energy_history(store.db, uid, 0, start, end)
+            except ValueError as exc:
+                raise HTTPException(422, "invalid_range") from exc
+        if start is not None or end is not None:
+            raise HTTPException(422, "unexpected_range")
+        return energy_history(store.db, uid, {"day": 24, "week": 168, "month": 720}[period])
 
     @app.patch("/api/devices/{uid}/preferences")
     async def preferences(uid: Uid, body: Preferences):

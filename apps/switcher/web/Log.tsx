@@ -10,7 +10,15 @@ import { Icon, type IconName } from './icons.tsx';
 const actionText = (event: ActionEvent) => labels[event.action] ?? event.action;
 const sign = (action: string): IconName =>
   action.startsWith('schedule') ? 'schedules' : action === 'on' || action === 'off' ? 'power' : 'timer';
-const outcomes = { verified: 'אומתו', unverified: 'טרם אומתו', failed: 'נכשלו', pending: 'בתהליך' };
+const originText = (event: ActionEvent) =>
+  event.origin === 'unknown' ? 'דווח מהמתג · מקור לא ידוע' : 'HomeHub במחשב זה';
+const outcomes = {
+  observed: 'שינוי שדווח מהמתג',
+  verified: 'אומתו',
+  unverified: 'טרם אומתו',
+  failed: 'נכשלו',
+  pending: 'בתהליך',
+};
 
 /** What was asked of the devices and how it ended. What still waits for a look at the device stands first. */
 export function Log({
@@ -82,15 +90,26 @@ function useHistory(busy: boolean) {
     // Read once more after each command, which adds a line of its own.
     if (busy) return;
     const stop = new AbortController();
-    void api('history', history, 'GET', undefined, stop.signal)
-      .then(value => {
-        setEvents(value);
-        setError('');
-      })
-      .catch((cause: Error) => {
-        if (!stop.signal.aborted) setError(cause.message);
-      });
-    return () => stop.abort();
+    const read = () =>
+      api('history', history, 'GET', undefined, stop.signal)
+        .then(value => {
+          if (stop.signal.aborted) return;
+          setEvents(value);
+          setError('');
+        })
+        .catch((cause: Error) => {
+          if (!stop.signal.aborted) setError(cause.message);
+        });
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      await read();
+      if (!stop.signal.aborted) timer = setTimeout(() => void poll(), 15000);
+    }
+    void poll();
+    return () => {
+      clearTimeout(timer);
+      stop.abort();
+    };
   }, [busy]);
   return { events, error };
 }
@@ -103,7 +122,7 @@ function History({ busy }: { busy: boolean }) {
   const days = new Map<string, ActionEvent[]>();
   for (const event of events ?? []) {
     if (outcome && event.result !== outcome) continue;
-    if (!`${event.name} ${actionText(event)}`.toLocaleLowerCase('he-IL').includes(term)) continue;
+    if (!`${event.name} ${actionText(event)} ${originText(event)}`.toLocaleLowerCase('he-IL').includes(term)) continue;
     const day = nearDay(event.at * 1000);
     const known = days.get(day);
     if (known) known.push(event);
@@ -112,7 +131,10 @@ function History({ busy }: { busy: boolean }) {
   return (
     <>
       <header className="screen-head">
-        <h2 data-page-entry>יומן פעולות</h2>
+        <div>
+          <h2 data-page-entry>יומן פעולות</h2>
+          <p>שינוי שדווח מהמתג יכול להגיע מלחיצה פיזית, מתזמון או מאפליקציה אחרת.</p>
+        </div>
         <button disabled={!events} onClick={() => downloadJson('switcher-history.json', events)}>
           ייצוא יומן
         </button>
@@ -149,7 +171,8 @@ function History({ busy }: { busy: boolean }) {
                 <strong dir="auto">{event.name}</strong>
                 <span>
                   {actionText(event)}
-                  {event.result !== 'verified' && <small>{resultText(event)}</small>}
+                  <small className="event-origin">{originText(event)}</small>
+                  {event.result !== 'verified' && event.result !== 'observed' && <small>{resultText(event)}</small>}
                 </span>
                 <time>{clockTime(event.at * 1000)}</time>
                 {event.result === 'verified' && (

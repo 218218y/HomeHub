@@ -157,7 +157,7 @@ function Facts({ device, connected, online, open }: Props & { online: boolean })
   return (
     <div className="facts">
       {metered && (
-        <Fact icon="energy" label="צריכת חשמל" value="יממה ושבוע" disabled={false} press={() => open('energy')} />
+        <Fact icon="energy" label="צריכת חשמל" value="היסטוריה ועלות" disabled={false} press={() => open('energy')} />
       )}
       {device.schedules && (
         <Fact
