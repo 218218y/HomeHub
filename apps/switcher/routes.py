@@ -198,7 +198,7 @@ def register_schedule_routes(app: FastAPI) -> None:
 def register_settings_routes(app: FastAPI, *, preflight: bool) -> None:
     @app.get("/api/history")
     async def history():
-        return app.state.control.store.history()
+        return app.state.log.history()
 
     @app.patch("/api/alerts/{event}")
     async def acknowledge(event: Annotated[int, Field(ge=1)], body: Body):

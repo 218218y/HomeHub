@@ -103,6 +103,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-default-device.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-cleaning-defaults.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/climate-timers.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/cluster/switcher-log.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/household-schedules.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-alias.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/aircare-schedules.sql

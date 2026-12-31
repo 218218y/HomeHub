@@ -173,6 +173,11 @@ export class ControlPlane {
     );
   }
 
+  /** Adds lines to the log of the switches and answers the lines after the given one. */
+  syncSwitcherLog(after: number, events: readonly unknown[]) {
+    return this.#rpc('switcher_log_sync', { p_after: after, p_events: events }, true, 1024 * 1024);
+  }
+
   householdSchedules(adapter: 'climate' | 'lighting') {
     return this.#rpc('household_schedule_read', { p_adapter: adapter }, true, 512 * 1024);
   }

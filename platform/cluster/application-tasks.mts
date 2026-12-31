@@ -7,6 +7,7 @@ import { syncDreameAliases } from './dreame-alias-replica.mts';
 import { syncDreameCleaningDefaults } from './dreame-cleaning-defaults.mts';
 import { syncDreameDefaultDevice } from './dreame-default-device-replica.mts';
 import { householdScheduleRequests, syncHouseholdSchedules } from './household-schedules.mts';
+import { syncSwitcherLog } from './switcher-log-replica.mts';
 
 // Everything the applications share through the cloud. A new kind of shared data is added here; the
 // supervisor and its loop do not change.
@@ -56,6 +57,8 @@ export function applicationTasks(ports: { aircare: number }): SyncTask[] {
       spacing: 2500,
       read: (folder, api, rank) => syncAircareSchedules(folder, api, aircareScheduleEndpoint(ports.aircare), rank),
     },
+    // The application offers at most one batch in a quarter of an hour.
+    { component: 'switcher', scope: 'switcher-log', files: ['switcher-log-outbox.json'], read: syncSwitcherLog },
     {
       component: 'camera',
       scope: 'camera',

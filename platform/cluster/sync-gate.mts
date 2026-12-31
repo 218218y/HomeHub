@@ -18,6 +18,7 @@ export const scopes = [
   'dreame-alias',
   'dreame-shortcuts',
   'aircare',
+  'switcher-log',
   'dreame-run',
 ] as const;
 export type Scope = (typeof scopes)[number];

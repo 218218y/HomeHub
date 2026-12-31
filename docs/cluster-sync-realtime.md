@@ -8,7 +8,7 @@ computers when something changed, and a computer reads only what changed.
 
 - **Heads.** `homehub_sync_heads(home, protocol, node)` returns one short digest per scope:
   `catalog`, `climate`, `lighting`, `climate-timers`, `camera`, `dreame-default`, `dreame-cleaning`, `dreame-alias`,
-  `dreame-shortcuts`, `aircare` and `dreame-run`. Digests are computed from the data (revisions,
+  `dreame-shortcuts`, `aircare`, `switcher-log` and `dreame-run`. Digests are computed from the data (revisions,
   run state, readiness assignments), take no lock and are always correct. A head that differs from
   the last one means "read that scope". The same answer carries `rank`: how many computers of the home
   carry out something shared before this one (see "Who acts first").
@@ -61,6 +61,21 @@ map held for three and a half hours raised the whole home to 12,000. A test simu
 household and of a held map, from the start of the computer, and fails above 55 requests for the heads
 and the Dreame part. At this cost the computers that wait need no quieter mode of their own: each one is
 current and can take over at once.
+
+## The log of the switches
+
+Each computer hears the switches by itself, and only while it is on and at home. The log is therefore shared, but
+slowly: nobody waits for it.
+
+- A line is added once and never changes. There is no revision and no receipt: a line that came back has arrived.
+- One call, `homehub_switcher_log_sync`, adds up to 200 lines and answers every line after the last one that this
+  computer has. The cloud keeps the newest 1,000 lines of a home.
+- The application offers a batch at most every 15 minutes, and none when nothing happened. The home computer tells
+  first. Another computer tells of its own commands, and of what it heard only when nobody told it within 20 minutes.
+- There is no bell for this scope. The other computers see the new head in their regular question, which comes at
+  least every 5 minutes, so a line reaches them after about a quarter of an hour, and an idle home makes no request.
+- `apps/switcher/shared_log.py` joins the lines that tell of the same change, up to 30 seconds apart, and shows the
+  one that knows the most: a command, then a report with a reason, then a report without one.
 
 ## Who acts first
 
@@ -118,7 +133,7 @@ background reconcile does not disconnect the Dreame run worker; maintenance does
 ## Verified
 
 `tests/cluster/dreame-presence.sql` and `tests/cluster/climate-timers.sql`,
-`tests/cluster/camera-angles.sql` (saved camera angles, which share the head and the ring `camera` with names and
+`tests/cluster/switcher-log.sql`, `tests/cluster/camera-angles.sql` (saved camera angles, which share the head and the ring `camera` with names and
 rooms), `tests/cluster/sync-heads.sql` (heads, ring once per scope and transaction, silence for
 heartbeats, failure isolation, authorization), `tests/cluster/realtime-bell.test.mjs` (a fake
 Phoenix server), `tests/cluster/sync-gate.test.mjs` and `tests/cluster/shadow-agent.test.mjs`.

@@ -18,6 +18,7 @@ from routes import (
     register_schedule_routes,
     register_settings_routes,
 )
+from shared_log import SharedLog
 from store import Store
 
 PORT = 38735
@@ -34,7 +35,7 @@ def service_lifespan(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         store = Store(database)
-        listener = explainer = None
+        workers: tuple[asyncio.Task[None], ...] = ()
         app.state.listener = None
         app.state.writes = set()
         app.state.stream_count = 0
@@ -42,18 +43,22 @@ def service_lifespan(
         app.state.stopping = False
         try:
             app.state.control = control_factory(store, token)
+            app.state.log = SharedLog(database.parent, store)
             if discovery_enabled and not preflight:
                 listener = app.state.listener = asyncio.create_task(app.state.control.listen())
-                explainer = asyncio.create_task(app.state.control.explain())
+                workers = (
+                    listener,
+                    asyncio.create_task(app.state.control.explain()),
+                    asyncio.create_task(app.state.log.share()),
+                )
             yield
         finally:
             app.state.stopping = True
             try:
-                if listener is not None and explainer is not None:
-                    await cancel_tasks((listener, explainer))
-                    for task in (listener, explainer):
-                        if not task.cancelled():
-                            task.result()
+                await cancel_tasks(workers)
+                for task in workers:
+                    if not task.cancelled():
+                        task.result()
             finally:
                 try:
                     writes = tuple(app.state.writes)

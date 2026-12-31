@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { nearTime } from '../../../shared/ui/react/near-time.ts';
-import { labels, type ActionEvent, type Device } from './contracts.ts';
+import { labels, type Alert, type Device } from './contracts.ts';
 import { DeviceCard } from './DeviceCard.tsx';
 import { heading } from './format.ts';
 import { wattsText } from './words.ts';
@@ -32,7 +32,7 @@ export function Devices({
   actions,
 }: {
   devices: Device[];
-  alerts: ActionEvent[];
+  alerts: Alert[];
   connected: boolean;
   /** What to say in place of the devices, as long as there are none. */
   waiting: string;

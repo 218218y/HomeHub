@@ -624,6 +624,7 @@ class ApiTests(unittest.TestCase):
                     ).status_code,
                     200,
                 )
+                self.assertEqual(client.get("/api/history").json(), {"events": [], "shared": False})
                 backup = client.get("/api/backup").json()
                 self.assertEqual(backup["devices"][0]["alias"], "מטבח")
                 self.assertEqual(client.put("/api/backup", headers=legit, json=backup).json(), {"restored": 1})

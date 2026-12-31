@@ -37,20 +37,23 @@ export type Device = {
   auto_seconds: number | null;
   schedule_summary: ScheduleSummary | null;
 };
-export type ActionEvent = {
-  id: number;
+type SwitchEvent = {
   name: string;
   device_id: string;
   action: string;
   result: string;
   at: number;
-  finished: number | null;
   /** Why the device changed, for a change that was not asked for here. */
   cause: string | null;
   /** The length of the run that ended. */
   seconds: number | null;
 };
-export type Snapshot = { discovery: string; storage_error: boolean; devices: Device[]; alerts: ActionEvent[] };
+/** A command of this computer that waits for a look at the device. */
+export type Alert = SwitchEvent & { id: number };
+/** A line of the log, told by this computer, by the home computer or by another one of the home. */
+export type LogEvent = SwitchEvent & { id: string; place: string };
+export type Log = { events: LogEvent[]; shared: boolean };
+export type Snapshot = { discovery: string; storage_error: boolean; devices: Device[]; alerts: Alert[] };
 export type Slot = {
   id: string;
   start: string;
@@ -92,23 +95,23 @@ const device = (x: unknown): x is Device =>
   bool(x.auto_shutdown) &&
   nullable(x.auto_seconds, num) &&
   nullable(x.schedule_summary, summary);
-const event = (x: unknown): x is ActionEvent =>
+const event = (x: unknown): x is SwitchEvent =>
   object(x) &&
-  num(x.id) &&
   str(x.name) &&
   uid(x.device_id) &&
   str(x.action) &&
   str(x.result) &&
   num(x.at) &&
-  nullable(x.finished, num) &&
   nullable(x.cause, str) &&
   nullable(x.seconds, num);
+const alert = (x: unknown): x is Alert => event(x) && 'id' in x && num(x.id);
+const logEvent = (x: unknown): x is LogEvent => event(x) && 'id' in x && str(x.id) && 'place' in x && str(x.place);
 export const snapshot = (x: unknown): Snapshot =>
   decode(
     x,
-    object(x) && str(x.discovery) && bool(x.storage_error) && array(x.devices, device) && array(x.alerts, event),
+    object(x) && str(x.discovery) && bool(x.storage_error) && array(x.devices, device) && array(x.alerts, alert),
   );
-export const history = (x: unknown): ActionEvent[] => decode(x, array(x, event));
+export const history = (x: unknown): Log => decode(x, object(x) && bool(x.shared) && array(x.events, logEvent));
 const isTime = (x: unknown): x is string => str(x) && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(x);
 const timestamp = (x: unknown): x is string => str(x) && Number.isFinite(Date.parse(x));
 const slot = (x: unknown): x is Slot =>

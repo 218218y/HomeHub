@@ -3,16 +3,16 @@ import { downloadJson } from '../../../shared/ui/react/device-client.ts';
 import type { useOperation } from '../../../shared/ui/react/device-ui.tsx';
 import { clockTime, nearDay, nearTime } from '../../../shared/ui/react/near-time.ts';
 import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
-import { api, history, labels, result, type ActionEvent } from './contracts.ts';
+import { api, history, labels, result, type Alert, type Log as SharedLog, type LogEvent } from './contracts.ts';
 import { resultText } from './format.ts';
 import { Icon, type IconName } from './icons.tsx';
 import { ranText } from './words.ts';
 
-const actionText = (event: ActionEvent) => labels[event.action] ?? event.action;
+const actionText = (event: { action: string }) => labels[event.action] ?? event.action;
 const sign = (action: string): IconName =>
   action.startsWith('schedule') ? 'schedules' : action === 'on' || action === 'off' ? 'power' : 'timer';
 const sources = {
-  homehub: 'HomeHub במחשב זה',
+  homehub: 'HomeHub',
   person: 'ידני: לחצן המתג או אפליקציה אחרת',
   auto_shutdown: 'כיבוי אוטומטי',
   schedule: 'תזמון ששמור במתג',
@@ -20,10 +20,14 @@ const sources = {
   unseen: 'השתנה כשלא התקבלו דיווחים מהמתג',
   unknown: 'מקור לא ידוע',
 };
-const sourceOf = (event: ActionEvent) =>
+const places = { this: 'במחשב זה', home: 'במחשב הבית', other: 'במחשב אחר' };
+const sourceOf = (event: LogEvent) =>
   event.result !== 'observed' ? 'homehub' : event.cause && event.cause in sources ? event.cause : 'unknown';
-const sourceText = (event: ActionEvent) =>
-  sources[sourceOf(event) as keyof typeof sources] + (event.seconds ? ` · אחרי ${ranText(event.seconds)}` : '');
+function sourceText(event: LogEvent) {
+  const source = sourceOf(event);
+  const place = source === 'homehub' ? ' ' + (places[event.place as keyof typeof places] ?? places.other) : '';
+  return sources[source as keyof typeof sources] + place + (event.seconds ? ` · אחרי ${ranText(event.seconds)}` : '');
+}
 const outcomes = {
   observed: 'דווח מהמתג',
   verified: 'אומתו',
@@ -40,7 +44,7 @@ export function Log({
   operation,
   refresh,
 }: {
-  alerts: ActionEvent[];
+  alerts: Alert[];
   connected: boolean;
   viewOnly: boolean;
   operation: ReturnType<typeof useOperation>;
@@ -96,7 +100,7 @@ export function Log({
 }
 
 function useHistory(busy: boolean) {
-  const [events, setEvents] = useState<ActionEvent[]>();
+  const [log, setLog] = useState<SharedLog>();
   const [error, setError] = useState('');
   useEffect(() => {
     // Read once more after each command, which adds a line of its own.
@@ -106,7 +110,7 @@ function useHistory(busy: boolean) {
       api('history', history, 'GET', undefined, stop.signal)
         .then(value => {
           if (stop.signal.aborted) return;
-          setEvents(value);
+          setLog(value);
           setError('');
         })
         .catch((cause: Error) => {
@@ -123,16 +127,17 @@ function useHistory(busy: boolean) {
       stop.abort();
     };
   }, [busy]);
-  return { events, error };
+  return { log, error };
 }
 
 function History({ busy }: { busy: boolean }) {
-  const { events, error } = useHistory(busy);
+  const { log, error } = useHistory(busy);
+  const events = log?.events;
   const [query, setQuery] = useState('');
   const [outcome, setOutcome] = useState('');
   const [source, setSource] = useState('');
   const term = query.trim().toLocaleLowerCase('he-IL');
-  const days = new Map<string, ActionEvent[]>();
+  const days = new Map<string, LogEvent[]>();
   for (const event of events ?? []) {
     if ((outcome && event.result !== outcome) || (source && sourceOf(event) !== source)) continue;
     if (!`${event.name} ${actionText(event)} ${sourceText(event)}`.toLocaleLowerCase('he-IL').includes(term)) continue;
@@ -146,7 +151,10 @@ function History({ busy }: { busy: boolean }) {
       <header className="screen-head">
         <div>
           <h2 data-page-entry>יומן פעולות</h2>
-          <p>כל הדלקה וכיבוי, גם אלה שלא נעשו מכאן, לפי הדיווחים של המתג עצמו.</p>
+          <p>
+            כל הדלקה וכיבוי, גם אלה שלא נעשו מכאן, לפי הדיווחים של המתג עצמו.
+            {log?.shared && ' היומן משותף לכל מחשבי הבית ומתעדכן ביניהם בערך פעם ברבע שעה.'}
+          </p>
         </div>
         <button disabled={!events} onClick={() => downloadJson('switcher-history.json', events)}>
           ייצוא יומן

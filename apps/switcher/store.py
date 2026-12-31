@@ -46,6 +46,11 @@ class Store(SQLiteStore):
                     "ALTER TABLE events ADD COLUMN cause TEXT",
                     "ALTER TABLE events ADD COLUMN seconds INTEGER",
                 ),
+                (
+                    """CREATE TABLE log_home (
+                        only INTEGER PRIMARY KEY CHECK (only = 1), scope TEXT NOT NULL, since REAL NOT NULL
+                    )""",
+                ),
             ),
         )
         with self.transaction():
@@ -110,6 +115,16 @@ class Store(SQLiteStore):
                 "DELETE FROM events WHERE result='observed' AND id NOT IN (SELECT id FROM events WHERE result='observed' ORDER BY id DESC LIMIT 500)"
             )
             return int(event)
+
+    def log_since(self, scope: str, now: float) -> float:
+        """From when the log belongs to this home. What a former home did is never told to a new one."""
+        row = self.db.execute("SELECT scope, since FROM log_home").fetchone()
+        if row and row["scope"] == scope:
+            return float(row["since"])
+        since = now if row else 0.0
+        with self.transaction():
+            self.db.execute("INSERT OR REPLACE INTO log_home VALUES (1, ?, ?)", (scope, since))
+        return since
 
     def explain(self, event: int, cause: str) -> None:
         with self.transaction():

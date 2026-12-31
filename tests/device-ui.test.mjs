@@ -377,21 +377,24 @@ const activity = {
   action: 'timer',
   result: 'unverified',
   at: 1796035000,
-  finished: 1796035001,
   cause: null,
   seconds: null,
 };
-// What the device did without being asked here, with its cause.
-const reported = [
+// What the home's computers tell: commands, and what the device did without being asked, with its cause.
+const told = [
+  { result: 'unverified', place: 'this' },
   { action: 'off', cause: 'auto_shutdown', seconds: 1800 },
   { action: 'on', cause: 'person', seconds: null },
   { action: 'off', cause: 'schedule', seconds: 2700 },
   { action: 'off', cause: null, seconds: null },
+  { action: 'on', result: 'verified', place: 'home' },
+  { action: 'off', result: 'verified', place: 'other' },
 ].map((change, index) => ({
   ...activity,
-  ...change,
-  id: 90 - index,
   result: 'observed',
+  place: 'home',
+  ...change,
+  id: 'line-' + index,
   at: activity.at - 1800 * index,
 }));
 const snapshot = { discovery: 'listening', storage_error: false, devices: [plug], alerts: [activity] };
@@ -912,7 +915,11 @@ async function exerciseSwitcher(page, clients, actions) {
   await lines.filter({ hasText: 'כיבוי אוטומטי · אחרי 30 דק׳' }).waitFor();
   await lines.filter({ hasText: 'ידני: לחצן המתג או אפליקציה אחרת' }).waitFor();
   await lines.filter({ hasText: 'מקור לא ידוע' }).waitFor();
-  assert.equal(await lines.count(), 5);
+  await lines.filter({ hasText: 'HomeHub במחשב זה' }).waitFor();
+  await lines.filter({ hasText: 'HomeHub במחשב הבית' }).waitFor();
+  await lines.filter({ hasText: 'HomeHub במחשב אחר' }).waitFor();
+  await page.getByText('היומן משותף לכל מחשבי הבית', { exact: false }).waitFor();
+  assert.equal(await lines.count(), 7);
   if (process.env.HOMEHUB_SWITCHER_LOG_SCREENSHOT)
     await page.screenshot({ path: process.env.HOMEHUB_SWITCHER_LOG_SCREENSHOT, fullPage: true });
   await page.getByLabel('סינון לפי מקור').selectOption('schedule');
@@ -1028,7 +1035,7 @@ test(
               return json({ items: [weeklySlot, oneTimeSlot], revision, read_at: Date.now() / 1000 });
             if (path.endsWith('/timer')) return json({ timers: [], verified: true });
             if (path.endsWith('/auto-shutdown')) return json({ seconds: plug.auto_seconds });
-            if (path === '/api/history') return json([activity, ...reported]);
+            if (path === '/api/history') return json({ events: told, shared: true });
             if (path === '/api/diagnostics')
               return json({
                 version: 'fixture',

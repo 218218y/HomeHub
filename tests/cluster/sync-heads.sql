@@ -39,7 +39,7 @@ begin
     perform test.actor(node_user::text);
     before := public.homehub_sync_heads(h,1,node);
     perform test.check(before->>'state' = 'approved' and (before->'heads') ?& array['catalog','climate','lighting','camera',
-        'dreame-default','dreame-cleaning','dreame-alias','dreame-shortcuts','climate-timers','aircare','dreame-run'], 'an approved node reads every head');
+        'dreame-default','dreame-cleaning','dreame-alias','dreame-shortcuts','climate-timers','aircare','switcher-log','dreame-run'], 'an approved node reads every head');
     perform test.check(public.homehub_sync_heads(h,1,node) = before, 'unchanged data gives identical heads');
     reset role;
     delete from realtime.sent;
