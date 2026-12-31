@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { settledBox } from './support/settled';
 import { demoMaps } from '../apps/web/src/demo';
 import { emptySnapshot, type Room, type Snapshot } from '../packages/api-contracts';
 
@@ -19,7 +20,7 @@ test('map edits preview, confirm and update names and restrictions in the demo',
   await page.getByRole('button', { name: 'עריכת מפה' }).click();
   await page.getByRole('button', { name: 'אזור ללא שטיפה', exact: true }).click();
   await page.getByRole('button', { name: 'סיבוב ימינה' }).click();
-  const box = (await page.locator('.map-canvas').boundingBox())!;
+  const box = await settledBox(page.locator('.map-canvas'));
   await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.4);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.58, box.y + box.height * 0.58, { steps: 5 });
@@ -147,7 +148,7 @@ test('live room profiles and topology edits preserve device and map identity', a
   await page.getByRole('button', { name: 'עריכת מפה' }).click();
   await page.getByRole('button', { name: 'חלוקת חדר' }).click();
   await page.getByLabel('בחרו חדר', { exact: true }).selectOption(String(a.id));
-  const box = (await page.locator('.map-canvas').boundingBox())!;
+  const box = await settledBox(page.locator('.map-canvas'));
   await page.mouse.move(box.x + box.width * 0.43, box.y + box.height * 0.35);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.43, box.y + box.height * 0.62, { steps: 5 });
@@ -169,8 +170,6 @@ test('furniture can be placed, rotated, dragged, resized and removed only on con
   const open = async () => {
     await page.getByRole('button', { name: 'עריכת מפה' }).click();
     await page.getByRole('button', { name: 'עריכת רהיטים', exact: true }).click();
-    // The tools move the map. A forced click does not wait for that by itself.
-    await expect(page.locator('.furniture-fields')).toBeVisible();
   };
   const save = async () => {
     await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
@@ -178,9 +177,14 @@ test('furniture can be placed, rotated, dragged, resized and removed only on con
     await expect(page.locator('.furniture-fields')).toHaveCount(0);
   };
   const symbol = page.locator('.map-canvas [data-symbol="toilet"]');
+  // The symbol is only a drawing. The map under it takes the press.
+  const press = async () => {
+    const box = await settledBox(symbol);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  };
   await open();
   await page.getByRole('button', { name: 'אסלה', exact: true }).click();
-  const box = (await page.locator('.map-canvas').boundingBox())!;
+  const box = await settledBox(page.locator('.map-canvas'));
   await page.mouse.click(box.x + box.width * 0.47, box.y + box.height * 0.52);
   await expect(symbol).toHaveCount(1);
   await page.getByRole('button', { name: 'סיבוב ב־90 מעלות' }).click();
@@ -188,27 +192,59 @@ test('furniture can be placed, rotated, dragged, resized and removed only on con
   await page.getByLabel('עומק בס״מ').fill('50');
   await save();
   await open();
-  await symbol.click({ force: true });
+  await press();
   const body = page.locator('[data-area-body^="furniture-"]');
   await expect(body).toHaveCount(1);
-  const p = (await body.boundingBox())!;
+  const p = await settledBox(body);
   await page.mouse.move(p.x + p.width / 2, p.y + p.height / 2);
   await page.mouse.down();
   await page.mouse.move(p.x + p.width / 2 + 35, p.y + p.height / 2 + 8, { steps: 4 });
   await page.mouse.up();
-  expect((await body.boundingBox())!.x).toBeGreaterThan(p.x + 25);
+  expect((await settledBox(body)).x).toBeGreaterThan(p.x + 25);
   await save();
   await open();
-  await symbol.click({ force: true });
+  await press();
   await page.locator('.furniture-remove').click();
   await expect(symbol).toHaveCount(0);
   await page.getByRole('button', { name: 'איפוס העריכה' }).click();
   await expect(symbol).toHaveCount(1);
-  await symbol.click({ force: true });
+  await press();
   await page.locator('.furniture-remove').click();
   await save();
   await expect(symbol).toHaveCount(0);
 });
+
+for (const [width, height] of [
+  [1440, 930],
+  [1024, 768],
+  [390, 844],
+] as const)
+  test(`the map stays in its place while furniture is placed, chosen and removed at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'עריכת מפה' }).click();
+    await page.getByRole('button', { name: 'עריכת רהיטים', exact: true }).click();
+    const stage = page.locator('.map-stage');
+    // In the page, not in the window: the page itself may scroll.
+    const place = async () => {
+      const box = await settledBox(stage);
+      return [box.width, box.height, Math.round(box.y + (await page.evaluate(() => scrollY)))];
+    };
+    const free = await place();
+    await page.getByRole('button', { name: 'אסלה', exact: true }).click();
+    expect(await place()).toEqual(free);
+    await stage.scrollIntoViewIfNeeded();
+    const box = await settledBox(page.locator('.map-canvas'));
+    await page.mouse.click(box.x + box.width * 0.47, box.y + box.height * 0.4);
+    await expect(page.locator('.furniture-remove')).toBeVisible();
+    await expect(page.locator('.furniture-catalog')).toBeHidden();
+    expect(await place()).toEqual(free);
+    await page.getByLabel('רוחב בס״מ').fill('5');
+    expect(await place()).toEqual(free);
+    await page.locator('.furniture-remove').click();
+    await expect(page.locator('.furniture-catalog')).toBeVisible();
+    expect(await place()).toEqual(free);
+  });
 
 test('a verified manual hold exposes only furniture and binds the save to that hold', async ({ page }) => {
   const device = { id: 'robot', name: 'Robot', model: 'fixture', firmware: '1' };
@@ -272,7 +308,7 @@ test('a verified manual hold exposes only furniture and binds the save to that h
   await expect(page.locator('.map-editor .segments').first().getByRole('button')).toHaveCount(1);
   await expect(page.getByText(/האזור הזמני נשאר פעיל/)).toBeVisible();
   await page.getByRole('button', { name: 'אסלה', exact: true }).click();
-  const box = (await page.locator('.map-canvas').boundingBox())!;
+  const box = await settledBox(page.locator('.map-canvas'));
   await page.mouse.click(box.x + box.width * 0.47, box.y + box.height * 0.52);
   // A late report closes saving for a moment. The draft waits for it and is not lost.
   const save = page.getByRole('button', { name: 'שמירת שינוי', exact: true });

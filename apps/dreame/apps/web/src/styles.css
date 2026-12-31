@@ -307,7 +307,12 @@ select { color: inherit; }
 .map-editor { display: grid; gap: 8px; padding: 10px; margin: 0 9px 8px; background: var(--raised); border: 1px solid var(--edge); border-radius: var(--radius-lg); }
 .map-editor-top, .map-editor-fields, .edit-confirm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .furniture-fields { display:grid; gap:9px; min-width:0; flex:1 1 100%; }
-.furniture-toolbar, .furniture-toolbar button, .furniture-fields .editor-hint { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.furniture-toolbar, .furniture-toolbar button { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+/* The panes share one place, which keeps the height of the tallest. */
+.furniture-panes { display:grid; align-items:start; }
+.furniture-panes > * { grid-area:1 / 1; min-width:0; }
+.furniture-panes > span { display:block; }
+.furniture-fields [hidden] { visibility:hidden; }
 .furniture-toolbar label { display:grid; gap:2px; font-size:var(--text-sm); color:var(--muted); }
 .furniture-toolbar label input { width:78px; direction:ltr; text-align:center; font-variant-numeric:tabular-nums; }
 .furniture-toolbar button { min-height:36px; }

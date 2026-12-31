@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { settledBox } from './support/settled';
 import { demoMaps } from '../apps/web/src/demo';
 import { emptySnapshot } from '../packages/api-contracts';
 import { mapTransform, orderedBounds } from '../packages/map-renderer/transform';
@@ -168,7 +169,7 @@ test('area can be drawn on rotated map and the display resets independently', as
   await page.getByRole('button', { name: 'אזור', exact: true }).click();
   await page.getByRole('button', { name: 'סיבוב ימינה' }).click();
   await page.getByRole('button', { name: 'התקרבות' }).click();
-  const box = (await page.locator('.map-canvas').boundingBox())!;
+  const box = await settledBox(page.locator('.map-canvas'));
   await page.mouse.move(box.x + box.width * 0.41, box.y + box.height * 0.4);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width * 0.62, box.y + box.height * 0.61, { steps: 6 });

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { Point } from '../../../../packages/api-contracts';
 
 const px = parseFloat;
@@ -24,8 +25,10 @@ export function useStageSize() {
       px(css.width) - px(css.borderLeftWidth) - px(css.borderRightWidth) - px(css.paddingLeft) - px(css.paddingRight),
       px(css.height) - px(css.borderTopWidth) - px(css.borderBottomWidth) - px(css.paddingTop) - px(css.paddingBottom),
     );
+    // The drawing takes the new size in the frame that shows it. Later, the map would be seen, and pressed,
+    // for a moment where it no longer is.
     const observer = new ResizeObserver(
-      ([entry]) => entry && measure(entry.contentRect.width, entry.contentRect.height),
+      ([entry]) => entry && flushSync(() => measure(entry.contentRect.width, entry.contentRect.height)),
     );
     observer.observe(element);
     return () => observer.disconnect();

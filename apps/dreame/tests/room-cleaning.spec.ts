@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { settledBox } from './support/settled';
 import { demoMaps } from '../apps/web/src/demo';
 import { emptySnapshot } from '../packages/api-contracts';
 import type { Bounds, Command, Snapshot } from '../packages/api-contracts';
@@ -277,7 +278,7 @@ test('live area selection sends all retained rectangles in one request', async (
   await page.getByRole('button', { name: 'Area', exact: true }).click();
   const zones = page.locator('.selected-zone');
   async function draw(x: number, y: number) {
-    const box = (await page.locator('.map-canvas').boundingBox())!;
+    const box = await settledBox(page.locator('.map-canvas'));
     await page.mouse.move(box.x + box.width * x, box.y + box.height * y);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width * (x + 0.11), box.y + box.height * (y + 0.13), { steps: 5 });

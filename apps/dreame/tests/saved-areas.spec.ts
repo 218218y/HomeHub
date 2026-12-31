@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { settledBox } from './support/settled';
 import { demoMaps } from '../apps/web/src/demo';
 import { emptySnapshot } from '../packages/api-contracts';
 import type { SavedLivingKitchen, Snapshot } from '../packages/api-contracts';
@@ -494,7 +495,7 @@ test('area editor draws and saves geometry, then applies and removes only the ar
   await dialog.getByLabel('Area name').fill('Table');
   await dialog.getByLabel('Extra clearance around exclusion (mm)').fill('20');
   await expect(dialog.getByLabel('Vacuum passes')).toHaveCount(0);
-  const surface = (await dialog.locator('.map-canvas').boundingBox())!;
+  const surface = await settledBox(dialog.locator('.map-canvas'));
   await page.mouse.move(surface.x + surface.width * 0.35, surface.y + surface.height * 0.3);
   await page.mouse.down();
   await page.mouse.move(surface.x + surface.width * 0.65, surface.y + surface.height * 0.6, { steps: 5 });

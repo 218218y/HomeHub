@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { settledBox } from './support/settled';
 import { demoMaps } from '../apps/web/src/demo';
 import { emptySnapshot } from '../packages/api-contracts';
 import type { Command, Snapshot } from '../packages/api-contracts';
@@ -391,7 +392,7 @@ test('the dashboard submits whole-home and zone cleaning to the coordinated ledg
     plan: { id: sent[0]!.id, format: 3, mode: 'sweepThenMop', target: { scope: 'all' }, sweepPasses: 1, mopPasses: 3 },
   });
   await page.getByRole('button', { name: 'אזור', exact: true }).click();
-  const canvas = (await page.locator('.map-canvas').boundingBox())!;
+  const canvas = await settledBox(page.locator('.map-canvas'));
   await page.mouse.move(canvas.x + canvas.width * 0.35, canvas.y + canvas.height * 0.35);
   await page.mouse.down();
   await page.mouse.move(canvas.x + canvas.width * 0.47, canvas.y + canvas.height * 0.47, { steps: 5 });
