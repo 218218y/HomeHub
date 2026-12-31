@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { storageRequest } from '../device-settings.mts';
+import { storageRequest, validSettingsReply, validSettingChange } from '../device-settings.mts';
 import { recordingIndexKey } from '../recording-catalog-service.mts';
 
 test('card confirmation binds the action to the account, camera, lens and sampled capacity', () => {
@@ -40,4 +40,29 @@ test('card confirmation binds the action to the account, camera, lens and sample
     action: 'format',
     capacity: 0,
   });
+});
+
+test('advanced controls require an observed inactive feature and a qualified option', () => {
+  for (const [setting, guard, expected, value, label, other] of [
+    ['cruiseMinutes', 'cruiseActive', 10, 15, 'minutes', 'minutes'],
+    ['warningPattern', 'warningActive', 1, 3, 'slowFlash', 'steady'],
+    ['zoneOutline', 'zoneActive', true, false, null, null],
+  ]) {
+    const options = label
+      ? {
+          [setting]: [
+            { value: expected, label },
+            { value, label: other },
+          ],
+        }
+      : {};
+    const reply = { values: { [setting]: expected }, writable: [setting], options };
+    assert.equal(validSettingChange({ setting, expected, ...(label ? { value } : { on: value }) }), true);
+    assert.equal(validSettingChange({ setting: guard, expected: false, on: true }), false);
+    assert.equal(validSettingsReply(reply), false);
+    reply.values[guard] = true;
+    assert.equal(validSettingsReply(reply), false);
+    reply.values[guard] = false;
+    assert.equal(validSettingsReply(reply), true);
+  }
 });

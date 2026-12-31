@@ -145,6 +145,23 @@ class Application(unittest.TestCase):
         self.assertEqual(health.status_code, 503)
         self.assertEqual(health.json()["components"]["scheduler"]["state"], "retrying")
 
+    def test_light_flow_checks_channel_state_and_confirms(self):
+        path = f"{API}/devices/{ID}/flow"
+        self.ctl.device = {**DEVICE, "commands": ["get_prop", "bg_start_cf", "bg_stop_cf"]}
+        self.ctl.send = AsyncMock()
+        request = {"channel": "ambient", "effect": "sunset", "minutes": 30}
+        values = [{**INITIAL, "bg_flowing": s} for s in ["0", "1", "1", "1", "0"]]
+        with patch.object(self.ctl.transport, "read", AsyncMock(side_effect=values)):
+            self.assertEqual(self.client.post(path, json=request).json()["status"], "verified")
+            command, params = self.ctl.send.await_args.args
+            self.assertEqual(command, "bg_start_cf")
+            self.assertEqual(params[:2], [31, 2])
+            self.assertEqual(self.client.post(path, json=request).status_code, 409)
+            self.ctl.send.assert_awaited_once()
+            self.assertEqual(self.client.post(path, json={**request, "effect": "stop"}).json()["status"], "verified")
+            self.ctl.send.assert_awaited_with("bg_stop_cf", [])
+            self.assertEqual(self.client.post(path, json={**request, "minutes": 60}).status_code, 422)
+
     def test_power_off_timer_requires_matching_duration_and_confirmed_removal(self):
         path = f"{API}/devices/{ID}/timer"
         self.ctl.send = AsyncMock()

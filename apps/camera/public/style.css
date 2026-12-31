@@ -654,3 +654,15 @@ html[data-home-shortcut][data-presentation]:not(:has(:fullscreen)) { scrollbar-g
 .fast-video-player { display: grid; justify-items: center; gap: .5rem; }
 .fast-video-player video { width: 100%; max-height: 52dvh; border-radius: var(--radius-lg); background: #000; }
 @media (max-width: 520px) { .fast-video-moments { grid-template-columns: minmax(0, 1fr); } }
+
+.position-tags {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.position-tags bdi {
+  border-radius: 1rem;
+  padding: 0.3rem 0.7rem;
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  overflow-wrap: anywhere;
+}

@@ -41,6 +41,14 @@ const labels: Record<string, [string, string]> = {
   imageRollover: ['סיבוב התמונה', 'הופך את התמונה כשהמצלמה מותקנת הפוך, למשל על התקרה'],
   hdrMode: ['HDR', 'מציג פרטים גם באזור מואר מאוד וגם באזור חשוך באותה תמונה'],
   dualHDR: ['HDR', 'מציג פרטים גם באזור מואר מאוד וגם באזור חשוך באותה תמונה'],
+  cruiseActive: ['סיור אוטומטי', 'מצב הסיור במצלמה'],
+  cruiseMinutes: ['מרווח בין סיורים', 'ניתן לשנות כשהסיור כבוי'],
+  warningActive: ['אזהרה אוטומטית', 'מצב ההתראה במצלמה'],
+  warningPattern: ['תאורת אזהרה', 'בחירת דפוס כשהאזהרה האוטומטית כבויה'],
+  zoneActive: ['אזור זיהוי', 'זיהוי בחלק מהתמונה'],
+  zoneOutline: ['מסגרת אזור הזיהוי', 'ניתן לשנות כשהאזור כבוי. המסגרת אינה מסתירה את התמונה'],
+  petTracking: ['מעקב אחר בעלי חיים', 'מעקב אוטומטי במצלמה'],
+  virtualFence: ['גדר וירטואלית', 'זיהוי חציית גבול'],
   powerFrequency: ['הפחתת הבהוב', 'אם רואים פסים זזים בתמונה, בחרו 50Hz, תדר החשמל בישראל'],
   speakerMute: ['השתקת רמקול', 'השתקת הרמקול במצלמה'],
   speakerVolume: ['עוצמת רמקול', 'עוצמת הרמקול הפיזי במצלמה'],
@@ -51,6 +59,8 @@ const optionLabels: Partial<Record<string, string>> = {
   automatic: 'אוטומטי',
   low: 'נמוכה',
   medium: 'בינונית',
+  slowFlash: 'הבהוב איטי',
+  steady: 'אור קבוע',
   high: 'גבוהה',
 };
 
@@ -346,14 +356,28 @@ const detection = new Set([
   'detectSound',
   'aiFrame',
 ]);
+const patrol = new Set([
+  'cruiseActive',
+  'cruiseMinutes',
+  'warningActive',
+  'warningPattern',
+  'zoneActive',
+  'zoneOutline',
+  'petTracking',
+  'virtualFence',
+]);
 const sections = [
+  { heading: 'סיור, אזורים והתרעות', icon: 'event', matches: (field: Field) => patrol.has(field.key) },
   { heading: 'זיהוי ומעקב', icon: 'event', matches: (field: Field) => detection.has(field.key) },
   { heading: 'שמע', icon: 'volume', matches: (field: Field) => field.key === 'speakerMute' },
   {
     heading: 'תמונה ותצוגה',
     icon: 'camera',
     matches: (field: Field) =>
-      !detection.has(field.key) && field.key !== 'speakerVolume' && field.key !== 'speakerMute',
+      !patrol.has(field.key) &&
+      !detection.has(field.key) &&
+      field.key !== 'speakerVolume' &&
+      field.key !== 'speakerMute',
   },
 ];
 
@@ -430,6 +454,30 @@ function DeviceSettings({
           />
         )}
         <div id="camera-device-settings-fields" className="camera-device-settings-fields">
+          {observations.positions?.length || observations.patrolWindow ? (
+            <section aria-label="עמדות וסיור">
+              <h3>
+                <Icon name="camera" />
+                עמדות וסיור
+              </h3>
+              {observations.patrolWindow && (
+                <div className="setting-switch">
+                  <strong>שעות סיור שמורות</strong>
+                  <bdi dir="ltr">{observations.patrolWindow}</bdi>
+                </div>
+              )}
+              {observations.positions?.length ? (
+                <div className="camera-observation">
+                  <strong>עמדות שמורות במצלמה</strong>
+                  <div className="position-tags">
+                    {observations.positions.map((name, i) => (
+                      <bdi key={i}>{name}</bdi>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
           {sections.map(({ heading, icon, matches }) => {
             const items = fields.filter(matches);
             if (!items.length) return null;

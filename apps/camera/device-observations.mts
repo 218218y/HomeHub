@@ -31,6 +31,8 @@ export const isWholeDay = ({ start, end }: SurveillanceWindow) =>
   clockWithSeconds(start) === '00:00:00' && end.startsWith('23:59');
 
 export type CameraObservations = {
+  positions?: string[];
+  patrolWindow?: string;
   recordingMode?: RecordingMode;
   sdStatus?: (typeof cardStatuses)[number];
   localStorage?: boolean;
@@ -66,6 +68,14 @@ export function validCameraObservations(value: unknown): value is CameraObservat
   }
   return Object.entries(value).every(([key, item]) => {
     switch (key) {
+      case 'positions':
+        return (
+          Array.isArray(item) &&
+          item.length <= 64 &&
+          item.every(x => typeof x === 'string' && x.length > 0 && x.length <= 128)
+        );
+      case 'patrolWindow':
+        return typeof item === 'string' && item.split('–').length === 2 && item.split('–').every(x => clock.test(x));
       case 'recordingMode':
         return isRecordingMode(item);
       case 'sdStatus':

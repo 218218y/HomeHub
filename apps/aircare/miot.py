@@ -169,6 +169,8 @@ FIELDS = {
     "filterDoor": Property(9, 6, bool),
     "averageAqi": Property(11, 2, int, bounds=(0, 600)),
     "aqiState": Property(11, 3, int, bounds=(0, 5)),
+    "rebootCause": Property(9, 8, int, (0, 1, 2, 3)),
+    "busErrors": Property(9, 11, int, bounds=(0, 65535)),
     "purifyVolume": Property(11, 1, int, bounds=(0, 2147483600)),
 }
 

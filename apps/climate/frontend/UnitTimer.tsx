@@ -77,6 +77,10 @@ export function TimerDialog({
   return (
     <Modal title={`טיימר · ${device.name}`} close={close}>
       <div className="unit-timer">
+        <p>HomeHub שולח את פקודת הכיבוי. השאירו את המחשב פועל ומחובר למזגן עד הכיבוי.</p>
+        {device.state.timer_on || device.state.timer_off ? (
+          <p role="status">המזגן מדווח גם על טיימר פנימי. שינוי כאן אינו מבטל אותו.</p>
+        ) : null}
         {device.off_at !== null && left ? (
           <div className="unit-timer-now" role="status">
             <Timer size={24} aria-hidden="true" />

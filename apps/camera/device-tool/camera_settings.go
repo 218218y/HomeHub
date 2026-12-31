@@ -84,6 +84,14 @@ func cameraSettingOptions(model, name string) []cameraOption {
 		if model == "chuangmi.camera.061a03" {
 			return []cameraOption{{0, "off"}, {1, "on"}, {2, "automatic"}}
 		}
+	case "cruiseMinutes":
+		if model == "chuangmi.camera.061a03" {
+			return []cameraOption{{10, "minutes"}, {15, "minutes"}}
+		}
+	case "warningPattern":
+		if model == "mxiang.camera.moc006" {
+			return []cameraOption{{1, "slowFlash"}, {3, "steady"}}
+		}
 	case "powerFrequency":
 		if model == "mxiang.camera.moc006" {
 			return []cameraOption{{0, "50 Hz"}, {1, "60 Hz"}}
@@ -129,7 +137,26 @@ func (change *cameraSettingChange) values(model string) (any, any, bool) {
 	return expected, desired, known && valid
 }
 
+func inactiveGuard(name string) string {
+	switch name {
+	case "cruiseMinutes":
+		return "cruiseActive"
+	case "warningPattern":
+		return "warningActive"
+	case "zoneOutline":
+		return "zoneActive"
+	}
+	return ""
+}
 func writableCameraSetting(model, name string) bool {
+	switch name {
+	case "cruiseActive", "warningActive", "zoneActive", "petTracking", "virtualFence":
+		return false
+	case "detectSound":
+		if model == "mxiang.camera.c500os" {
+			return false
+		}
+	}
 	_, known := cameraSettings(model)[name]
 	// The C500 Dual reports 2.8, but the tested firmware did not apply
 	// changes. Its 2.6 WDR property was not reported during qualification.
@@ -142,7 +169,9 @@ func cameraSettingsResponse(model string, values map[string]any) cameraSettingsV
 	options := make(map[string][]cameraOption)
 	for name := range values {
 		if _, readable := values[name]; readable && writableCameraSetting(model, name) {
-			writable = append(writable, name)
+			if guard := inactiveGuard(name); guard == "" || values[guard] == false {
+				writable = append(writable, name)
+			}
 		}
 		if available := cameraSettingOptions(model, name); len(available) > 0 {
 			options[name] = available
@@ -184,6 +213,8 @@ func cameraSettings(model string) map[string]cloud.MiotProp {
 	case "mxiang.camera.moc006":
 		result["detectPeople"] = cloud.MiotProp{Siid: 8, Piid: 22}
 		result["detectMotion"] = cloud.MiotProp{Siid: 8, Piid: 23}
+		result["warningPattern"] = cloud.MiotProp{Siid: 18, Piid: 6}
+		result["warningActive"] = cloud.MiotProp{Siid: 2, Piid: 15}
 		result["powerFrequency"] = cloud.MiotProp{Siid: 2, Piid: 18}
 		result["humanTracking"] = cloud.MiotProp{Siid: 2, Piid: 9}
 		result["indicatorLight"] = cloud.MiotProp{Siid: 4, Piid: 1}
@@ -195,6 +226,11 @@ func cameraSettings(model string) map[string]cloud.MiotProp {
 		result["detectPeople"] = cloud.MiotProp{Siid: 8, Piid: 6}
 		result["detectMotion"] = cloud.MiotProp{Siid: 8, Piid: 7}
 		result["detectCrying"] = cloud.MiotProp{Siid: 8, Piid: 8}
+		result["zoneOutline"] = cloud.MiotProp{Siid: 8, Piid: 18}
+		result["zoneActive"] = cloud.MiotProp{Siid: 8, Piid: 22}
+		result["petTracking"] = cloud.MiotProp{Siid: 8, Piid: 21}
+		result["virtualFence"] = cloud.MiotProp{Siid: 17, Piid: 1}
+		result["detectSound"] = cloud.MiotProp{Siid: 8, Piid: 20}
 		result["dualHDR"] = cloud.MiotProp{Siid: 2, Piid: 13}
 		result["motionTracking"] = cloud.MiotProp{Siid: 2, Piid: 8}
 		result["humanTracking"] = cloud.MiotProp{Siid: 2, Piid: 9}
@@ -221,6 +257,8 @@ func cameraSettings(model string) map[string]cloud.MiotProp {
 	}
 	result["imageRollover"] = cloud.MiotProp{Siid: 2, Piid: rollover}
 	if model == "chuangmi.camera.061a03" {
+		result["cruiseMinutes"] = cloud.MiotProp{Siid: 11, Piid: 2}
+		result["cruiseActive"] = cloud.MiotProp{Siid: 11, Piid: 1}
 		result["hdrMode"] = cloud.MiotProp{Siid: 2, Piid: 13}
 	}
 	return result
@@ -297,7 +335,18 @@ func runCameraSettings(ctx context.Context, account powerProperties, did, model 
 	if change == nil {
 		// Some models restrict the number of properties in one MIoT request.
 		names := make([]string, 0, len(settings))
-		for name := range settings {
+		optional := make(map[string]cloud.MiotProp)
+		for name, property := range settings {
+			switch name {
+			case "cruiseActive", "cruiseMinutes", "warningActive", "warningPattern", "zoneActive", "zoneOutline", "virtualFence", "petTracking":
+				optional[name] = property
+				continue
+			case "detectSound":
+				if model == "mxiang.camera.c500os" {
+					optional[name] = property
+					continue
+				}
+			}
 			names = append(names, name)
 		}
 		sort.Strings(names)
@@ -315,6 +364,14 @@ func runCameraSettings(ctx context.Context, account powerProperties, did, model 
 				result[name] = value
 			}
 		}
+		// Keep the established settings available on partial firmware support.
+		if len(optional) > 0 {
+			if values, err := readCameraSettings(ctx, account, did, model, optional); err == nil {
+				for name, value := range values {
+					result[name] = value
+				}
+			}
+		}
 		return result, nil
 	}
 	property, ok := settings[change.Setting]
@@ -327,9 +384,13 @@ func runCameraSettings(ctx context.Context, account powerProperties, did, model 
 
 func writeVerifiedProperty(ctx context.Context, account powerProperties, did, model, setting string, property cloud.MiotProp, expected, desired any) (map[string]any, error) {
 	selected := map[string]cloud.MiotProp{setting: property}
+	guard := inactiveGuard(setting)
+	if guard != "" {
+		selected[guard] = cameraSettings(model)[guard]
+	}
 	before, err := readCameraSettings(ctx, account, did, model, selected)
 	value, known := before[setting]
-	if err != nil || !known || value != expected {
+	if err != nil || !known || value != expected || (guard != "" && before[guard] != false) {
 		return nil, errSettingUnknown
 	}
 	if value == desired {
@@ -361,7 +422,7 @@ func writeVerifiedProperty(ctx context.Context, account powerProperties, did, mo
 		case <-time.After(delay):
 		}
 		after, err := readCameraSettings(ctx, account, did, model, selected)
-		if observed, known := after[setting]; err == nil && known && observed == desired {
+		if observed, known := after[setting]; err == nil && known && observed == desired && (guard == "" || after[guard] == false) {
 			return after, nil
 		}
 	}

@@ -480,6 +480,8 @@ function MapLayersLegend({
   t: Props['t'];
 }) {
   const layers = [
+    [map.savedCarpet, 'mapSavedCarpet', 'saved-carpet'],
+    [map.ignoredCarpet, 'mapIgnoredCarpet', 'ignored-carpet'],
     [map.thresholds, 'mapThresholds', 'map-threshold'],
     [map.impassableThresholds, 'mapImpassableThresholds', 'map-impassable'],
     [map.ramps, 'mapRamps', 'map-ramp'],

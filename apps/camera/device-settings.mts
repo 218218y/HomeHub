@@ -30,12 +30,20 @@ const cameraSettingNames = new Set([
   'detectSound',
   'speakerMute',
   'dualHDR',
+  'cruiseActive',
+  'warningActive',
+  'zoneActive',
+  'virtualFence',
+  'zoneOutline',
+  'petTracking',
 ]);
 const numericCameraSettings = new Map([
   ['detectionSensitivity', [0, 1, 2, 3]],
   ['alarmInterval', Array.from({ length: 30 }, (_, index) => index + 1)],
   ['nightShot', [0, 1, 2]],
   ['imageRollover', [0, 180]],
+  ['cruiseMinutes', [10, 15]],
+  ['warningPattern', [1, 3]],
   ['hdrMode', [0, 1, 2]],
   ['powerFrequency', [0, 1]],
 ]);
@@ -49,12 +57,20 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 // A change names the setting, the value the page saw, and the new value.
+const observationOnly = new Set(['cruiseActive', 'warningActive', 'zoneActive', 'virtualFence', 'petTracking']);
+const inactiveRequired = new Map([
+  ['cruiseMinutes', 'cruiseActive'],
+  ['warningPattern', 'warningActive'],
+  ['zoneOutline', 'zoneActive'],
+]);
+
 export function validSettingChange(request: Record<string, unknown> | null | undefined): request is {
   setting: string;
   expected: unknown;
 } {
   if (!request || Object.keys(request).length !== 3) return false;
   const { setting, expected } = request as { setting: string; expected: unknown };
+  if (observationOnly.has(setting)) return false;
   if (setting === 'surveillanceWindow') {
     const { value } = request;
     return (
@@ -72,6 +88,9 @@ export function validSettingChange(request: Record<string, unknown> | null | und
 function validOptionLabel(key: string, value: unknown, label: unknown): boolean {
   if (typeof label !== 'string') return false;
   switch (key) {
+    case 'warningPattern':
+      return label === (value === 1 ? 'slowFlash' : 'steady');
+    case 'cruiseMinutes':
     case 'alarmInterval':
       return label === 'minutes';
     case 'detectionSensitivity':
@@ -109,7 +128,11 @@ export function validSettingsReply(result: Record<string, unknown> | null | unde
     (observations === undefined || validCameraObservations(observations)) &&
     Object.entries(values).every(([key, value]) => validSettingValue(key, value)) &&
     Object.keys(values).every(key => !numericCameraSettings.has(key) || options?.[key]) &&
-    writable.every((key: unknown) => typeof key === 'string' && Object.hasOwn(values, key)) &&
+    writable.every((key: unknown) => {
+      if (typeof key !== 'string' || !Object.hasOwn(values, key) || observationOnly.has(key)) return false;
+      const required = inactiveRequired.get(key);
+      return !required || values[required] === false;
+    }) &&
     Object.entries(options ?? {}).every(
       ([key, choices]) =>
         numericCameraSettings.has(key) && Object.hasOwn(values, key) && validOptions(key, choices, values[key]),

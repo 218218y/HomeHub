@@ -120,6 +120,7 @@ function Estimate({ data: { series, interval, until } }: { data: Report }) {
           </strong>
         </div>
       </div>
+      <Tariff kwh={total} />
       <p>
         נמדדו {duration(seconds)} מתוך התקופה · {coverage < 1 ? 'פחות מ־1' : Math.floor(coverage)}% כיסוי
       </p>
@@ -163,5 +164,56 @@ function Estimate({ data: { series, interval, until } }: { data: Report }) {
         </table>
       </details>
     </>
+  );
+}
+
+function Tariff({ kwh }: { kwh: number }) {
+  const key = 'homehub.switcher.tariff.ils';
+  const [text, setText] = useState(() => {
+    try {
+      return localStorage.getItem(key) ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const rate = Number(text.replace(',', '.'));
+  const valid = /^[0-9]{1,3}([.,][0-9]{1,6})?$/.test(text) && rate > 0;
+  useEffect(() => {
+    try {
+      if (valid) localStorage.setItem(key, text);
+      else if (!text) localStorage.removeItem(key);
+    } catch {
+      /* Storage may be unavailable. */
+    }
+  }, [valid, text]);
+  return (
+    <div className="energy-cost">
+      <label>
+        תעריף לקוט״ש (₪)
+        <input
+          dir="ltr"
+          inputMode="decimal"
+          value={text}
+          placeholder="לפי החשבון"
+          maxLength={10}
+          aria-invalid={!!text && !valid}
+          onChange={e => setText(e.target.value.trim())}
+        />
+      </label>
+      <output>
+        {valid ? (
+          <>
+            עלות משוערת לזמן שנמדד{' '}
+            <strong>
+              <bdi>{(rate * kwh).toLocaleString('he-IL', { style: 'currency', currency: 'ILS' })}</bdi>
+            </strong>
+          </>
+        ) : text ? (
+          'הזינו מחיר חיובי בשקלים'
+        ) : (
+          'הזינו תעריף כדי לאמוד את העלות'
+        )}
+      </output>
+    </div>
   );
 }

@@ -156,3 +156,37 @@ func TestCameraSettingsUseModelSpecificImageAndIndicatorProperties(t *testing.T)
 		t.Fatalf("unexpected power-frequency choices: %+v", frequencies)
 	}
 }
+
+func TestGuardedControls(t *testing.T) {
+	for _, c := range []struct {
+		model, name string
+		value       any
+	}{{"mxiang.camera.c500os", "zoneOutline", false}, {"chuangmi.camera.061a03", "cruiseMinutes", 10}, {"mxiang.camera.moc006", "warningPattern", 1}} {
+		g := inactiveGuard(c.name)
+		if g == "" || writableCameraSetting(c.model, g) {
+			t.Fatal(c.name)
+		}
+		for _, state := range []any{nil, true, false} {
+			values := map[string]any{c.name: c.value}
+			if state != nil {
+				values[g] = state
+			}
+			if (len(cameraSettingsResponse(c.model, values).Writable) > 0) != (state == false) {
+				t.Fatal(c.name, state)
+			}
+		}
+	}
+	if writableCameraSetting("mxiang.camera.c500os", "detectSound") {
+		t.Fatal("unqualified write")
+	}
+}
+func TestPresetLabels(t *testing.T) {
+	raw, _ := json.Marshal(`[{"idx":1,"name":"QQ=="},{"idx":2,"n":"Qg=="}]`)
+	if fmt.Sprint(positionNames(raw)) != "[A B]" {
+		t.Fatal("position names")
+	}
+	raw, _ = json.Marshal(`[{"idx":1,"name":"QQ=="},{"idx":1,"n":"Qg=="}]`)
+	if positionNames(raw) != nil {
+		t.Fatal("duplicate index")
+	}
+}

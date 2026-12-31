@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/cloud"
 )
@@ -139,7 +143,56 @@ func cameraObservations(ctx context.Context, account powerProperties, did, model
 			result["surveillanceEnd"] = end
 		}
 	}
+	if model == "mxiang.camera.c301" || model == "mxiang.camera.c500os" || model == "chuangmi.camera.061a03" {
+		props := map[string]cloud.MiotProp{"positions": {Siid: 10, Piid: 1}}
+		if model == "chuangmi.camera.061a03" {
+			props["start"] = cloud.MiotProp{Siid: 11, Piid: 3}
+			props["end"] = cloud.MiotProp{Siid: 11, Piid: 4}
+		}
+		if found, err := readCameraProperties(ctx, account, did, props); err == nil {
+			if names := positionNames(found["positions"]); len(names) > 0 {
+				result["positions"] = names
+			}
+			start, ok := observationTime(found["start"])
+			end, valid := observationTime(found["end"])
+			if ok && valid {
+				result["patrolWindow"] = start + "–" + end
+			}
+		}
+	}
 	return result
+}
+
+// Expose labels only. Coordinates and vendor indices are not navigation authority.
+func positionNames(raw json.RawMessage) []string {
+	var payload string
+	var points []struct {
+		Idx  int
+		Name string
+		N    string
+	}
+	if len(raw) > 32768 || json.Unmarshal(raw, &payload) != nil || json.Unmarshal([]byte(payload), &points) != nil || len(points) > 64 {
+		return nil
+	}
+	var names []string
+	seen := map[int]bool{}
+	for _, p := range points {
+		if p.Idx < 1 || p.Idx > 64 || seen[p.Idx] {
+			return nil
+		}
+		seen[p.Idx] = true
+		label := p.Name
+		if label == "" {
+			label = p.N
+		}
+		data, err := base64.StdEncoding.DecodeString(label)
+		name := strings.TrimSpace(string(data))
+		if err != nil || !utf8.Valid(data) || name == "" || len(data) > 128 || strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
+			continue
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 func storageReport(model string, found map[string]json.RawMessage) map[string]any {

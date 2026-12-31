@@ -698,6 +698,8 @@ export const en: Record<keyof typeof he, string> = {
   lifetimeJobs: 'Cleaning runs',
   lifetimeArea: 'Total area',
   lifetimeTime: 'Total cleaning time',
+  mapSavedCarpet: 'Saved carpets',
+  mapIgnoredCarpet: 'Ignore carpet detection',
   mapThresholds: 'Thresholds',
   mapImpassableThresholds: 'Impassable thresholds',
   mapRamps: 'Ramps',

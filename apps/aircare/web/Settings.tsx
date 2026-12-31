@@ -21,6 +21,13 @@ function Maintenance({ panel }: { panel: Panel }) {
   const { fault, filterHours, motorRpm, targetRpm } = values;
   const data = [
     ['אבחון עצמי', num(fault) ? (faultLabels[fault] ?? `קוד ${fault}`) : undefined],
+    [
+      'אתחול אחרון',
+      num(values.rebootCause)
+        ? ['חיבור לחשמל', 'אתחול משתמש', 'עדכון תוכנה', 'מנגנון התאוששות'][values.rebootCause]
+        : undefined,
+    ],
+    ['שגיאות תקשורת פנימית (מצטבר)', num(values.busErrors) ? values.busErrors.toLocaleString('he-IL') : undefined],
     ['שימוש במסנן', num(filterHours) ? `${filterHours.toLocaleString('he-IL')} שעות` : undefined],
     ['מהירות נמדדת', num(motorRpm) ? `${motorRpm.toLocaleString('he-IL')} סל״ד` : undefined],
     ['מהירות יעד', num(targetRpm) ? `${targetRpm.toLocaleString('he-IL')} סל״ד` : undefined],

@@ -1,5 +1,7 @@
 """The HTTP interface, one function for each subject."""
 
+from typing import Literal
+
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import Field
@@ -18,6 +20,25 @@ from services import Services
 
 class ProfileName(Model):
     name: Title
+
+
+class LightFlow(Model):
+    channel: Literal["main", "ambient"]
+    effect: Literal["sunrise", "sunset", "stop"]
+    minutes: Literal[1, 5, 15, 30]
+
+
+def flow_parameters(body: LightFlow, brightness: int) -> list[int | str]:
+    if body.effect == "stop":
+        return []
+    rising = body.effect == "sunrise"
+    steps = body.minutes
+    start, end = (1, 100) if rising else (brightness, 1)
+    colors = [round(2700 + 1800 * (i / steps if rising else 1 - i / steps)) for i in range(steps + 1)]
+    frames = [
+        f"{60000 if i else 100},2,{color},{round(start + (end - start) * i / steps)}" for i, color in enumerate(colors)
+    ]
+    return [len(frames), 1 if rising else 2, ",".join(frames)]
 
 
 class NativeTimer(Model):
@@ -86,6 +107,39 @@ def register_device_routes(app: FastAPI, api: str, services: Services) -> None:
 
 
 def register_native_routes(app: FastAPI, api: str, services: Services) -> None:
+    @app.post(api + "/devices/{id}/flow")
+    async def light_flow(id: str, body: LightFlow):
+        ctl = services.controller
+        prefix = "bg_" if body.channel == "ambient" else ""
+        starting = body.effect != "stop"
+        method = prefix + ("start_cf" if starting else "stop_cf")
+        async with ctl.gate:
+            device = services.device(id)
+            if not {method, prefix + "stop_cf", "get_prop"}.issubset(device["commands"]):
+                raise HTTPException(409, "הרצף אינו נתמך בערוץ הזה")
+            try:
+                await ctl.connect()
+                ctl.budget(writes=1, reads=2)
+                await ctl.rate()
+                before = await ctl.transport.read(ctl.bulb)
+                if before.get(prefix + "flowing") != ("0" if starting else "1"):
+                    raise HTTPException(409, "מצב הרצף השתנה או אינו ידוע")
+                power = before.get("bg_power") if prefix else before.get("main_power", before.get("power"))
+                if starting and (power != "on" or (not prefix and before.get("active_mode") == "1")):
+                    raise HTTPException(409, "הדליקו את הערוץ במצב רגיל לפני הפעלת רצף")
+                raw = str(before.get(prefix + "bright"))
+                level = (int(raw) if raw.isdecimal() else 0) if starting else 1
+                if not 1 <= level <= 100:
+                    raise HTTPException(409, "עוצמת התאורה אינה ידועה")
+                ctl.override(id)
+                await ctl.send(method, flow_parameters(body, level))
+                await ctl.rate()
+                after = await ctl.transport.read(ctl.bulb)
+                status = "verified" if after.get(prefix + "flowing") == ("1" if starting else "0") else "unverified"
+            except (RateLimit, *lan.ERRORS):
+                status = "unverified"
+            return {"status": status, "outcome": command_outcome(status)}
+
     @app.get(api + "/devices/{id}/timer")
     async def get_timer(id: str):
         return await native_timer(services, id)

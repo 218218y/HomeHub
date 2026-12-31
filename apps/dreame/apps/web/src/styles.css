@@ -1284,3 +1284,22 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
   color: var(--muted);
   font-size: var(--text-sm);
 }
+
+rect:is(.saved-carpet, .ignored-carpet) {
+  pointer-events: none;
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.5;
+  fill: none;
+  stroke: #16695c;
+}
+rect.ignored-carpet {
+  stroke: #985719;
+  stroke-dasharray: 5 3;
+  fill: #e5942414;
+}
+.map-layers-legend .saved-carpet {
+  border: 2px solid #16695c;
+}
+.map-layers-legend .ignored-carpet {
+  border: 2px dashed #985719;
+}

@@ -92,6 +92,12 @@ export const BaseMap = memo(function BaseMap({
         {map.carpet.map(([x, y, x1, y1], i) => (
           <rect key={i} x={x} y={y} width={x1 - x} height={y1 - y} className="carpet" />
         ))}
+        {map.savedCarpet?.map(([x, y, x1, y1], i) => (
+          <rect key={i} x={x} y={y} width={x1 - x} height={y1 - y} className="saved-carpet" />
+        ))}
+        {map.ignoredCarpet?.map(([x, y, x1, y1], i) => (
+          <rect key={i} x={x} y={y} width={x1 - x} height={y1 - y} className="ignored-carpet" />
+        ))}
         {map.noGo.map(([x, y, x1, y1], i) => (
           <rect key={i} x={x} y={y} width={x1 - x} height={y1 - y} className="no-go" />
         ))}

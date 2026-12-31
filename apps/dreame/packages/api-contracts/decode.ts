@@ -333,6 +333,8 @@ const mapFields = {
   contentBounds: optional(tuple4),
   gridSize: optional(checked(number, n => n > 0)),
   shapes: list(shape({ id: integer, d: string })),
+  savedCarpet: optional(list(tuple4)),
+  ignoredCarpet: optional(list(tuple4)),
   carpet: list(tuple4),
   noGo: list(tuple4),
   noMop: optional(list(tuple4)),

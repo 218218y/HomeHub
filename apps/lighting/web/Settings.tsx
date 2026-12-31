@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { HomeShortcutSettings } from '../../../shared/ui/react/HomeShortcuts.tsx';
 import { downloadJson, jsonObject } from '../../../shared/ui/react/device-client.ts';
 import { Section } from '../../../shared/ui/react/device-screens.tsx';
@@ -42,6 +43,7 @@ export function Settings(props: Props) {
           )}
           <PowerOnDefault {...props} ask={ask} />
         </Section>
+        {data?.device && <Flows key={data.device.id} {...props} id={data.device.id} commands={data.device.commands} />}
         <Backup {...props} ask={ask} />
         <Section title="האפליקציה המקורית">
           <p>אפשר להפעיל פרופיל באפליקציה המקורית ולשמור את המצב כאן. תזמונים מקוריים מנוהלים באפליקציה שבה נוצרו.</p>
@@ -178,6 +180,45 @@ function Backup({ data, viewOnly, editDisabled, operation, ask }: Props & { ask:
           דוח אבחון
         </button>
       </div>
+    </Section>
+  );
+}
+
+function Flows({ commands, id, viewOnly, operation, liveUnavailable }: Props & { id: string; commands: string[] }) {
+  const [minutes, setMinutes] = useState(5);
+  const channels = ['main', 'ambient'].filter(c =>
+    ['start_cf', 'stop_cf'].every(m => commands.includes((c === 'main' ? '' : 'bg_') + m)),
+  );
+  if (!channels.length || !commands.includes('get_prop')) return null;
+  function send(channel: string, effect: string) {
+    void operation.perform(
+      () => api('/devices/' + id + '/flow', result, 'POST', { minutes, channel, effect }),
+      r =>
+        r.status === 'verified' ? (effect === 'stop' ? 'הרצף נעצר' : 'הרצף התחיל במנורה') : 'מצב הרצף לא אומת במנורה',
+      r => r.status !== 'verified',
+    );
+  }
+  return (
+    <Section title="זריחה ושקיעה">
+      <p>בחרו ערוץ דולק. זריחה מתחילה בעוצמה נמוכה ומגיעה למלוא העוצמה. שקיעה מעמעמת ומכבה את הערוץ.</p>
+      <label>
+        משך המעבר
+        <select value={minutes} onChange={e => setMinutes(Number(e.target.value))}>
+          {[1, 5, 15, 30].map(m => (
+            <option key={m} value={m}>
+              {m === 1 ? 'דקה' : m + ' דקות'}
+            </option>
+          ))}
+        </select>
+      </label>
+      {channels.map(c => (
+        <fieldset key={c} className="flow-channel" disabled={viewOnly || operation.busy || liveUnavailable}>
+          <legend>{c === 'main' ? 'תאורה ראשית' : 'הילה'}</legend>
+          <button onClick={() => send(c, 'sunrise')}>זריחה</button>
+          <button onClick={() => send(c, 'sunset')}>שקיעה</button>
+          <button onClick={() => send(c, 'stop')}>עצירת רצף</button>
+        </fieldset>
+      ))}
     </Section>
   );
 }

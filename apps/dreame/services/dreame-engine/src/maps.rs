@@ -614,6 +614,12 @@ fn overlay_revision(map: &Map) -> String {
             }
         }
     }
+    if !map.ignored_carpet.is_empty() {
+        "ignoredCarpet".hash(&mut hash);
+        for rect in &map.ignored_carpet {
+            rect.to_quad().hash(&mut hash);
+        }
+    }
     if !map.restrictions.ramps.is_empty() {
         "ramps".hash(&mut hash);
         for ramp in &map.restrictions.ramps {

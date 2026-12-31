@@ -656,6 +656,8 @@ export const he = {
   lifetimeJobs: 'משימות ניקיון',
   lifetimeArea: 'שטח מצטבר',
   lifetimeTime: 'זמן ניקיון כולל',
+  mapSavedCarpet: 'שטיחים שמורים',
+  mapIgnoredCarpet: 'התעלמות מזיהוי שטיח',
   mapThresholds: 'ספים למעבר',
   mapImpassableThresholds: 'ספים ללא מעבר',
   mapRamps: 'רמפות',

@@ -235,3 +235,18 @@ button.swatch[aria-pressed="true"] { border-color: var(--surface); background: v
   .profile-grid { grid-template-columns: minmax(0, 1fr); }
   .swatches { grid-template-columns: repeat(4, 36px); justify-content: space-between; }
 }
+
+.flow-channel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  border: 0;
+  padding: 0.5rem 0;
+}
+.flow-channel legend {
+  font-weight: 600;
+}
+.flow-channel button {
+  flex: 1 1 auto;
+  border-radius: 1rem;
+}

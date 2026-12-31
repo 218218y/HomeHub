@@ -62,6 +62,8 @@ export type MapData = {
   contentBounds?: Bounds;
   gridSize?: number;
   shapes: { id: number; d: string }[];
+  savedCarpet?: Bounds[];
+  ignoredCarpet?: Bounds[];
   carpet: Bounds[];
   noGo: Bounds[];
   noMop?: Bounds[];
