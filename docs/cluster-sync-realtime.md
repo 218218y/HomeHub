@@ -90,6 +90,11 @@ several devices, a condition, a camera, a robot, or something that a device repo
 - Only when a rule is about to act does each computer that reaches the devices ask
   `homehub_rules_claim`, and one gets the permit. The outcome is written once. An occurrence therefore costs one
   request from each computer and one more from the computer that acted, however many devices the rule has.
+- One rule tells up to 24 devices, each in its own way. The page offers every setting that one of the chosen devices
+  has, marks those that only some of them have, and writes to each device only what it has. Cameras are asked two at a
+  time, because their application refuses more than that at once.
+- Around Shabbat and holidays a device that was told nothing, because it did not answer, is tried again every minute
+  until the end of the window. The outcome is written after the last attempt.
 - An occurrence whose devices nobody reached within 90 seconds (19 minutes for a rule of Shabbat and
   holidays) is written in the log as such and is not carried out later. A step whose answer was lost is not sent again.
 - A rule that waits for a device acts when the state begins, not on how things stood when the watching began, and

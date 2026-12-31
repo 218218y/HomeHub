@@ -59,6 +59,10 @@ const patience = 30_000;
 const windowOf = ({ when }: HomeRule) => (when.kind === 'rest' ? 20 * 60_000 : 150_000);
 /** This long before the end of the window it is told that nobody reached the devices. */
 const farewell = 60_000;
+/** What did not answer around Shabbat and holidays is tried again this often, until the end of the window. */
+const again = 60_000;
+/** The application of the cameras asks no more than two of them at a time, and refuses the others. */
+const cameraLanes = 2;
 /** How often the devices of the rules that watch are read, always from the memory of the application. */
 const watchEvery = 10_000;
 /** Readings that are further apart than this do not tell what happened between them. */
@@ -68,6 +72,22 @@ const rest = 600_000;
 
 type Watch = { revision: number; seen: number; armed: boolean; since?: number; acted: number };
 type Occurrence = { rule: Rule; at: number; permit: string };
+
+/** Works on every step, side by side, and gives the answers in the order of the steps. */
+async function together(steps: readonly Step[], work: (step: Step) => Promise<string>): Promise<string[]> {
+  const answers: string[] = [];
+  const one = async (index: number) => {
+    answers[index] = await work(steps[index]!);
+  };
+  const cameras: number[] = [];
+  const others: number[] = [];
+  for (const [index, { app }] of steps.entries()) (app === 'camera' ? cameras : others).push(index);
+  const lane = async () => {
+    for (let next = cameras.shift(); next !== undefined; next = cameras.shift()) await one(next);
+  };
+  await Promise.all([...others.map(one), ...Array.from({ length: cameraLanes }, lane)]);
+  return answers;
+}
 
 export class HomeRules {
   readonly #services: RuleServices;
@@ -211,10 +231,10 @@ export class HomeRules {
     const { only, do: steps } = rule.value;
     const allowed = await this.#allowed(only, this.#now());
     if (allowed === false) return 'skipped';
+    const { devices } = this.#services;
+    const checks = allowed ? await together(steps, step => devices.step(step, 'check').catch(() => 'unreachable')) : [];
     const waited = this.#now() - at - turn * this.#services.rank();
     if (allowed) {
-      const { devices } = this.#services;
-      const checks = await Promise.all(steps.map(step => devices.step(step, 'check').catch(() => 'unreachable')));
       const reached = checks.filter(check => check === 'verified').length;
       if (reached === steps.length || (reached && waited > patience)) return 'running';
     }
@@ -240,7 +260,7 @@ export class HomeRules {
       if ((verdict as Verdict) === 'early') return;
       settle();
       if (verdict === 'granted' && state === 'running')
-        await this.#finish(api, permit, await this.perform(rule.value.do));
+        await this.#finish(api, permit, await this.#carryOut(rule.value, at));
     } catch (error) {
       // The same permit is shown again, so an answer that was lost gives the occurrence to this computer after all.
       if (this.#now() - at > windowOf(rule.value)) {
@@ -252,14 +272,26 @@ export class HomeRules {
     }
   }
 
-  /** Every step once, side by side. No two steps of a rule name the same device. */
+  /** Every step once. No two steps of a rule name the same device. */
   perform(steps: readonly Step[]): Promise<string[]> {
-    return Promise.all(
-      steps.map(async step => {
-        const outcome = await this.#services.devices.step(step, 'do').catch(() => 'unconfirmed');
-        return outcomes.includes(outcome) ? outcome : 'unconfirmed';
-      }),
-    );
+    return together(steps, async step => {
+      const outcome = await this.#services.devices.step(step, 'do').catch(() => 'unconfirmed');
+      return outcomes.includes(outcome) ? outcome : 'unconfirmed';
+    });
+  }
+
+  /** Around Shabbat and holidays a device that was told nothing yet, because it did not answer, is tried again. */
+  async #carryOut(value: HomeRule, at: number): Promise<string[]> {
+    const { do: steps, when } = value;
+    const results = await this.perform(steps);
+    const last = at + windowOf(value) - farewell;
+    while (when.kind === 'rest' && results.includes('unreachable') && this.#now() + again < last) {
+      await new Promise(resolve => setTimeout(resolve, again).unref());
+      const missed = [...steps.keys()].filter(index => results[index] === 'unreachable');
+      const answers = await this.perform(missed.map(index => steps[index]!));
+      for (const [place, index] of missed.entries()) results[index] = answers[place]!;
+    }
+    return results;
   }
 
   async #finish(api: Api, permit: string, results: string[]) {

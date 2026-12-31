@@ -69,6 +69,63 @@ test('The schedules of the home are read, written and removed from one screen', 
     assert.deepEqual(body.value.do[0].set, { humanTracking: false });
   });
 
+  await t.test('several cameras are told in one schedule what each of them has', async t => {
+    const { editor, save, card, written } = await open(t, {}, '#schedules?camera=' + cameras[0]);
+    const people = editor.getByLabel('זיהוי אנשים');
+    await people.selectOption({ label: 'כבוי' });
+    // Nothing disappears with a camera that has less, and the mark names it.
+    await editor.getByRole('button', { name: 'חדר ילדים' }).click();
+    await editor.locator('.plan-partly summary').first().waitFor();
+    assert.equal(await people.inputValue(), 'false');
+    await editor.locator('.plan-field', { hasText: 'זיהוי אנשים' }).locator('.plan-partly summary').click();
+    const marked = await editor.locator('.plan-partly[open] small').textContent();
+    assert.equal(marked, 'ישתנה רק ב: חצר. ההגדרה אינה קיימת ב: חדר ילדים.');
+    await editor.getByLabel('שם').fill('מצלמות יחד');
+    await save();
+    await editor.getByText('לא נבחר מה לבצע ב: חדר ילדים').waitFor();
+    assert.equal(written.length, 0);
+    // Each camera may be told something of its own.
+    await editor.getByLabel('ההגדרות שלמטה הן עבור').selectOption(cameras[2]);
+    assert.equal(await people.count(), 0);
+    await editor.getByLabel('ראיית לילה').selectOption({ label: 'כבויה' });
+    await editor.getByLabel('ההגדרות שלמטה הן עבור').selectOption('');
+    assert.equal(await editor.getByLabel('ראיית לילה').inputValue(), 'mixed');
+    await editor.locator('.plan-each').getByText('ראיית לילה כבויה').waitFor();
+    await save();
+    await card('מצלמות יחד').waitFor();
+    assert.deepEqual(
+      written[0].body.value.do.map(({ device, set }) => [device, set]),
+      [
+        [cameras[0], { detectPeople: false }],
+        [cameras[2], { nightShot: 'off' }],
+      ],
+    );
+    await card('מצלמות יחד').getByRole('button', { name: 'עריכה' }).click();
+    await editor.locator('.plan-each li').nth(1).waitFor();
+    assert.equal(await editor.locator('.plan-action').count(), 1);
+  });
+
+  await t.test('a camera that does not answer is asked again, and then told the same as the others', async t => {
+    let away = true;
+    const silent = key => away && key === cameras[2];
+    const { editor, save, card, written } = await open(t, { silent }, '#schedules?camera=' + cameras[0]);
+    await editor.getByLabel('ראיית לילה').selectOption('off');
+    await editor.getByRole('button', { name: 'חדר ילדים' }).click();
+    await editor.getByText('לא התקבלה תשובה מ: חדר ילדים').waitFor();
+    await save();
+    await editor.locator('footer [data-problem]').waitFor();
+    away = false;
+    await editor.getByRole('button', { name: 'לנסות שוב' }).click();
+    await editor.locator('.plan-each').waitFor({ state: 'detached' });
+    await editor.getByLabel('שם').fill('שתי מצלמות');
+    await save();
+    await card('שתי מצלמות').waitFor();
+    assert.deepEqual(
+      written.map(({ body }) => body.value.do.map(({ set }) => set)),
+      [[{ nightShot: 'off' }, { nightShot: 'off' }]],
+    );
+  });
+
   await t.test('what is told before Shabbat and holidays is prepared for the time after them too', async t => {
     const { editor, save, card, written } = await open(t, {}, '#schedules?camera=' + cameras[0]);
     await editor.getByLabel('מעקב אחר אנשים').selectOption({ index: 2 });

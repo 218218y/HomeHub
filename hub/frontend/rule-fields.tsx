@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { WholeNumberInput } from '../../shared/ui/react/WholeNumberInput.tsx';
 import {
@@ -11,7 +11,7 @@ import {
   type RuleApp,
   type Value,
 } from '../../shared/contracts/home-rules.mts';
-import { tidy, type Action, type PartialReading } from './rule-draft.ts';
+import { alike, joined, tidy, told, type Action, type Offer, type PartialReading, type Target } from './rule-draft.ts';
 import {
   appIcons,
   appNames,
@@ -21,6 +21,7 @@ import {
   settingHint,
   settingLabel,
   settingUnit,
+  stepWords,
   valueLabel,
 } from './rule-words.ts';
 import { readCamera, type CameraField, type RuleDevice } from './rules-client.ts';
@@ -164,89 +165,138 @@ export function ReadingFields({
   );
 }
 
-type Offer = { fields: string[]; choices: Partial<Record<string, readonly Value[]>>; state?: 'reading' | 'silent' };
-/** What all the chosen devices can do. A camera tells it only when it is asked. */
-function useOffer({ app, devices: chosen }: Action, devices: Devices): Offer {
-  const cameras = app === 'camera' ? chosen.join() : '';
-  const [asked, setAsked] = useState<{ cameras: string; answers: (CameraField[] | null)[] | null }>();
+type Answers = Record<string, CameraField[] | 'silent'>;
+/** What each chosen camera lets a rule set. A camera tells it only when it is asked, two of them at a time. */
+function useCameraAnswers(cameras: readonly string[]) {
+  const [answers, setAnswers] = useState<Answers>({});
+  const mounted = useRef<{ signal: AbortSignal; asking: Set<string> }>(undefined);
   useEffect(() => {
-    if (!cameras) return;
     const controller = new AbortController();
-    void Promise.all(cameras.split(',').map(key => readCamera(key, controller.signal))).then(
-      answers => setAsked({ cameras, answers }),
-      () => !controller.signal.aborted && setAsked({ cameras, answers: null }),
-    );
+    mounted.current = { signal: controller.signal, asking: new Set() };
     return () => controller.abort();
-  }, [cameras]);
-  const rows = chosen.map(id => devices[app]?.find(device => device.id === id));
-  const shared = Object.keys(settable[app]).filter(field => rows.every(row => !row || row.can.includes(field)));
-  if (app !== 'camera' || !chosen.length) return { fields: shared, choices: {} };
-  const power = shared.filter(field => field === 'power');
-  if (asked?.cameras !== cameras) return { fields: power, choices: {}, state: 'reading' };
-  if (!asked.answers) return { fields: power, choices: {}, state: 'silent' };
-  const answers = asked.answers.map(answer => answer ?? []);
-  const fields = shared.filter(
-    field => field === 'power' || answers.every(answer => answer.some(row => row.field === field)),
-  );
-  const choices = Object.fromEntries(
-    fields.map(field => {
-      const lists = answers.map(answer => answer.find(row => row.field === field)?.choices ?? []);
-      return [field, (lists[0] ?? []).filter(value => lists.every(list => list.includes(value)))];
-    }),
-  );
-  return { fields, choices };
+  }, []);
+  const next = cameras
+    .filter(key => !answers[key])
+    .slice(0, 2)
+    .join();
+  useEffect(() => {
+    const { signal, asking } = mounted.current!;
+    for (const key of next ? next.split(',') : []) {
+      if (asking.has(key)) continue;
+      asking.add(key);
+      void readCamera(key, signal)
+        .then(
+          fields => fields ?? [],
+          () => 'silent' as const,
+        )
+        .then(answer => {
+          asking.delete(key);
+          if (!signal.aborted) setAnswers(old => ({ ...old, [key]: answer }));
+        });
+    }
+  }, [next]);
+  /** Asks those that did not answer once more. */
+  const again = () =>
+    setAnswers(old => Object.fromEntries(Object.entries(old).filter(([, answer]) => answer !== 'silent')));
+  return { answers, again };
 }
 
-/** One setting. Without a value it is left as it is. */
+type State = 'reading' | 'silent' | undefined;
+/** What one device can be told. One that does not tell keeps what it was told before. */
+function offerOf(app: RuleApp, { device, set }: Target, devices: Devices, answers: Answers): Offer & { state: State } {
+  const row = devices[app]?.find(({ id }) => id === device);
+  const kept = Object.keys(set);
+  if (!row) return { can: kept, choices: {}, state: undefined };
+  if (app !== 'camera') return { can: row.can, choices: {}, state: undefined };
+  const answer = answers[device];
+  const power = row.can.filter(field => field === 'power');
+  if (!answer || answer === 'silent') return { can: [...power, ...kept], choices: {}, state: answer ?? 'reading' };
+  const fields = answer.filter(({ field }) => field !== 'power' && row.can.includes(field));
+  return {
+    can: [...power, ...fields.map(({ field }) => field)],
+    choices: Object.fromEntries(fields.map(({ field, choices }) => [field, choices])),
+    state: undefined,
+  };
+}
+
+/** One setting, for all the devices that it is shown for. */
+type Setting = {
+  field: string;
+  /** Undefined where nothing is told, and where the devices are told different things. */
+  value: Value | undefined;
+  mixed: boolean;
+  /** The values that all of them take, or nothing where any value will do. */
+  choices: readonly Value[] | undefined;
+  has: string[];
+  lacks: string[];
+};
+/** Tells that only some of the devices have the setting, and which. */
+function Partly({ has, lacks }: Pick<Setting, 'has' | 'lacks'>) {
+  if (!lacks.length) return null;
+  const note = `ישתנה רק ב: ${has.join(', ')}. ההגדרה אינה קיימת ב: ${lacks.join(', ')}.`;
+  return (
+    <details className="plan-partly">
+      <summary title={note} aria-label={`קיים רק בחלק מהמכשירים, ${has.length} מתוך ${has.length + lacks.length}`}>
+        <Icon name="info" />
+        {has.length}/{has.length + lacks.length}
+      </summary>
+      <small>{note}</small>
+    </details>
+  );
+}
+
+/** Without a value the setting is left as it is. */
 function SettingField({
   app,
-  field,
-  value,
-  choices,
+  setting,
   change,
 }: {
   app: RuleApp;
-  field: string;
-  value: Value | undefined;
-  choices: readonly Value[] | undefined;
+  setting: Setting;
   change: (value: Value | undefined) => void;
 }) {
+  const { field, value, mixed, choices } = setting;
   const kind = settable[app][field]!;
   const label = settingLabel(app, field);
   const values = kind.kind === 'flag' ? [true, false] : kind.kind === 'choice' ? kind.values : (choices ?? []);
-  const offered = kind.kind === 'choice' && choices?.length ? values.filter(value => choices.includes(value)) : values;
-  if (offered.length)
-    return (
+  const offered = kind.kind === 'choice' && choices ? values.filter(value => choices.includes(value)) : values;
+  const typed = kind.kind === 'number' && !choices;
+  return (
+    <div className="plan-field">
       <label title={settingHint(app, field)}>
         {label}
-        <select
-          value={value === undefined ? '' : String(value)}
-          onChange={event => change(offered.find(option => String(option) === event.target.value))}
-        >
-          <option value="">ללא שינוי</option>
-          {offered.map(option => (
-            <option key={String(option)} value={String(option)}>
-              {valueLabel(app, field, option)}
-            </option>
-          ))}
-        </select>
+        {typed && settingUnit(app, field) && ` (${settingUnit(app, field).trim()})`}
+        {typed ? (
+          <input
+            type="number"
+            inputMode="numeric"
+            min={kind.min}
+            max={kind.max}
+            placeholder={mixed ? 'ערכים שונים' : 'ללא שינוי'}
+            value={typeof value === 'number' ? value : ''}
+            onChange={event => change(event.target.value === '' ? undefined : Number(event.target.value))}
+          />
+        ) : (
+          <select
+            value={mixed ? 'mixed' : value === undefined ? '' : String(value)}
+            onChange={event => change(offered.find(option => String(option) === event.target.value))}
+          >
+            {mixed && (
+              <option value="mixed" disabled>
+                ערכים שונים
+              </option>
+            )}
+            <option value="">ללא שינוי</option>
+            {offered.map(option => (
+              <option key={String(option)} value={String(option)}>
+                {valueLabel(app, field, option)}
+              </option>
+            ))}
+          </select>
+        )}
       </label>
-    );
-  if (kind.kind !== 'number') return null;
-  return (
-    <label title={settingHint(app, field)}>
-      {label}
-      {settingUnit(app, field) && ` (${settingUnit(app, field).trim()})`}
-      <input
-        type="number"
-        inputMode="numeric"
-        min={kind.min}
-        max={kind.max}
-        placeholder="ללא שינוי"
-        value={typeof value === 'number' ? value : ''}
-        onChange={event => change(event.target.value === '' ? undefined : Number(event.target.value))}
-      />
-    </label>
+      <Partly {...setting} />
+    </div>
   );
 }
 
@@ -268,33 +318,81 @@ const channels = ['power', 'main_power', 'ambient_power'];
 export function ActionFields({
   action,
   devices,
+  name,
   change,
   remove,
 }: {
   action: Action;
   devices: Devices;
+  name: (app: RuleApp, device: string) => string;
   change: (action: Action) => void;
   remove: () => void;
 }) {
-  const { app, set } = action;
-  const offer = useOffer(action, devices);
-  const list = devices[app] ?? [];
-  const write = (field: string, value: Value | undefined) => {
-    const { [field]: _, ...rest } = set;
-    change({ ...action, set: tidy(app, value === undefined ? rest : { ...rest, [field]: value }) });
+  const { app } = action;
+  const [chosen, setChosen] = useState('');
+  const { answers, again } = useCameraAnswers(app === 'camera' ? action.targets.map(({ device }) => device) : []);
+  const offerFor = (target: Target) => offerOf(app, target, devices, answers);
+  const targets = action.targets.map(target => ({ ...target, offer: offerFor(target) }));
+  // A device that is not found now is still in the schedule, and can be taken out of it.
+  const known = devices[app] ?? [];
+  const list = [
+    ...known,
+    ...targets
+      .filter(({ device }) => !known.some(({ id }) => id === device))
+      .map(({ device }) => ({ id: device, name: name(app, device) })),
+  ];
+  const named = (some: readonly Target[]) => some.map(({ device }) => name(app, device));
+  const silent = targets.filter(({ offer }) => offer.state === 'silent');
+
+  // A camera that joined the others is told the same as they are, once it is known which of it the camera has. One that
+  // does not answer can still be turned on and off, and otherwise it goes on waiting.
+  const others = targets.filter(({ joining }) => !joining);
+  const settled = targets.map(({ device, set, joining, offer }): Target => {
+    if (!joining) return { device, set };
+    const now = offer.state === 'reading' ? {} : tidy(app, { ...joined(app, others, offer), ...set });
+    return !offer.state || Object.keys(now).length ? { device, set: now } : { device, set, joining };
+  });
+  const answered = settled.some(({ joining }, index) => joining !== targets[index]!.joining);
+  useEffect(() => {
+    if (answered) change({ app, targets: settled });
+  });
+
+  const toggle = (device: string) => {
+    if (targets.some(target => target.device === device))
+      return change({ app, targets: action.targets.filter(target => target.device !== device) });
+    const target: Target = { device, set: {} };
+    const offer = offerFor(target);
+    const set = joined(app, others, offer);
+    change({ app, targets: [...action.targets, { device, set, ...(offer.state && { joining: true }) }] });
   };
-  const probe = (field: string) => field in set || field in tidy(app, { ...set, [field]: sample(app, field) });
-  const fields = offer.fields.filter(field => !channels.includes(field) && field !== 'run' && probe(field));
-  const rest = fields.filter(field => seldom[app]?.includes(field));
-  const field = (name: string) => (
-    <SettingField
-      key={name}
-      app={app}
-      field={name}
-      value={set[name]}
-      choices={offer.choices[name]}
-      change={value => write(name, value)}
-    />
+
+  const alone = targets.filter(({ device }) => device === chosen);
+  const aimed = alone.length ? alone : targets;
+  const write = (field: string, value: Value | undefined) =>
+    change({
+      app,
+      targets: targets.map(({ offer, ...target }) =>
+        aimed.some(({ device }) => device === target.device) ? told(app, target, offer, field, value) : target,
+      ),
+    });
+  const makesSense = (field: string, { set }: Target) =>
+    field in set || field in tidy(app, { ...set, [field]: sample(app, field) });
+  const settings = Object.keys(settable[app]).flatMap((field): Setting[] => {
+    const having = aimed.filter(({ offer }) => offer.can.includes(field));
+    const open = having.filter(target => makesSense(field, target));
+    if (!open.length) return [];
+    const [value, ...others] = open.map(({ set }) => set[field]);
+    const mixed = others.some(other => other !== value);
+    const lists = having.flatMap(({ offer }) => (offer.choices[field]?.length ? [offer.choices[field]] : []));
+    const [first, ...more] = lists;
+    const choices = first?.filter(option => more.every(options => options.includes(option)));
+    const lacking = aimed.filter(({ offer }) => !offer.state && !offer.can.includes(field));
+    return [{ field, value: mixed ? undefined : value, mixed, choices, has: named(having), lacks: named(lacking) }];
+  });
+  const fields = settings.filter(({ field }) => !channels.includes(field) && field !== 'run');
+  const rest = fields.filter(({ field }) => seldom[app]?.includes(field));
+  const drawn = (setting: Setting) => (
+    <SettingField key={setting.field} app={app} setting={setting} change={value => write(setting.field, value)} />
   );
   return (
     <article className={'plan-action app-' + app}>
@@ -310,55 +408,88 @@ export function ActionFields({
           <button
             key={id}
             type="button"
-            aria-pressed={action.devices.includes(id)}
-            onClick={() =>
-              change({
-                ...action,
-                devices: action.devices.includes(id) ? action.devices.filter(x => x !== id) : [...action.devices, id],
-              })
-            }
+            aria-pressed={targets.some(({ device }) => device === id)}
+            onClick={() => toggle(id)}
           >
             {name}
           </button>
         ))}
-        {!list.length && <small>המכשירים של היישום הזה אינם זמינים כרגע</small>}
+        {!known.length && <small>המכשירים של היישום הזה אינם זמינים כרגע</small>}
       </div>
-      {action.devices.length > 0 && (
+      {targets.length > 1 && (
+        <label className="plan-aim">
+          ההגדרות שלמטה הן עבור
+          <select value={alone.length ? chosen : ''} onChange={event => setChosen(event.target.value)}>
+            <option value="">כל המכשירים שנבחרו ({targets.length})</option>
+            {targets.map(({ device }) => (
+              <option key={device} value={device}>
+                {name(app, device)} בלבד
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {targets.length > 0 && (
         <>
-          {channels
-            .filter(name => offer.fields.includes(name))
-            .map(name => (
-              <div className="plan-power" key={name}>
-                {name !== 'power' && <span>{settingLabel(app, name)}</span>}
+          {settings
+            .filter(({ field }) => channels.includes(field))
+            .map(setting => (
+              <div className="plan-power" key={setting.field}>
+                {setting.field !== 'power' && <span>{settingLabel(app, setting.field)}</span>}
                 <Choice
-                  label={settingLabel(app, name)}
-                  value={set[name] === undefined ? 'same' : set[name] ? 'on' : 'off'}
+                  label={settingLabel(app, setting.field)}
+                  value={
+                    setting.mixed ? undefined : setting.value === undefined ? 'same' : setting.value ? 'on' : 'off'
+                  }
                   options={[
                     ['on', 'הדלקה'],
                     ['off', 'כיבוי'],
                     ...(app === 'switcher' ? [] : [['same', 'ללא שינוי'] as const]),
                   ]}
-                  choose={value => write(name, value === 'same' ? undefined : value === 'on')}
+                  choose={value => write(setting.field, value === 'same' ? undefined : value === 'on')}
                 />
+                <Partly {...setting} />
               </div>
             ))}
-          {app === 'dreame' && (
-            <Choice
-              label="פעולת השואב"
-              value={typeof set.run === 'string' ? set.run : undefined}
-              options={robotRuns}
-              choose={value => write('run', value)}
-            />
-          )}
-          <div className="plan-fields">{fields.filter(name => !rest.includes(name)).map(field)}</div>
+          {settings
+            .filter(({ field }) => field === 'run')
+            .map(({ value }) => (
+              <Choice
+                key="run"
+                label="פעולת השואב"
+                value={typeof value === 'string' ? value : undefined}
+                options={robotRuns}
+                choose={value => write('run', value)}
+              />
+            ))}
+          <div className="plan-fields">{fields.filter(setting => !rest.includes(setting)).map(drawn)}</div>
           {rest.length > 0 && (
-            <details open={rest.some(name => name in set) || undefined}>
+            <details open={rest.some(({ value, mixed }) => mixed || value !== undefined) || undefined}>
               <summary>הגדרות נוספות</summary>
-              <div className="plan-fields">{rest.map(field)}</div>
+              <div className="plan-fields">{rest.map(drawn)}</div>
             </details>
           )}
-          {offer.state === 'reading' && <small role="status">קורא מהמצלמה אילו הגדרות אפשר לשנות…</small>}
-          {offer.state === 'silent' && <small role="status">המצלמה לא ענתה, ולכן מוצגים כרגע רק הדלקה וכיבוי.</small>}
+          {targets.some(({ offer }) => offer.state === 'reading') && (
+            <small role="status">קורא מהמצלמות אילו הגדרות אפשר לשנות…</small>
+          )}
+          {silent.length > 0 && (
+            <small role="status" className="plan-silent">
+              לא התקבלה תשובה מ: {named(silent).join(', ')}. ההגדרות שלהן יוצגו אחרי שיענו.
+              <button type="button" onClick={again}>
+                לנסות שוב
+              </button>
+            </small>
+          )}
+          {!alike(targets) && (
+            <ul className="plan-each" aria-label="מה יבוצע בכל מכשיר">
+              {targets.map(({ device, set, joining }) => (
+                <li key={device}>
+                  <strong>{name(app, device)}</strong>{' '}
+                  {joining ? 'ממתין לתשובה' : stepWords(app, set) || 'לא נבחר מה לבצע'}
+                </li>
+              ))}
+            </ul>
+          )}
         </>
       )}
     </article>

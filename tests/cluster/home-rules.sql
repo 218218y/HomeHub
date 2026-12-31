@@ -19,6 +19,8 @@ declare
     watcher uuid := gen_random_uuid();
     eve uuid := gen_random_uuid();
     ticket uuid := gen_random_uuid();
+    many uuid := gen_random_uuid();
+    seat uuid := gen_random_uuid();
     wall timestamp := clock_timestamp() at time zone 'Asia/Jerusalem';
     minute timestamp;
     before jsonb;
@@ -54,7 +56,7 @@ begin
         'a page that saw an older rule does not write over it');
     perform test.check(public.homehub_rules_change(home, 1, rule, null, 7)->>'conflict' = 'true', 'nor does it delete it');
     foreach bad in array array['1', '{}', test.home_rule('{"x":1}'), test.home_rule('{"name":""}'), test.home_rule('{"enabled":1}'),
-        test.home_rule('{"do":[]}'), test.home_rule('{"only":{}}'), test.home_rule('{"when":{"kind":"time","time":"24:00","days":1}}'),
+        test.home_rule('{"do":[]}'), test.home_rule(jsonb_build_object('do', (select jsonb_agg('{}'::jsonb) from generate_series(1, 25)))), test.home_rule('{"only":{}}'), test.home_rule('{"when":{"kind":"time","time":"24:00","days":1}}'),
         test.home_rule('{"when":{"kind":"time","time":"08:00","days":0}}'), test.home_rule('{"when":{"kind":"time","time":"08:00"}}'),
         test.home_rule('{"when":{"kind":"time","time":"08:00","date":"2026-1-1"}}'), test.home_rule('{"when":{"kind":"sun"}}'),
         test.home_rule('{"when":{"kind":"rest","edge":"before","minutes":20,"of":"all"}}'), test.home_rule('{"when":{"kind":"rest","minutes":60,"of":"all"}}'),
@@ -64,6 +66,18 @@ begin
     end loop;
     perform test.denied(format('select public.homehub_rules_read(%L,1)', other_home));
     perform test.denied(format('select public.homehub_rules_change(%L,1,%L,%L,0)', other_home, rule, test.home_rule()));
+
+    -- Every camera of the home, each with its own settings, and an outcome for each.
+    perform public.homehub_rules_change(home, 1, many, test.home_rule(jsonb_build_object('do',
+        (select jsonb_agg(jsonb_build_object('app', 'camera', 'n', n)) from generate_series(1, 24) n))), 0);
+    reset role;
+    insert into homehub_private.home_rule_runs(home_id, rule, occurrence, permit, actor, name, steps, state)
+        select home, many, wall, seat, b, 'x', value->'do', 'running' from homehub_private.home_rules where id = many;
+    perform test.actor(b::text);
+    perform test.check(public.homehub_rules_finish(home, 1, seat, (select jsonb_agg('verified'::text) from generate_series(1, 24))), 'twenty four outcomes');
+    reset role;
+    delete from homehub_private.home_rule_runs run where run.rule = many;
+    delete from homehub_private.home_rules where id = many;
 
     -- One occurrence, one computer.
     perform test.actor(a::text);

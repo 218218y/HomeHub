@@ -49,11 +49,11 @@ export function rulesDoor(origin: string, ports: Readonly<Record<string, number>
     }
     const [, id, run] = rule.exec(path) ?? [];
     if (id && !get) {
-      if (run) return json(res, 200, await call('home-rule-run', [id], 70_000));
+      if (run) return json(res, 200, await call('home-rule-run', [id], 110_000));
       const change = await body(value => {
         if (!object(value) || !Number.isSafeInteger(value.revision)) throw new Error('Invalid rule');
         return { revision: value.revision, value: value.value === null ? null : homeRule(value.value) };
-      });
+      }, 32768);
       if (!change) return;
       const args = [id, String(change.revision), JSON.stringify(change.value)];
       return json(res, 200, await call('home-rule-change', args, 20_000));

@@ -6,7 +6,7 @@ const day = 86_400_000;
 const wall = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', dateStyle: 'short' });
 const date = offset => wall.format(now + offset * day);
 const at = (offset, time) => moment(date(offset), time);
-export const cameras = ['a'.repeat(24), 'b'.repeat(24)];
+export const cameras = ['a'.repeat(24), 'b'.repeat(24), 'c'.repeat(24)];
 const units = ['0123456789ab', '0123456789ac'];
 const lamp = 'lamp-1';
 const purifier = '12345678';
@@ -32,10 +32,11 @@ export const devices = {
   ],
   switcher: [device(plug, 'מיחם', { power: false, watts: 0 }, ['power', 'minutes'])],
   camera: cameras.map((id, index) => ({
-    ...device(id, ['חצר', 'כניסה'][index], {}, [
+    ...device(id, ['חצר', 'כניסה', 'חדר ילדים'][index], {}, [
       'power',
       'surveillance',
       'humanTracking',
+      'detectPeople',
       'nightShot',
       'indicatorLight',
     ]),
@@ -173,18 +174,25 @@ export const runs = [
 export const cameraFields = [
   { field: 'surveillance', value: true, choices: [] },
   { field: 'humanTracking', value: false, choices: [] },
+  { field: 'detectPeople', value: true, choices: [] },
   { field: 'nightShot', value: 'automatic', choices: ['on', 'off', 'automatic'] },
   { field: 'indicatorLight', value: true, choices: [] },
 ];
 
+/** The last camera does not turn and recognises nobody. */
+const fieldsOf = key =>
+  key === cameras[2]
+    ? cameraFields.filter(({ field }) => !['humanTracking', 'detectPeople'].includes(field))
+    : cameraFields;
+
 /** Answers the page as the Hub does, and keeps what the page wrote. */
-export async function answerHomeRules(page, { refuse } = {}) {
+export async function answerHomeRules(page, { refuse, silent } = {}) {
   const written = [];
   const kept = { rules: structuredClone(rules), schedules: structuredClone(schedules) };
   await page.route('**/api/v1/home-rules**', async route => {
     const request = route.request();
     if (request.headers()['x-homehub-client'] !== 'home') return route.fulfill({ status: 403, json: {} });
-    const [part = '', what] = new URL(request.url()).pathname.split('/').slice(4);
+    const [part = '', what, key] = new URL(request.url()).pathname.split('/').slice(4);
     if (request.method() === 'POST') {
       const body = request.postDataJSON();
       written.push({ part, what, body });
@@ -205,7 +213,8 @@ export async function answerHomeRules(page, { refuse } = {}) {
     }
     if (!part) return route.fulfill({ json: { connected: true, rules: kept.rules } });
     if (part === 'runs') return route.fulfill({ json: runs });
-    if (what === 'settings') return route.fulfill({ json: cameraFields });
+    if (what === 'settings' && silent?.(key)) return route.fulfill({ status: 503, json: {} });
+    if (what === 'settings') return route.fulfill({ json: fieldsOf(key) });
     return route.fulfill({ json: what === 'devices' ? devices[part] : (kept.schedules[part] ?? []) });
   });
   return { written, kept };

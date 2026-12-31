@@ -1,5 +1,6 @@
 import { commandVerified, nativeApp } from './frontend/native-shortcut-contract.mts';
 import type { DreameKind } from './frontend/dreame-shortcut-contract.mts';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   askCamera,
   askNative,
@@ -84,6 +85,22 @@ export async function ruleDevices(app: RuleApp, origin: string, signal: AbortSig
   });
 }
 
+/**
+ * Asks a camera, and asks again while the camera is busy with somebody else: the application refuses at once instead of
+ * letting anybody wait. Only for reading, because what was written may have arrived.
+ */
+async function askPatiently(origin: string, path: string, signal: AbortSignal): Promise<unknown> {
+  for (;;)
+    try {
+      return await askCamera(origin, path, signal);
+    } catch (error) {
+      if (!(error instanceof Refused) || error.reason !== 'cameraBusy') throw error;
+      await delay(500, undefined, { signal }).catch(() => {
+        throw error;
+      });
+    }
+}
+
 async function cameraTarget(origin: string, key: string, signal: AbortSignal) {
   const found = rows(await askCamera(origin, '/api/cameras/rule-targets', signal)).find(row => row.key === key);
   const id = text(found?.id);
@@ -100,7 +117,7 @@ function cameraAnswer(report: unknown): CameraReport {
   };
 }
 const cameraReport = async (origin: string, id: string, signal: AbortSignal) =>
-  cameraAnswer(await askCamera(origin, `/api/devices/${id}/settings`, signal));
+  cameraAnswer(await askPatiently(origin, `/api/devices/${id}/settings`, signal));
 
 /** Whether a rule keeps the name of the choice, because every model numbers it in its own way. */
 const byName = (field: string) => {
@@ -120,7 +137,14 @@ export async function cameraSettings(origin: string, key: string, signal: AbortS
   });
 }
 
-async function cameraStep(origin: string, step: RuleStep, only: 'check' | 'do', signal: AbortSignal): Promise<Outcome> {
+/** `writing` is called when the camera is about to be told something. Until then nothing has happened to it. */
+async function cameraStep(
+  origin: string,
+  step: RuleStep,
+  only: 'check' | 'do',
+  signal: AbortSignal,
+  writing: () => void,
+): Promise<Outcome> {
   const target = await cameraTarget(origin, step.device, signal);
   if (!target) return 'unreachable';
   const { power, ...settings } = step.set;
@@ -128,8 +152,11 @@ async function cameraStep(origin: string, step: RuleStep, only: 'check' | 'do', 
   if ((power !== undefined && !target.power) || (fields.length && !target.settings)) return 'unsupported';
   const path = cameraPowerPath(target.id);
   if (power !== undefined) {
-    const expected = decodeCameraPower(await askCamera(origin, path, signal)).on;
-    if (expected !== power && only === 'do') await askCamera(origin, path, signal, 'power', { on: power, expected });
+    const expected = decodeCameraPower(await askPatiently(origin, path, signal)).on;
+    if (expected !== power && only === 'do') {
+      writing();
+      await askCamera(origin, path, signal, 'power', { on: power, expected });
+    }
   }
   // A camera that is off now, and that this step turns on, tells its settings only afterwards.
   if (!fields.length || (only === 'check' && power !== undefined)) return 'verified';
@@ -147,6 +174,7 @@ async function cameraStep(origin: string, step: RuleStep, only: 'check' | 'do', 
     if (expected === value) continue;
     const change = { setting, expected, ...(typeof value === 'boolean' ? { on: value } : { value }) };
     const settingsPath = `/api/devices/${target.id}/settings`;
+    writing();
     values = cameraAnswer(await askCamera(origin, settingsPath, signal, 'settings', change)).values;
     if (values[setting] !== value) return 'unconfirmed';
   }
@@ -201,10 +229,7 @@ export async function ruleStep(
 ): Promise<Outcome> {
   let sending = false;
   try {
-    if (step.app === 'camera') {
-      sending = only === 'do';
-      return await cameraStep(origin, step, only, signal);
-    }
+    if (step.app === 'camera') return await cameraStep(origin, step, only, signal, () => (sending = true));
     const device = (await ruleDevices(step.app, origin, signal)).find(({ id }) => id === step.device);
     if (!device?.online) return 'unreachable';
     if (!Object.keys(step.set).every(field => device.can.includes(field))) return 'unsupported';

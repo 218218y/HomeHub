@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { WeekdayPicker } from '../../shared/ui/react/WeekdayPicker.tsx';
 import { WholeNumberInput } from '../../shared/ui/react/WholeNumberInput.tsx';
-import { civil, limits, ruleApps, settable, type RuleApp } from '../../shared/contracts/home-rules.mts';
+import { civil, limits, ruleApps, type RuleApp } from '../../shared/contracts/home-rules.mts';
 import { ActionFields, Choice, ReadingFields, type Devices } from './rule-fields.tsx';
 import { places, restMoments, type Place, type RestDays, type RestMoment } from '../../shared/contracts/rest-days.mts';
-import { endable, keeper, missing, returning, ruleOf, scheduleOf, type Action, type Draft } from './rule-draft.ts';
+import { endable, joined, keeper, missing, returning, ruleOf, scheduleOf, type Draft } from './rule-draft.ts';
 import {
   appIcons,
   appNames,
@@ -347,43 +347,44 @@ function Perform({
   draft,
   devices,
   apps,
+  name,
   change,
 }: {
   draft: Draft;
   devices: Devices;
   apps: readonly RuleApp[];
+  name: (app: RuleApp, device: string) => string;
   change: (part: Partial<Draft>) => void;
 }) {
   const { actions } = draft;
   const add = (app: RuleApp) => {
-    const list = devices[app] ?? [];
-    const set: Action['set'] = 'power' in settable[app] ? { power: true } : {};
-    change({ actions: [...actions, { app, devices: list.length === 1 ? [list[0]!.id] : [], set }] });
+    const [only, ...others] = devices[app] ?? [];
+    const targets = only && !others.length ? [{ device: only.id, set: joined(app, [], { ...only, choices: {} }) }] : [];
+    change({ actions: [...actions, { app, targets }] });
   };
   return (
     <section aria-labelledby="plan-do">
       <h3 id="plan-do">מה לבצע</h3>
       {actions.map((action, index) => (
         <ActionFields
-          key={index}
+          key={action.app}
           action={action}
           devices={devices}
+          name={name}
           change={next => change({ actions: actions.map((old, at) => (at === index ? next : old)) })}
           remove={() => change({ actions: actions.filter((_, at) => at !== index) })}
         />
       ))}
-      {actions.length < limits.steps && (
-        <div className="plan-add" role="group" aria-label="הוספת פעולה">
-          {ruleApps
-            .filter(app => apps.includes(app))
-            .map(app => (
-              <button key={app} type="button" onClick={() => add(app)}>
-                <Icon name={appIcons[app]} />
-                {appNames[app]}
-              </button>
-            ))}
-        </div>
-      )}
+      <div className="plan-add" role="group" aria-label="הוספת פעולה">
+        {ruleApps
+          .filter(app => apps.includes(app) && !actions.some(action => action.app === app))
+          .map(app => (
+            <button key={app} type="button" onClick={() => add(app)}>
+              <Icon name={appIcons[app]} />
+              {appNames[app]}
+            </button>
+          ))}
+      </div>
     </section>
   );
 }
@@ -433,8 +434,8 @@ export function RuleEditor({
   useEffect(() => dialog.current?.showModal(), []);
   const name = useMemo(() => nameIn(devices, item), [devices, item]);
   const place = keeper(draft);
-  const steps = draft.actions.flatMap(({ app, devices, set }) =>
-    devices.map(id => ({ app, name: name(app, id), set })),
+  const steps = draft.actions.flatMap(({ app, targets }) =>
+    targets.map(({ device, set }) => ({ app, name: name(app, device), set })),
   );
 
   const other = restNames[draft.rest.of];
@@ -470,7 +471,7 @@ export function RuleEditor({
     return answer.result === 'saved' ? '' : uncertain;
   }
   async function save() {
-    const problem = missing(draft, civil(Date.now()).date);
+    const problem = missing(draft, civil(Date.now()).date, name);
     if (problem) return setMessage(problem);
     if (!place && !rules) return setMessage('כלל שמשלב כמה מכשירים או תנאים נשמר רק מחשבון שמפעיל את כל היישומים.');
     setBusy(true);
@@ -522,7 +523,7 @@ export function RuleEditor({
             </p>
           )}
           <When draft={draft} devices={devices} rules={rules} change={change} />
-          <Perform draft={draft} devices={devices} apps={apps} change={change} />
+          <Perform draft={draft} devices={devices} apps={apps} name={name} change={change} />
           {rules && <Only draft={draft} devices={devices} change={change} />}
           {!item && !prepared && draft.repeat === 'rest' && (
             <label className="plan-check">
@@ -557,4 +558,4 @@ export function RuleEditor({
     </dialog>
   );
 }
-const sameSwitch = (item: Item, draft: Draft) => item.native?.devices[0] === draft.actions[0]?.devices[0];
+const sameSwitch = (item: Item, draft: Draft) => item.native?.devices[0] === draft.actions[0]?.targets[0]?.device;

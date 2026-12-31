@@ -328,6 +328,22 @@
 .plan-editor footer .primary { min-width: 116px; min-height: 46px; border-radius: var(--radius-pill); }
 .plan-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr)); gap: 12px; align-items: end; flex: 1; min-width: 0; }
 .plan-fields:empty { display: none; }
+/* A setting that only some of the devices have is marked beside its name, and the mark opens their list. */
+.plan-field { position: relative; min-width: 0; }
+.plan-action .plan-fields { align-items: start; }
+.plan-power { position: relative; }
+.plan-action .plan-partly summary {
+  position: absolute; inset-block-start: -3px; inset-inline-end: 0; display: inline-flex; align-items: center; gap: 3px;
+  padding: 1px 7px; border-radius: var(--radius-pill); background: var(--accent-soft); list-style: none;
+  font-size: var(--text-xs); font-variant-numeric: tabular-nums; line-height: 1.5;
+}
+.plan-partly summary::before { content: ""; position: absolute; inset: -10px; }
+.plan-partly summary::-webkit-details-marker { display: none; }
+.plan-partly svg { width: 12px; height: 12px; }
+.plan-partly small { display: block; margin-block-start: 5px; color: var(--text); }
+.plan-each { list-style: none; margin: 0; padding: 10px 12px; display: grid; gap: 6px; border-radius: var(--radius-2xl); background: var(--surface); color: var(--muted); font-size: var(--text-sm); }
+.plan-each strong { color: var(--text); margin-inline-end: 4px; }
+.plan-silent button { padding: 6px; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 .plan-editor label { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: var(--text-sm); }
 .plan-editor :is(select, input) {
   width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--edge); border-radius: var(--radius-xl);

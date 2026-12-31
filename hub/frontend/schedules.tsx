@@ -129,7 +129,7 @@ export function Schedules({
       const camera = link.get('camera');
       if (control && camera && /^[a-f0-9]{24}$/.test(camera)) {
         const draft = emptyDraft(civil(Date.now()).date);
-        setEditing({ draft: { ...draft, actions: [{ app: 'camera', devices: [camera], set: {} }] } });
+        setEditing({ draft: { ...draft, actions: [{ app: 'camera', targets: [{ device: camera, set: {} }] }] } });
       }
       history.replaceState(null, '', location.pathname + location.search);
       section.current?.scrollIntoView({ block: 'start' });

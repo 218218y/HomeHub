@@ -188,7 +188,13 @@ function home(value, { from = Date.parse('2026-12-05T05:50:00Z') } = {}) {
     },
     finishHomeRule: async (_permit, results) => void (asked.push('finish'), finished.push(results)),
   };
-  function computer({ rank = 0, reach = () => true, values = () => ({}), online = () => true } = {}) {
+  function computer({
+    rank = 0,
+    reach = () => true,
+    values = () => ({}),
+    online = () => true,
+    act = () => 'verified',
+  } = {}) {
     let due = true;
     const steps = [];
     const reads = [];
@@ -213,7 +219,7 @@ function home(value, { from = Date.parse('2026-12-05T05:50:00Z') } = {}) {
         step: async (step, only) => {
           if (only === 'check') return reach(step) ? 'verified' : 'unreachable';
           steps.push(step.device);
-          return 'verified';
+          return act(step);
         },
       },
     });
@@ -367,6 +373,57 @@ test('before Shabbat a network that was down has twenty minutes to come back', a
   await pass(120, first, second);
   assert.deepEqual([first.steps, second.steps], [[unit], []]);
   assert.deepEqual(claims[0], { at: '2027-01-01T14:46:00', state: 'running' });
+});
+
+test('before Shabbat a device that did not answer is tried again, and only that one', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const from = Date.parse('2027-01-01T12:45:50Z');
+  const { computer, pass, finished } = home(rule({ when: shabbat, do: [cool, clean] }), { from });
+  let up = false;
+  const act = ({ device }) => (device === unit || up ? 'verified' : 'unreachable');
+  const one = computer({ reach: ({ device }) => device === unit, act });
+  await pass(60, one);
+  assert.deepEqual([one.steps, finished], [[unit, purifier], []]);
+  for (up of [false, true]) {
+    t.mock.timers.tick(60_000);
+    await pass(60, one);
+  }
+  assert.deepEqual([one.steps, finished], [[unit, purifier, purifier, purifier], [['verified', 'verified']]]);
+  // It gives up in time.
+  const never = home(rule({ when: shabbat, do: [cool, clean] }), { from });
+  const other = never.computer({ reach: ({ device }) => device === unit, act: act.bind(null) });
+  up = false;
+  for (let minute = 0; minute < 22; minute++) {
+    await never.pass(60, other);
+    t.mock.timers.tick(60_000);
+  }
+  await never.pass(5, other);
+  assert.deepEqual(never.finished, [['verified', 'unreachable']]);
+});
+
+test('a rule of ten cameras asks two of them at a time', async () => {
+  const cameras = Array.from({ length: 10 }, (_, n) => ({
+    ...{ app: 'camera', device: String(n).repeat(24), name: 'Camera ' + n },
+    set: n % 2 ? { nightShot: 'on' } : { detectPeople: false },
+  }));
+  const { computer, pass, finished } = home(rule({ do: [...cameras, cool] }));
+  let now = 0;
+  let most = 0;
+  const act = async ({ app, device }) => {
+    if (app !== 'camera') return 'sent';
+    most = Math.max(most, ++now);
+    await new Promise(resolve => setImmediate(resolve));
+    now--;
+    return device[0] === '3' ? 'rejected' : 'verified';
+  };
+  const one = computer({ act });
+  await pass(640, one);
+  assert.deepEqual([most, one.steps.length], [2, 11]);
+  const expected = cameras.map((_, n) => (n === 3 ? 'rejected' : 'verified'));
+  assert.deepEqual(finished, [[...expected, 'sent']]);
+  assert.throws(() =>
+    homeRule(rule({ do: Array.from({ length: 25 }, (_, n) => ({ ...clean, device: String(10000000 + n) })) })),
+  );
 });
 
 test('a rule of a newer version is left to the computers that know it', async () => {

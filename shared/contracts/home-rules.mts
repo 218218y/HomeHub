@@ -30,7 +30,7 @@ export type Condition = ({ kind: 'state' } & Reading) | { kind: 'hours'; from: s
 export type Step = DeviceRef & { set: Record<string, Value> };
 export type HomeRule = { name: string; enabled: boolean; when: Trigger; only: Condition[]; do: Step[] };
 
-export const limits = { rules: 100, conditions: 4, steps: 8, minutes: 120, sunset: { min: 30, max: 720 } } as const;
+export const limits = { rules: 100, conditions: 4, steps: 24, minutes: 120, sunset: { min: 30, max: 720 } } as const;
 
 type Kind =
   { kind: 'flag' } | { kind: 'number'; min: number; max: number } | { kind: 'choice'; values: readonly Value[] };

@@ -18,7 +18,6 @@ export type RuleRun = {
   state: 'running' | 'done' | 'skipped' | 'unreachable';
   steps: Step[];
   outcomes: string[] | null;
-  /** As the clock on the wall showed it. */
   /** Milliseconds since 1970. */
   at: number;
   place: 'this' | 'home' | 'other';
@@ -59,4 +58,4 @@ export const changeSchedule = (app: RuleApp, change: ScheduleChange) =>
 export const changeRule = (id: string, revision: number, value: HomeRule | null) =>
   ask<{ result: 'saved' | 'conflict' | 'unavailable' | 'full' }>('/' + id, 25_000, undefined, { revision, value });
 export const runRule = (id: string) =>
-  ask<{ result: 'done' | 'missing'; outcomes?: string[] }>(`/${id}/run`, 75_000, undefined, {});
+  ask<{ result: 'done' | 'missing'; outcomes?: string[] }>(`/${id}/run`, 115_000, undefined, {});

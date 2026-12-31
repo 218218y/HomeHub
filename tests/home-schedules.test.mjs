@@ -9,6 +9,7 @@ import {
   draftOfRule,
   draftOfSchedule,
   emptyDraft,
+  joined,
   keeper,
   missing,
   placeOf,
@@ -16,6 +17,7 @@ import {
   ruleOf,
   scheduleOf,
   tidy,
+  told,
 } from '../hub/frontend/rule-draft.ts';
 import { scheduleItems, upcoming } from '../hub/frontend/schedule-list.ts';
 
@@ -244,9 +246,30 @@ test('a camera takes the name of a choice in its own numbers, and only what diff
   assert.equal(await step('camera', camera, { hdrMode: 'on' }), 'unsupported');
 });
 
+test('a camera that is busy with somebody else is asked again, and one that never answered was told nothing', async t => {
+  const verifiedAt = new Date().toISOString();
+  let busy = 2;
+  let on = true;
+  const { step, sent } = await hub(t, {
+    'GET /api/cameras/rule-targets': [{ id: inner, key: camera, name: 'Yard', power: true, settings: true }],
+    [`GET /api/devices/${inner}/power`]: () =>
+      busy < 0
+        ? [502, { error: 'cameraOffline' }]
+        : busy--
+          ? [429, { error: 'cameraBusy' }]
+          : [200, { on, verifiedAt }],
+    [`POST /api/devices/${inner}/power`]: ({ body }) => [200, { on: (on = body.on), verifiedAt }],
+  });
+  assert.equal(await step('camera', camera, { power: false }), 'verified');
+  assert.equal(sent.length, 1);
+  assert.equal(busy, -1);
+  assert.equal(await step('camera', camera, { power: true }), 'unreachable');
+  assert.equal(sent.length, 1);
+});
+
 const name = () => 'Device';
 const draft = change => ({ ...emptyDraft('2026-12-31'), ...change });
-const action = (app, set, ...devices) => ({ app, devices, set });
+const action = (app, set, ...devices) => ({ app, targets: devices.map(device => ({ device, set })) });
 
 test('what an application can keep by itself is saved there, and anything more is a rule', () => {
   const on = action('climate', { power: true }, unit);
@@ -265,7 +288,7 @@ test('what an application can keep by itself is saved there, and anything more i
 
 test('the editor names what is missing, and a rule comes back from it as it was', () => {
   const night = draft({ actions: [action('camera', { humanTracking: true }, camera, inner)] });
-  assert.equal(missing(night, '2026-12-31'), null);
+  assert.equal(missing(night, '2026-12-31', name), null);
   for (const change of [
     { days: 0 },
     { time: '' },
@@ -273,28 +296,75 @@ test('the editor names what is missing, and a rule comes back from it as it was'
     { repeat: 'date', date: '2026-12-30' },
     { repeat: 'state' },
     { only: [{ kind: 'state' }] },
-    { actions: [night.actions[0], night.actions[0]] },
+    { actions: [{ app: 'camera', targets: [{ device: camera, set: {}, joining: true }] }] },
   ])
-    assert.ok(missing({ ...night, ...change }, '2026-12-31'), JSON.stringify(change));
+    assert.ok(missing({ ...night, ...change }, '2026-12-31', name), JSON.stringify(change));
   const value = ruleOf({ ...night, title: 'Night' }, name);
   assert.deepEqual(homeRule(value), value);
   assert.deepEqual(ruleOf(draftOfRule({ id: key, revision: 1, value }, '2026-12-31'), name), value);
+});
+
+test('one schedule tells every camera what it has, and each may be told something else', () => {
+  const night = ['off', 'on'];
+  const yard = { can: ['humanTracking', 'detectPeople', 'nightShot'], choices: { nightShot: [...night, 'automatic'] } };
+  const room = { can: ['nightShot'], choices: { nightShot: night } };
+  const of = (device, set, offer) => ({ device, set, offer });
+  // A setting goes to the cameras that have it, and a value to those that take it.
+  assert.deepEqual(told('camera', { device: camera, set: {} }, yard, 'detectPeople', false).set, {
+    detectPeople: false,
+  });
+  assert.deepEqual(told('camera', { device: inner, set: {} }, room, 'detectPeople', false).set, {});
+  assert.deepEqual(told('camera', { device: inner, set: {} }, room, 'nightShot', 'automatic').set, {});
+  // A camera that joins takes over what all the others were told, as far as it has it.
+  const first = of(camera, { detectPeople: false, nightShot: 'on' }, yard);
+  assert.deepEqual(joined('camera', [first], room), { nightShot: 'on' });
+  assert.deepEqual(joined('camera', [first, of(inner, { nightShot: 'off' }, room)], yard), { detectPeople: false });
+  assert.deepEqual(
+    [joined('camera', [], yard), joined('climate', [], { can: ['power'], choices: {} })],
+    [{}, { power: true }],
+  );
+
+  const targets = [
+    { device: camera, set: { detectPeople: false, humanTracking: false } },
+    { device: inner, set: { nightShot: 'off' } },
+  ];
+  const both = draft({ title: 'Cameras', actions: [{ app: 'camera', targets }] });
+  assert.equal(missing(both, '2026-12-31', name), null);
+  const value = ruleOf(both, name);
+  assert.deepEqual(
+    value.do.map(({ device, set }) => ({ device, set })),
+    targets,
+  );
+  assert.deepEqual(draftOfRule({ id: key, revision: 1, value }, '2026-12-31').actions, both.actions);
+  // Who is told nothing is named.
+  const idle = { app: 'camera', targets: [targets[0], { device: inner, set: {} }] };
+  assert.match(
+    missing({ ...both, actions: [idle] }, '2026-12-31', (_, id) => 'Name ' + id),
+    new RegExp('Name ' + inner),
+  );
+  // An application keeps one thing for all its devices, so different things are a rule.
+  const units = [
+    { device: unit, set: { power: true, sleep: true } },
+    { device: 'ffffffffffff', set: { power: true } },
+  ];
+  assert.equal(keeper(draft({ actions: [{ app: 'climate', targets: units }] })), null);
+  assert.equal(keeper(draft({ actions: [action('climate', { power: true }, unit, 'ffffffffffff')] })), 'climate');
 });
 
 test('what is turned off before Shabbat is offered to be turned on after it', () => {
   const set = { humanTracking: false, nightShot: 'off' };
   const before = draft({ repeat: 'rest', title: 'Shabbat', actions: [action('camera', set, camera)] });
   assert.equal(keeper({ ...before, actions: [action('climate', { power: false }, unit)] }), null);
-  assert.equal(missing(before, '2026-12-31'), null);
+  assert.equal(missing(before, '2026-12-31', name), null);
   const value = ruleOf(before, name);
   assert.deepEqual(value.when, { kind: 'rest', ...before.rest });
   assert.deepEqual(ruleOf(draftOfRule({ id: key, revision: 1, value }, '2026-12-31'), name), value);
   assert.equal(placeOf([{ id: key, revision: 1, value }]), 'jerusalem');
   const after = returning({ ...before, rest: { ...before.rest, minutes: 30 } });
   assert.deepEqual([after.title, after.rest.edge, after.rest.minutes], ['', 'after', 60]);
-  assert.deepEqual(after.actions[0].set, { humanTracking: true, nightShot: 'off' });
+  assert.deepEqual(after.actions[0].targets[0].set, { humanTracking: true, nightShot: 'off' });
   const cold = returning({ ...before, actions: [action('climate', { power: true, temperature: 24 }, unit)] });
-  assert.deepEqual(cold.actions[0].set, { power: false });
+  assert.deepEqual(cold.actions[0].targets[0].set, { power: false });
   // The card and the coming hours tell the moment and its name.
   const now = Date.parse('2027-01-01T08:00:00Z');
   const items = scheduleItems([], [{ id: key, revision: 1, value }], name, now);
