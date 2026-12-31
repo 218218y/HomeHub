@@ -79,7 +79,11 @@ export class ApplicationSync {
     const tasks = this.#tasks.filter(task => task.component === id);
     const workers = this.#workers.filter(worker => worker.component === id);
     const directory = folder(id);
-    if (directory) for (const task of tasks) gate.local(task.scope, await localFingerprint(directory, task.files));
+    // An update gives the application a new folder, which does not hold every copy of the old one. The folder is
+    // therefore a part of what changed here, and each copy is read again for it.
+    if (directory)
+      for (const task of tasks)
+        gate.local(task.scope, directory + '|' + (await localFingerprint(directory, task.files)));
     // The application may have stopped or been updated while its files were read.
     const cloud = directory && folder(id) === directory && coordinator.canReconcile(id) ? api() : null;
     const work: (() => Promise<unknown>)[] = workers.map(

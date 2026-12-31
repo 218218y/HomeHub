@@ -23,7 +23,8 @@ computers when something changed, and a computer reads only what changed.
   Against a local test project no bell is started.
 - **Gate.** `SyncGate` combines heads, rings, local changes and a safety interval into
   `due(scope)`. A scope is due when its head moved, a ring named it, this computer changed the
-  files the replica pushes (a stat fingerprint), or its safety interval passed. With heads
+  files the replica pushes (a stat fingerprint), an update gave the application a new data folder, or its safety
+  interval passed. With heads
   that are missing or too old every scope is polled at a steady pace (10 s, or every turn against a
   server without the heads call).
 

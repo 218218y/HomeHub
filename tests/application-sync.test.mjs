@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -53,6 +53,25 @@ test('a task reads once, and again when its application or the cloud changes som
   await pass();
   await pass();
   assert.equal(reads, 3);
+});
+
+test('an application that received a new data folder gets its copies again, and a restart alone reads nothing', async t => {
+  const read = async folder => writeFile(join(folder, 'cloud.json'), '{}');
+  let reads = 0;
+  const { state, folder, gate, pass } = await fixture(t, [{ read: async folder => (reads++, read(folder)) }]);
+  await pass();
+  gate.observe(heads, 60_000);
+  state.folder = null;
+  await pass();
+  state.folder = folder;
+  await pass();
+  assert.equal(reads, 1);
+  state.folder = join(folder, 'updated');
+  await mkdir(state.folder);
+  await pass();
+  await pass();
+  assert.equal(reads, 2);
+  assert.equal(await readFile(join(state.folder, 'cloud.json'), 'utf8'), '{}');
 });
 
 test('work that is left over continues in the next pass, and a failed read is reported by the gate', async t => {
