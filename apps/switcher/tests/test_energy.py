@@ -1,8 +1,9 @@
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from energy import Meter, history, intervals
+from energy import JAN_2027, Meter, history, intervals
 from store import Store
 
 
@@ -51,7 +52,33 @@ class EnergyTests(unittest.TestCase):
             last = history(self.store.db, "plug", 24)["series"][-1]
         self.assertEqual((last["seconds"], last["kwh"], last["peak"]), (20, 0, 0))
 
+    def test_calendar_days_and_tariff_boundary(self):
+        self.store.add_energy("plug", [(JAN_2027 - 60, 60000, 60, 1000), (JAN_2027, 120000, 60, 2000)])
+        with patch("energy.time.time", return_value=JAN_2027 + 3600):
+            for report in (
+                history(self.store.db, "plug", 720),
+                history(self.store.db, "plug", 0, date(2026, 12, 31), date(2027, 1, 1)),
+            ):
+                self.assertAlmostEqual(report["cost"], (0.6352 + 2 * 0.6464) / 60)
+                self.assertEqual(report["rate"], 0.6464)
+            for day, hrs in ((date(2026, 3, 27), 23), (date(2026, 10, 25), 25)):
+                bar = history(self.store.db, "plug", 0, day, day)["series"][0]
+                self.assertEqual(bar["end"] - bar["at"], hrs * 3600)
+            with self.assertRaises(ValueError):
+                history(self.store.db, "plug", 0, date(2027, 1, 1), date(2026, 12, 31))
+
+    def test_one_calendar_day_includes_evening_and_excludes_following_midnight(self):
+        self.store.add_energy("plug", [(JAN_2027 - 60, 60000, 60, 1000), (JAN_2027, 120000, 60, 2000)])
+        with patch("energy.time.time", return_value=JAN_2027 + 3600):
+            day = date(2026, 12, 31)
+            report = history(self.store.db, "plug", 0, day, day)
+        self.assertEqual(report["until"], JAN_2027)
+        self.assertEqual(report["series"][0]["seconds"], 60)
+        self.assertAlmostEqual(report["cost"], 0.6352 / 60)
+
     def test_retention_and_transactions(self):
         self.store.add_energy("plug", [(0, 100, 5, 20), (60, 300, 10, 30)])
-        self.store.add_energy("plug", [(604800 + 3600, 0, 1, 0)])
+        self.store.add_energy("plug", [(31 * 86400, 0, 1, 0)])
+        self.assertEqual(self.store.db.execute("SELECT count(*) FROM energy_minutes").fetchone()[0], 3)
+        self.store.add_energy("plug", [(400 * 86400, 0, 1, 0)])
         self.assertEqual(self.store.db.execute("SELECT count(*) FROM energy_minutes").fetchone()[0], 1)

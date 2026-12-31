@@ -132,6 +132,7 @@ class Control:
                 live.schedules, live.auto_seconds = None, None
             live.device, live.seen, live.broadcast = device, now, reading
             if not live.defer_broadcast:
+                self.record_transition(uid, live, reading)
                 live.reading = reading
         # The broadcast is the regular meter stream. Page views and manual TCP refreshes never add samples.
         if isinstance(device, SwitcherPowerBase) and uid not in self.dirty_devices:
@@ -140,6 +141,21 @@ class Control:
             except sqlite3.Error:
                 self.storage_failed()
         self.notify()
+
+    def record_transition(self, uid: str, live: Live, reading: Reading) -> None:
+        prior = live.reading
+        if (
+            live.defer_broadcast
+            or prior.state not in ("on", "off")
+            or reading.state not in ("on", "off")
+            or prior.state == reading.state
+            or not 0 <= reading.at - prior.at < STALE_AFTER
+        ):
+            return
+        try:
+            self.store.observed(uid, reading.state)
+        except sqlite3.Error:
+            self.storage_failed()
 
     def storage_failed(self) -> None:
         if not self.storage_error:
@@ -314,6 +330,11 @@ class Control:
             getattr(state, "power_consumption", None),
             getattr(state, "time_left", None) if live.category in TIMED else None,
         )
+        if not live.defer_broadcast:
+            for uid, candidate in self.live.items():
+                if candidate is live:
+                    self.record_transition(uid, live, reading)
+                    break
         live.reading = reading
         if live.category is DeviceCategory.POWER_PLUG:
             with suppress(ValueError, AttributeError):

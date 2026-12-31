@@ -76,6 +76,24 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
         self.control.observe(plug())
         self.uid = self.control.snapshot()["devices"][0]["id"]
 
+    async def test_local_origin_and_observed_transitions(self):
+        self.control.observe(plug(state=DeviceState.ON))
+        self.control.observe(plug(state=DeviceState.ON))
+        self.control.observe(plug())
+        self.assertEqual(
+            [(e["action"], e["origin"]) for e in self.store.history()], [("off", "unknown"), ("on", "unknown")]
+        )
+        self.assertEqual(self.store.history(alerts=True), [])
+        live = self.control.live[self.uid]
+        live.reading.at -= 120
+        self.control.observe(plug(state=DeviceState.ON))
+        self.assertEqual(len(self.store.history()), 2)
+        live.defer_broadcast = True
+        self.control.observe(plug())
+        self.assertEqual(len(self.store.history()), 2)
+        self.store.finish(self.store.begin(self.uid, "off"), "verified")
+        self.assertEqual(self.store.history()[0]["origin"], "homehub")
+
     async def test_meter_collects_broadcasts_for_the_right_device(self):
         self.control.meter = type(self.control.meter)(self.store, 55)
         with patch("energy.time.time", return_value=1000):
@@ -465,7 +483,15 @@ class ApiTests(unittest.TestCase):
                 energy_url = f"/api/devices/{uid}/energy"
                 self.assertEqual(len(client.get(energy_url).json()["series"]), 24)
                 self.assertEqual(len(client.get(energy_url + "?period=week").json()["series"]), 7)
-                self.assertEqual(client.get(energy_url + "?period=month").status_code, 422)
+                self.assertEqual(len(client.get(energy_url + "?period=month").json()["series"]), 30)
+                self.assertEqual(client.get(energy_url + "?period=custom").status_code, 422)
+                today = client.get(energy_url).json()["today"]
+                self.assertEqual(
+                    len(client.get(energy_url + f"?period=custom&start={today}&end={today}").json()["series"]), 1
+                )
+                self.assertEqual(
+                    client.get(energy_url + "?period=custom&start=2000-01-01&end=2000-01-02").status_code, 422
+                )
                 self.assertEqual(client.get("/api/devices/" + "0" * 24 + "/energy").status_code, 404)
                 route = f"/api/devices/{uid}/power"
                 self.assertEqual(client.get("/api/devices", headers={"Host": "example.com:38735"}).status_code, 403)

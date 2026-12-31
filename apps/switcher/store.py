@@ -60,7 +60,7 @@ class Store(SQLiteStore):
                 [(uid, *row) for row in rows],
             )
             if rows[-1][0] - self._pruned_at >= 3600:
-                self.db.execute("DELETE FROM energy_minutes WHERE minute<?", (rows[-1][0] - 604800,))
+                self.db.execute("DELETE FROM energy_minutes WHERE minute<?", (rows[-1][0] - 367 * 86400,))
                 self._pruned_at = rows[-1][0]
 
     def remember(self, uid: str, name: str, model: str) -> None:
@@ -92,6 +92,18 @@ class Store(SQLiteStore):
 
     def devices(self) -> list[Json]:
         return [dict(row) for row in self.db.execute("SELECT * FROM devices ORDER BY favorite DESC, room, name, id")]
+
+    def observed(self, uid: str, action: str) -> None:
+        # A device report proves the change, but cannot identify the actor.
+        with self.transaction():
+            now = time.time()
+            self.db.execute(
+                "INSERT INTO events(device_id,action,result,at,finished) VALUES(?,?,?,?,?)",
+                (uid, action, "observed", now, now),
+            )
+            self.db.execute(
+                "DELETE FROM events WHERE result='observed' AND id NOT IN (SELECT id FROM events WHERE result='observed' ORDER BY id DESC LIMIT 500)"
+            )
 
     def begin(self, uid: str, action: str) -> int:
         with self.transaction():
@@ -139,7 +151,7 @@ class Store(SQLiteStore):
         return [
             dict(row)
             for row in self.db.execute(f"""
-            SELECT events.*, COALESCE(NULLIF(devices.alias, ''), devices.name) AS name
+            SELECT events.*, CASE WHEN events.result='observed' THEN 'unknown' ELSE 'homehub' END AS origin, COALESCE(NULLIF(devices.alias, ''), devices.name) AS name
             FROM events JOIN devices ON devices.id=events.device_id
             {condition} ORDER BY events.id DESC LIMIT 500
         """)

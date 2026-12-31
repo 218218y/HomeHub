@@ -6,40 +6,59 @@ import { heading } from './format.ts';
 import { lengthText } from '../../../shared/ui/react/length-text.ts';
 import { wattsText } from './words.ts';
 
-type Period = 'day' | 'week';
-type Bar = { at: number; kwh: number | null; seconds: number; peak: number | null };
-type Report = { until: number; interval: number; series: Bar[] };
-
+const periods = { day: '24 שעות', week: '7 ימים', month: '30 יום', custom: 'תאריכים' } as const;
+type Period = keyof typeof periods;
+type Bar = { at: number; end?: number; kwh: number | null; seconds: number; peak: number | null };
+type Report = {
+  until: number;
+  interval: number;
+  series: Bar[];
+  cost?: number;
+  rate?: number;
+  today?: string;
+  earliest?: string;
+  measuredUntil?: number;
+};
 function report(value: unknown, period: Period): Report {
+  const count = period === 'day' ? 24 : period === 'week' ? 7 : period === 'month' ? 30 : undefined;
   const step = period === 'day' ? 3600 : 86400;
-  const count = period === 'day' ? 24 : 7;
+  if (!object(value) || !num(value.until) || !Array.isArray(value.series)) throw new Error('Invalid energy report');
+  const { series, until } = value;
   return decode(
     value,
-    object(value) &&
-      num(value.until) &&
-      value.until > 0 &&
-      value.until < 8640000000000 &&
+    until > 0 &&
+      until < 8640000000000 &&
       value.interval === step &&
-      Array.isArray(value.series) &&
-      value.series.length === count &&
-      value.series.every(
-        (bar: unknown, i: number) =>
-          object(bar) &&
-          bar.at === Number(value.until) - (count - i) * step &&
-          num(bar.seconds) &&
+      series.length > 0 &&
+      series.length <= 366 &&
+      (!count || series.length === count) &&
+      (value.rate === undefined || (num(value.rate) && value.rate > 0)) &&
+      (value.cost === undefined || (num(value.cost) && value.cost >= 0)) &&
+      (value.measuredUntil === undefined || (num(value.measuredUntil) && value.measuredUntil <= until)) &&
+      [value.today, value.earliest].every(
+        v => v === undefined || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)),
+      ) &&
+      series.every((bar: unknown, i: number) => {
+        if (!object(bar) || !num(bar.at) || !num(bar.seconds)) return false;
+        const end = bar.end ?? bar.at + step;
+        if (!num(end) || end !== (series[i + 1]?.at ?? until)) return false;
+        const span = end - bar.at;
+        return (
+          (count ? span === step : [82800, 86400, 90000].includes(span)) &&
           bar.seconds >= 0 &&
-          bar.seconds <= step &&
+          bar.seconds <= span &&
           (bar.seconds === 0
             ? bar.kwh === null && bar.peak === null
-            : num(bar.kwh) && bar.kwh >= 0 && num(bar.peak) && bar.peak >= 0),
-      ),
+            : num(bar.kwh) && bar.kwh >= 0 && num(bar.peak) && bar.peak >= 0)
+        );
+      }),
   );
 }
-
 const amount = (energy: number) =>
   energy > 0 && energy < 0.0005 ? 'פחות מ־0.001' : energy.toLocaleString('he-IL', { maximumFractionDigits: 3 });
 const stamp = (at: number) =>
   new Date(at * 1000).toLocaleString('he-IL', {
+    year: '2-digit',
     day: 'numeric',
     month: 'numeric',
     hour: '2-digit',
@@ -52,79 +71,161 @@ function duration(seconds: number) {
 
 export function Energy({ device, close }: { device: Device; close: () => void }) {
   const [period, setPeriod] = useState<Period>('day');
+  const [start, setStart] = useState('');
+  const [end, setEnd] = useState('');
+  const [request, setRequest] = useState({ period: 'day' as Period, query: 'day' });
   const [data, setData] = useState<Report>();
   const [error, setError] = useState(false);
-  const [refresh, setRefresh] = useState(0);
+  const [pending, setPending] = useState(true);
   useEffect(() => {
-    let current = true;
-    void api('devices/' + device.id + '/energy?period=' + period, value => report(value, period)).then(
+    const stop = new AbortController();
+    void api(
+      'devices/' + device.id + '/energy?period=' + request.query,
+      v => report(v, request.period),
+      'GET',
+      undefined,
+      stop.signal,
+    ).then(
       result => {
-        if (current) setData(result);
+        if (!stop.signal.aborted) {
+          setData(result);
+          setPending(false);
+        }
       },
       () => {
-        if (current) setError(true);
+        if (!stop.signal.aborted) {
+          setError(true);
+          setPending(false);
+        }
       },
     );
-    return () => {
-      current = false;
-    };
-  }, [device.id, period, refresh]);
-  function load(requested: Period) {
-    setData(undefined);
+    return () => stop.abort();
+  }, [device.id, request]);
+  function load(p: Period) {
     setError(false);
-    setPeriod(requested);
-    setRefresh(n => n + 1);
+    setPending(true);
+    setRequest({ period: p, query: p === 'custom' ? 'custom&start=' + start + '&end=' + end : p });
   }
+  const today = data?.today ?? new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jerusalem' });
+  const invalid = !start || !end || start > end || end > today || (!!data?.earliest && start < data.earliest);
   return (
     <DeviceDialog title={'צריכת חשמל · ' + heading(device)} close={close}>
       <div className="energy-panel">
         <div className="energy-period" role="group" aria-label="טווח מדידה">
-          <button type="button" aria-pressed={period === 'day'} onClick={() => load('day')}>
-            24 שעות
-          </button>
-          <button type="button" aria-pressed={period === 'week'} onClick={() => load('week')}>
-            7 ימים
-          </button>
+          {(Object.keys(periods) as Period[]).map(p => (
+            <button
+              key={p}
+              type="button"
+              aria-pressed={p === period}
+              onClick={() => {
+                setPeriod(p);
+                if (p !== 'custom') load(p);
+                else {
+                  if (!start) setStart(today);
+                  if (!end) setEnd(today);
+                }
+              }}
+            >
+              {periods[p]}
+            </button>
+          ))}
         </div>
-        {data ? (
-          <Estimate data={data} />
-        ) : error ? (
-          <p role="alert">
-            לא ניתן לקרוא את היסטוריית הצריכה. <button onClick={() => load(period)}>ניסיון חוזר</button>
-          </p>
-        ) : (
-          <p role="status">טוען מדידות…</p>
+        {period === 'custom' && (
+          <form
+            className="energy-dates"
+            onSubmit={e => {
+              e.preventDefault();
+              if (!invalid) load('custom');
+            }}
+          >
+            <label>
+              מתאריך
+              <input
+                type="date"
+                required
+                min={data?.earliest}
+                max={today}
+                value={start}
+                onChange={e => setStart(e.target.value)}
+              />
+            </label>
+            <label>
+              עד תאריך
+              <input
+                type="date"
+                required
+                min={start || data?.earliest}
+                max={today}
+                value={end}
+                onChange={e => setEnd(e.target.value)}
+              />
+            </label>
+            <button disabled={invalid || pending}>הצגה</button>
+            {invalid && <small role="alert">בחרו תאריכים לפי הסדר, בשנה האחרונה ועד היום.</small>}
+          </form>
         )}
+        <div className="energy-loading" role="status">
+          {pending ? (
+            'מעדכן מדידות…'
+          ) : error ? (
+            <span>
+              {data ? 'הטעינה נכשלה. מוצג הדוח הקודם.' : 'הטעינה נכשלה.'}{' '}
+              <button
+                onClick={() => {
+                  setPending(true);
+                  setError(false);
+                  setRequest({ ...request });
+                }}
+              >
+                ניסיון חוזר
+              </button>
+            </span>
+          ) : data ? (
+            <bdi>
+              {stamp(data.series[0]!.at)} – {stamp(data.measuredUntil ?? data.until)}
+            </bdi>
+          ) : null}
+        </div>
+        <div className="energy-results" aria-busy={pending}>
+          {data && <Estimate data={data} />}
+        </div>
       </div>
     </DeviceDialog>
   );
 }
 
-function Estimate({ data: { series, interval, until } }: { data: Report }) {
+function Estimate({ data }: { data: Report }) {
+  const { series, interval, until } = data;
   const seconds = series.reduce((sum, b) => sum + b.seconds, 0);
-  if (!seconds) return <p role="status">טרם נאספו מדידות רצופות. הנתונים יופיעו אחרי דקה מלאה עם דיווחים מהשקע.</p>;
+
   const total = series.reduce((sum, b) => sum + (b.kwh ?? 0), 0);
   const peak = Math.max(...series.map(b => b.peak ?? 0));
   const max = Math.max(...series.map(b => b.kwh ?? 0), 0.000001);
-  const coverage = Math.min(100, (100 * seconds) / (interval * series.length));
+  const coverage = Math.min(100, (100 * seconds) / Math.max(1, (data.measuredUntil ?? until) - series[0]!.at));
   return (
     <>
       <div className="energy-summary">
         <div>
-          צריכה משוערת<strong>{amount(total)} קוט״ש</strong>
+          צריכה משוערת<strong>{seconds ? amount(total) + ' קוט״ש' : '—'}</strong>
         </div>
         <div>
           הספק שיא שנמדד
           <strong>
-            <bdi>{wattsText(peak)}</bdi>
+            <bdi>{seconds ? wattsText(peak) : '—'}</bdi>
           </strong>
         </div>
       </div>
-      <Tariff kwh={total} />
+      <Tariff kwh={seconds ? total : null} data={data} />
       <p>
-        נמדדו {duration(seconds)} מתוך התקופה · {coverage < 1 ? 'פחות מ־1' : Math.floor(coverage)}% כיסוי
+        {seconds
+          ? 'נמדדו ' +
+            duration(seconds) +
+            ' מתוך התקופה · ' +
+            (coverage < 1 ? 'פחות מ־1' : Math.floor(coverage)) +
+            '% כיסוי'
+          : 'אין מדידות בטווח הנבחר'}
       </p>
-      <div className="energy-chart" dir="ltr" aria-hidden="true">
+      <div className="energy-chart" data-dense={series.length > 45} dir="ltr" aria-hidden="true">
         {series.map(b => (
           <div
             key={b.at}
@@ -136,12 +237,12 @@ function Estimate({ data: { series, interval, until } }: { data: Report }) {
         ))}
       </div>
       <div className="energy-range" dir="ltr">
-        <span>{stamp(until - interval * series.length)}</span>
-        <span>{stamp(until)}</span>
+        <span>{stamp(series[0]!.at)}</span>
+        <span>{stamp(data.measuredUntil ?? until)}</span>
       </div>
       <p>האומדן מבוסס על דיווחי ההספק שהתקבלו במחשב זה. פסים מקווקווים מציינים פרקי זמן ללא מדידות.</p>
-      <details>
-        <summary>{interval === 3600 ? 'פירוט לפי שעה' : 'פירוט לפי יממות'}</summary>
+      <details className="energy-details">
+        <summary>{interval === 3600 ? 'פירוט לפי שעה' : 'פירוט לפי ימים'}</summary>
         <table>
           <thead>
             <tr>
@@ -167,53 +268,92 @@ function Estimate({ data: { series, interval, until } }: { data: Report }) {
   );
 }
 
-function Tariff({ kwh }: { kwh: number }) {
+function Tariff({ kwh, data }: { kwh: number | null; data: Report }) {
   const key = 'homehub.switcher.tariff.ils';
-  const [text, setText] = useState(() => {
+  const checkKey = key + '.checked';
+  function read(k: string) {
     try {
-      return localStorage.getItem(key) ?? '';
+      return localStorage.getItem(k) ?? '';
     } catch {
       return '';
     }
-  });
-  const rate = Number(text.replace(',', '.'));
-  const valid = /^[0-9]{1,3}([.,][0-9]{1,6})?$/.test(text) && rate > 0;
-  useEffect(() => {
+  }
+  const [text, setText] = useState(() => read(key));
+  const [custom, setCustom] = useState(() => !!read(key));
+  const [checked, setChecked] = useState(() => Number(read(checkKey)) || Date.UTC(2026, 11, 31));
+  const rate = custom ? Number(text.replace(',', '.')) : data.rate;
+  const valid = rate !== undefined && rate > 0 && (!custom || /^[0-9]{1,3}([.,][0-9]{1,6})?$/.test(text));
+  const total = kwh === null || !valid ? undefined : custom ? rate * kwh : data.cost;
+  function save(k: string, v: string) {
     try {
-      if (valid) localStorage.setItem(key, text);
-      else if (!text) localStorage.removeItem(key);
+      if (v) localStorage.setItem(k, v);
+      else localStorage.removeItem(k);
     } catch {
-      /* Storage may be unavailable. */
+      /* Private browser */
     }
-  }, [valid, text]);
+  }
   return (
     <div className="energy-cost">
-      <label>
-        תעריף לקוט״ש (₪)
-        <input
-          dir="ltr"
-          inputMode="decimal"
-          value={text}
-          placeholder="לפי החשבון"
-          maxLength={10}
-          aria-invalid={!!text && !valid}
-          onChange={e => setText(e.target.value.trim())}
-        />
-      </label>
-      <output>
-        {valid ? (
-          <>
-            עלות משוערת לזמן שנמדד{' '}
-            <strong>
-              <bdi>{(rate * kwh).toLocaleString('he-IL', { style: 'currency', currency: 'ILS' })}</bdi>
-            </strong>
-          </>
-        ) : text ? (
-          'הזינו מחיר חיובי בשקלים'
+      <div>
+        <strong>{custom ? 'תעריף אישי' : 'תעריף ביתי כולל מע״מ'}</strong>
+        {custom ? (
+          <input
+            aria-label="תעריף לקוט״ש בשקלים"
+            dir="ltr"
+            inputMode="decimal"
+            value={text}
+            maxLength={10}
+            placeholder="₪ לקוט״ש"
+            aria-invalid={!valid}
+            onChange={e => {
+              const v = e.target.value.trim();
+              setText(v);
+              if (/^[0-9]{1,3}([.,][0-9]{1,6})?$/.test(v) && Number(v.replace(',', '.')) > 0) save(key, v);
+            }}
+          />
         ) : (
-          'הזינו תעריף כדי לאמוד את העלות'
+          <span>{rate ? rate.toFixed(4) + ' ₪ לקוט״ש כיום' : 'אין תעריף מדווח'}</span>
         )}
+      </div>
+      <output>
+        עלות משוערת
+        <strong>
+          <bdi>{total === undefined ? '—' : total.toLocaleString('he-IL', { style: 'currency', currency: 'ILS' })}</bdi>
+        </strong>
       </output>
+      <button
+        type="button"
+        onClick={() => {
+          if (custom) {
+            save(key, '');
+            setText('');
+          } else setText(data.rate?.toFixed(4) ?? '');
+          setCustom(!custom);
+        }}
+      >
+        {custom ? 'חזרה לתעריף הביתי' : 'מחיר אישי'}
+      </button>
+      <small>
+        {custom
+          ? valid
+            ? 'מחיר אחיד לכל הטווח שנמדד'
+            : 'הזינו מחיר חיובי לקוט״ש בשקלים'
+          : 'לפי התעריף בזמן המדידה, ללא חיובים קבועים'}
+      </small>
+      {Date.now() - checked >= 365 * 86400000 && (
+        <small>
+          כדאי לבדוק אם המחיר השתנה בחשבון החשמל.{' '}
+          <button
+            onClick={() => {
+              const t = Date.now();
+              save(checkKey, String(t));
+              setChecked(t);
+            }}
+          >
+            בדקתי
+          </button>
+        </small>
+      )}
     </div>
   );
 }

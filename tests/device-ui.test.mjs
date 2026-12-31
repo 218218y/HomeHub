@@ -815,11 +815,27 @@ async function exerciseSwitcher(page, clients, actions) {
   await page.getByRole('button', { name: /^צריכת חשמל/ }).click();
   const energy = page.getByRole('dialog');
   await energy.getByText('1.25 קוט״ש', { exact: true }).waitFor();
+  const chart = energy.locator('.energy-chart');
+  const beforeHeight = (await energy.boundingBox()).height;
   await energy.getByRole('button', { name: '7 ימים' }).click();
+  assert.ok(await chart.isVisible());
   await energy.getByText('2.75 קוט״ש', { exact: true }).waitFor();
+  assert.ok(Math.abs((await energy.boundingBox()).height - beforeHeight) < 2);
   await energy.locator('summary').click();
   assert.equal(await energy.locator('tbody tr').count(), 7);
   assert.equal(await energy.getByText('אין נתונים', { exact: true }).count(), 6);
+  await energy.getByRole('button', { name: '30 יום' }).click();
+  await energy.locator('tbody tr').nth(29).waitFor({ state: 'attached' });
+  await energy.getByRole('button', { name: 'תאריכים' }).click();
+  await energy.getByLabel('מתאריך', { exact: true }).fill('2026-12-30');
+  await energy.getByLabel('עד תאריך', { exact: true }).fill('2026-12-31');
+  await energy.getByRole('button', { name: 'הצגה', exact: true }).click();
+  await energy.locator('tbody tr').nth(2).waitFor({ state: 'detached' });
+  assert.equal(await energy.locator('tbody tr').count(), 2);
+  await energy.getByRole('button', { name: 'מחיר אישי' }).click();
+  await energy.getByLabel('תעריף לקוט״ש בשקלים').fill('1.5');
+  await energy.locator('output').filter({ hasText: '1.88' }).waitFor();
+  await energy.getByRole('button', { name: 'חזרה לתעריף הביתי' }).click();
   await button('סגירה').click();
   assert.equal(actions.length, beforeReport);
   await button('הפעלה ל־15 דק׳').click();
@@ -931,11 +947,21 @@ test(
             if (path === '/api/lighting/overview') return reachable ? json(lamp) : json({}, 503);
             if (path.endsWith('/energy')) {
               const week = url.searchParams.get('period') === 'week';
-              const interval = week ? 86400 : 3600;
+              const period = url.searchParams.get('period');
+              const interval = period === 'day' ? 3600 : 86400;
               const until = 1800000000;
-              const count = week ? 7 : 24;
+              const count = week ? 7 : period === 'month' ? 30 : period === 'custom' ? 2 : 24;
+              if (
+                period === 'custom' &&
+                (url.searchParams.get('start') !== '2026-12-30' || url.searchParams.get('end') !== '2026-12-31')
+              )
+                return json({}, 422);
               return json({
                 until,
+                rate: 0.6352,
+                cost: 0.794,
+                today: '2026-12-31',
+                earliest: '2025-12-31',
                 interval,
                 series: Array.from({ length: count }, (_, i) => ({
                   at: until - (count - i) * interval,

@@ -183,9 +183,10 @@ button.week-bar:hover:not(:disabled), button.week-bar:focus-visible { background
 .log-day li { display: grid; grid-template-columns: 38px minmax(90px, 1fr) minmax(0, 2fr) auto 22px; align-items: center; gap: 4px 12px; min-height: 52px; padding-block: 6px; font-size: var(--text-base); }
 .log-day li + li { border-block-start: 1px solid var(--edge); }
 .log-day li > .icon { box-sizing: content-box; width: 18px; height: 18px; padding: 10px; border-radius: var(--radius-xl); background: var(--accent-soft); color: var(--accent); }
-.log-day li:not([data-result="verified"]) > .icon { background: color-mix(in srgb, var(--warn) 13%, var(--surface)); color: var(--warn); }
+.log-day li:not([data-result="verified"],[data-result="observed"]) > .icon { background: color-mix(in srgb, var(--warn) 13%, var(--surface)); color: var(--warn); }
 .log-day strong { overflow-wrap: anywhere; text-align: right; }
 .log-day small { display: block; color: var(--warn); font-size: var(--text-sm); }
+.log-day .event-origin { color:var(--muted); }
 .log-day time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .confirmed { display: grid; color: light-dark(#3c7a18, #a6e35a); }
 
@@ -241,9 +242,9 @@ input[type="checkbox"].switch { appearance: none; width: 50px; height: 30px; min
 }
 @media (prefers-reduced-motion: reduce) { .device-stage[data-asked="true"] .ring { animation: none; } }
 
-.energy-panel { display: grid; gap: 14px; min-inline-size: 0; }
+.energy-panel { grid-template-columns:minmax(0,1fr); display: grid; gap: 14px; min-inline-size: 0; }
 .energy-panel p { margin: 0; color: var(--muted); font-size: var(--text-sm); }
-.energy-period, .energy-summary { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+.energy-summary { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
 .energy-period [aria-pressed="true"] { color: var(--accent); background: var(--raised); border-color: currentColor; }
 .energy-summary > div { background: var(--raised); border-radius: var(--radius-3xl); padding: 12px; font-size: var(--text-sm); }
 .energy-summary strong { display: block; font-size: var(--text-lg); margin-block-start: 5px; font-variant-numeric: tabular-nums; }
@@ -256,29 +257,26 @@ input[type="checkbox"].switch { appearance: none; width: 50px; height: 30px; min
 .energy-panel table { width: 100%; text-align: start; font-size: var(--text-sm); border-spacing: 5px; }
 .energy-panel th { text-align: start; }
 
-.energy-cost,
-.energy-cost label {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  flex-wrap: wrap;
+
+.energy-period {grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:var(--raised);padding:4px;border-radius:var(--radius-xl)}
+.energy-period button {padding:6px 2px;font-size:var(--text-sm);white-space:nowrap;min-width:0;background:transparent;border-color:transparent}
+.energy-period button[aria-pressed=true] {background:var(--surface);box-shadow:0 1px 4px #0001}
+.energy-results {grid-template-columns:minmax(0,1fr);display:grid;gap:12px;min-width:0;min-height:min(390px,58dvh);align-content:start;transition:opacity .16s}
+.energy-results[aria-busy=true] {opacity:.55}
+.energy-loading {min-height:22px;display:flex;align-items:center;justify-content:center;font-size:var(--text-sm);color:var(--muted);font-variant-numeric:tabular-nums}
+.energy-dates,.energy-cost {display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:end;gap:8px}
+.energy-dates label,.energy-cost>div,.energy-cost output {display:grid;gap:5px;font-size:var(--text-sm);min-width:0}
+.energy-dates input,.energy-cost input {min-width:0;width:100%;padding:7px 3px;font-size:var(--text-sm)}
+.energy-cost {background:color-mix(in srgb,var(--accent) 8%,transparent);border-radius:var(--radius-xl);padding:12px;align-items:center;grid-template-columns:1.4fr 1fr auto}
+.energy-cost button,.energy-dates button {font-size:var(--text-sm);padding:6px}
+.energy-cost strong {font-weight:var(--weight-semibold)}
+.energy-cost output strong {font-size:var(--text-xl);color:var(--accent)}
+.energy-cost small,.energy-dates small {grid-column:1/-1;color:var(--muted)}
+.energy-chart[data-dense=true] {gap:0;overflow-x:auto}
+.energy-chart[data-dense=true]>div {min-width:3px;border-inline-end:1px solid var(--surface)}
+@media(max-width:440px){
+.energy-dates,.energy-cost {grid-template-columns:repeat(2,minmax(0,1fr))}
+.energy-dates>button,.energy-cost>button {grid-column:1/-1}
 }
-.energy-cost {
-  justify-content: space-between;
-  padding: 0.8rem;
-  border-radius: var(--radius-3xl);
-  background: #1087650d;
-  font-size: var(--text-base);
-}
-.energy-cost input {
-  width: 7rem;
-  max-width: 100%;
-  padding: 0.45rem;
-  border: 1px solid #849e9755;
-  border-radius: var(--radius-lg);
-  color: inherit;
-  background: transparent;
-}
-.energy-cost strong {
-  font-size: var(--text-xl);
-}
+.energy-details[open] {max-height:38dvh;overflow:auto}
+.energy-details summary {position:sticky;top:0;background:var(--surface);padding-block:4px}
