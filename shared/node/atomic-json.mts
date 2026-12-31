@@ -16,13 +16,16 @@ export async function retryFileAccess<T>(operation: () => Promise<T>): Promise<T
   }
 }
 
-export async function writeAtomicJson(location: string | URL, value: unknown, space?: number, newline: string = '') {
+export const writeAtomicJson = (location: string | URL, value: unknown, space?: number, newline: string = '') =>
+  writeAtomicFile(location, JSON.stringify(value, null, space) + newline);
+
+export async function writeAtomicFile(location: string | URL, content: string | Uint8Array) {
   const path = location instanceof URL ? fileURLToPath(location) : location;
   const temporary = path + '.' + randomUUID() + '.tmp';
   const file = await fs.open(temporary, 'wx', 0o600);
   try {
     try {
-      await file.writeFile(JSON.stringify(value, null, space) + newline);
+      await file.writeFile(content);
       await file.sync();
     } finally {
       await file.close();

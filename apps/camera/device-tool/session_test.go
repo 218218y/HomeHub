@@ -23,6 +23,7 @@ type fakeCamera struct {
 	open    func(ctx context.Context, start int64) (recordings.Status, error)
 	catalog chan stream.ArchiveCatalog
 	quality chan error
+	replies chan string
 }
 
 func (c *fakeCamera) Read() (*stream.Frame, error) {
@@ -35,6 +36,18 @@ func (c *fakeCamera) Read() (*stream.Frame, error) {
 func (c *fakeCamera) StepContext(_ context.Context, direction string) error {
 	c.calls <- "step " + direction
 	return nil
+}
+func (c *fakeCamera) Motor(body string) error {
+	c.calls <- "motor " + body
+	return nil
+}
+func (c *fakeCamera) Replies() []string {
+	select {
+	case reply := <-c.replies:
+		return []string{reply}
+	default:
+		return nil
+	}
 }
 func (c *fakeCamera) ChangeQualityContext(context.Context, string) error {
 	c.calls <- "quality"
@@ -88,6 +101,7 @@ func startSession(t *testing.T, model string, talk bool) *runningSession {
 			calls:       make(chan string, 32),
 			catalog:     make(chan stream.ArchiveCatalog, 1),
 			quality:     make(chan error, 1),
+			replies:     make(chan string, 1),
 			open: func(_ context.Context, start int64) (recordings.Status, error) {
 				return recordings.Status{Status: "filefound", Start: start, Duration: 60}, nil
 			},

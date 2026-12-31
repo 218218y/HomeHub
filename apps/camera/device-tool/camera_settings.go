@@ -276,10 +276,6 @@ func validCameraSettings(req request) bool {
 	if req.Settings == nil {
 		return len(settings) > 0
 	}
-	if req.Settings.Setting == "position" {
-		_, _, ok := positionChange(req.Settings, req.Model)
-		return ok
-	}
 	if req.Settings.Setting == "surveillanceWindow" {
 		_, _, valid := windowChange(req.Settings, req.Model)
 		return valid
@@ -303,6 +299,19 @@ func readCameraSettings(ctx context.Context, account powerProperties, did, model
 }
 
 func readCameraProperties(ctx context.Context, account powerProperties, did string, settings map[string]cloud.MiotProp) (map[string]json.RawMessage, error) {
+	replies, err := readCameraReplies(ctx, account, did, settings)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string]json.RawMessage, len(replies))
+	for name, reply := range replies {
+		result[name] = reply.Value
+	}
+	return result, nil
+}
+
+// readCameraReplies also keeps when the camera last reported each value.
+func readCameraReplies(ctx context.Context, account powerProperties, did string, settings map[string]cloud.MiotProp) (map[string]powerProperty, error) {
 	properties := make([]cloud.MiotProp, 0, len(settings))
 	for _, property := range settings {
 		properties = append(properties, property)
@@ -317,7 +326,7 @@ func readCameraProperties(ctx context.Context, account powerProperties, did stri
 	if json.Unmarshal(body, &replies) != nil || len(replies) > len(properties) {
 		return nil, errSettingUnknown
 	}
-	result := make(map[string]json.RawMessage, len(settings))
+	result := make(map[string]powerProperty, len(settings))
 	seen := make(map[[2]int]bool, len(replies))
 	for _, reply := range replies {
 		id := [2]int{reply.SIID, reply.PIID}
@@ -327,7 +336,7 @@ func readCameraProperties(ctx context.Context, account powerProperties, did stri
 		seen[id] = true
 		for name, property := range settings {
 			if reply.SIID == property.Siid && reply.PIID == property.Piid && *reply.Code == 0 {
-				result[name] = reply.Value
+				result[name] = reply
 			}
 		}
 	}

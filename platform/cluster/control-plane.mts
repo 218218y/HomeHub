@@ -127,6 +127,18 @@ export class ControlPlane {
     );
   }
 
+  cameraAngles() {
+    return this.#rpc('camera_angles_read', {}, true, 1024 * 1024);
+  }
+
+  changeCameraAngles(id: string, angles: unknown, expected: number, mutation: string, previous: string | null) {
+    return this.#rpc(
+      'camera_angles_mutate',
+      { p_id: id, p_angles: angles, p_expected: expected, p_mutation: mutation, p_previous: previous },
+      true,
+    );
+  }
+
   dreameDefaultDevice() {
     return this.#rpc('dreame_default_device_read', {}, true, 1024);
   }

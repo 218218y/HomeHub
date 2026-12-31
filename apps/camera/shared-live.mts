@@ -1,4 +1,5 @@
-import { connectDeviceSession, type StartedWorker } from './device-session.mts';
+import type { Angle } from './angle-rules.mts';
+import { connectDeviceSession, movementMs, type StartedWorker } from './device-session.mts';
 import { DeviceError, errorStatuses, workerErrors } from './device-protocol.mts';
 
 interface Lens {
@@ -28,7 +29,7 @@ export function createSharedLive(
 ) {
   const controller = new AbortController();
   const watchers = new Map<string, Watcher>();
-  const requests = new Map<number, { finish: Finish }>();
+  const requests = new Map<number, { finish: (error?: Error | null, reply?: string) => void; moving: boolean }>();
   let sequence = 0;
   let pipe: ReturnType<typeof connectDeviceSession> | undefined;
   let ready = false;
@@ -53,7 +54,8 @@ export function createSharedLive(
         }
         const request = requests.get(id);
         if (request) {
-          request.finish(kind === 'J' ? null : workerFailure(bytes));
+          if (kind === 'J') request.finish(null, bytes.toString());
+          else request.finish(workerFailure(bytes));
           return;
         }
         const watcher = [...watchers.values()].find(entry => entry.id === id);
@@ -141,7 +143,7 @@ export function createSharedLive(
     target: Lens,
     owner: string,
     signal: AbortSignal,
-    operation: 'sharedStep' | 'sharedQuality',
+    operation: 'sharedStep' | 'sharedAngle' | 'sharedQuality',
     fields: object,
     tab?: string,
   ) {
@@ -149,25 +151,27 @@ export function createSharedLive(
     if (
       !watcher?.ready ||
       watcher.owner !== owner ||
-      (operation === 'sharedStep' ? target.lens !== '0' : watcher.tab !== tab) ||
+      (operation === 'sharedQuality' ? watcher.tab !== tab : target.lens !== '0') ||
       controller.signal.aborted
     ) {
       throw new DeviceError('cameraInUse', 409);
     }
-    if (requests.size) throw new DeviceError('cameraBusy', 429);
+    // A newer command replaces a movement that is still on its way.
+    if ([...requests.values()].some(request => !request.moving)) throw new DeviceError('cameraBusy', 429);
     signal.throwIfAborted();
-    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const moving = operation === 'sharedAngle';
+    const { promise, resolve, reject } = Promise.withResolvers<string | undefined>();
     const id = ++sequence;
     const abort = () => finish(new DeviceError('timedOut', 504));
-    const timer = setTimeout(abort, 4500).unref();
-    function finish(error?: Error | null) {
+    const timer = setTimeout(abort, moving ? movementMs : 4500).unref();
+    function finish(error?: Error | null, reply?: string) {
       clearTimeout(timer);
       requests.delete(id);
       signal.removeEventListener('abort', abort);
       if (error) reject(error);
-      else resolve();
+      else resolve(reply);
     }
-    requests.set(id, { finish });
+    requests.set(id, { finish, moving });
     signal.addEventListener('abort', abort, { once: true });
     pipe!.command(operation, { lens: target.lens, ...fields }, id);
     return promise;
@@ -175,6 +179,9 @@ export function createSharedLive(
 
   const step = (target: Lens, owner: string, signal: AbortSignal, direction: string) =>
     command(target, owner, signal, 'sharedStep', { direction });
+  /** Moves the motor lens to an angle, or only asks where it looks now. */
+  const angle = async (target: Lens, owner: string, signal: AbortSignal, wanted?: Angle): Promise<unknown> =>
+    JSON.parse((await command(target, owner, signal, 'sharedAngle', { target: wanted })) ?? '');
   let qualityTail: Promise<unknown> = Promise.resolve();
   const queuedQuality = new Set<Watcher>();
   async function quality(target: Lens, owner: string, tab: string, signal: AbortSignal, liveQuality: string) {
@@ -200,6 +207,7 @@ export function createSharedLive(
   return {
     watch,
     step,
+    angle,
     quality,
     closed,
     get stopping() {

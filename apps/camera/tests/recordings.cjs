@@ -1579,11 +1579,13 @@ async function exerciseRecordingControl(browser, mount = '') {
     const storagePosts = [];
     let cardOn = true;
     const cardReadings = [];
+    let settingReads = 0;
     let freeKiB = 175000;
     let playedDuringWork;
     const livePictures = () => page.locator('.camera-card .tile-screen video').count();
     await page.route('**/api/devices/' + id + '/settings', async route => {
       assert.equal(new URL(route.request().url()).pathname, mount + '/api/devices/' + id + '/settings');
+      settingReads++;
       if (route.request().method() === 'POST') {
         assert.equal(route.request().headers()['x-camera-action'], 'settings');
         const change = route.request().postDataJSON();
@@ -1722,7 +1724,7 @@ async function exerciseRecordingControl(browser, mount = '') {
       .evaluateAll(buttons => buttons.map(button => [button.dataset.action, button.getBoundingClientRect().left]));
     assert.deepEqual(
       actions.map(([name]) => name),
-      ['settings', 'fast-videos', 'size', 'record'],
+      ['settings', 'size', 'record'],
     );
     assert.ok(actions.every(([, left], index) => !index || actions[index - 1][1] < left));
     await exerciseFastVideos(page, tile, { fast, changes: fastChanges, mount });
@@ -1733,6 +1735,7 @@ async function exerciseRecordingControl(browser, mount = '') {
     );
     assert.equal(await tile.locator('[data-action=talk]').isVisible(), true);
     assert.equal(await tile.locator('video').evaluate(video => video.muted), false);
+    await exerciseAngles(page, tile, { id, mount });
     const screen = tile.locator('.tile-screen');
     const quality = tile.locator('.tile-quality-choice');
     const menu = tile.locator('.tile-quality-menu');
@@ -1987,8 +1990,7 @@ async function exerciseRecordingControl(browser, mount = '') {
       assert.equal(await openAccount.evaluate(node => node.hidden), true);
       await page.waitForFunction(
         () =>
-          document.querySelector('[data-action=settings]').hidden &&
-          !document.querySelector('[data-action=fast-videos]').hidden &&
+          !document.querySelector('[data-action=settings]').hidden &&
           document.querySelector('[data-action=talk]').hidden &&
           document.querySelector('[data-action=record]').hidden &&
           document.querySelector('.tile-quality-choice').hidden &&
@@ -1996,6 +1998,19 @@ async function exerciseRecordingControl(browser, mount = '') {
       );
       assert.equal(await page.locator('.quality-setting').evaluate(node => node.hidden), true);
       assert.equal(await tile.locator('.ptz-controls').count(), 0);
+      // Whoever only watches finds in the settings the fast videos alone, and nothing is asked of the camera.
+      settingReads = 0;
+      await openActions();
+      await tile.locator('[data-action=settings]').click();
+      assert.deepEqual(await deviceSettings.locator('section').allTextContents(), [
+        'סרטון מהירשעות של הקלטה בסרטון קצרהכנה, תזמון קבוע, צפייה והורדהפתיחה',
+      ]);
+      assert.equal(await deviceSettings.getByRole('button', { name: 'רענון' }).count(), 0);
+      await deviceSettings.getByRole('button', { name: 'פתיחה' }).click();
+      const videos = page.locator('.fast-videos[open]');
+      await videos.waitFor();
+      assert.equal(await videos.locator('.fast-video-new').count(), 0);
+      assert.equal(settingReads, 0);
     }
   } finally {
     await context.close();
@@ -2004,7 +2019,11 @@ async function exerciseRecordingControl(browser, mount = '') {
 
 /** Hours of recordings become a short video: ordered, planned, shown when ready and removed after a question. */
 async function exerciseFastVideos(page, tile, { fast, changes, mount }) {
-  await tile.locator('[data-action=fast-videos]').click();
+  await tile.locator('[data-action=settings]').click();
+  const settings = page.locator('#camera-device-settings');
+  const last = settings.locator('.camera-settings-scroll section').last();
+  assert.equal(await last.getAttribute('aria-label'), 'סרטון מהיר', 'they are the end of the settings');
+  await last.getByRole('button', { name: 'פתיחה' }).click();
   const dialog = page.locator('.fast-videos[open]');
   await dialog.getByText('עדיין אין סרטונים').waitFor();
   await dialog.getByRole('button', { name: 'היממה האחרונה' }).click();
@@ -2038,6 +2057,107 @@ async function exerciseFastVideos(page, tile, { fast, changes, mount }) {
   assert.deepEqual(changes[2], { action: 'remove', id: changes[2].id });
   await dialog.getByRole('button', { name: 'סגירה' }).click();
   await page.waitForFunction(() => !document.querySelector('.fast-videos').open);
+  await settings.getByRole('button', { name: 'סגירה' }).click();
+}
+
+/** The saved angles beside the arrows: a press moves there, and the list is edited in the same window. */
+async function exerciseAngles(page, tile, { id, mount }) {
+  const gate = { id: '1'.repeat(24), name: 'שער', angle: 20, elevation: 40, picture: 7 };
+  const angles = [gate, { id: '2'.repeat(24), name: 'חניה', angle: 80, elevation: 50 }];
+  const [changes, targets] = [[], []];
+  let here = { angle: 21, elevation: 43 };
+  const arriving = Promise.withResolvers();
+  await page.route('**/api/devices/' + id + '/angle?**', async route => {
+    const url = new URL(route.request().url());
+    assert.equal(url.pathname, mount + '/api/devices/' + id + '/angle');
+    assert.match(url.searchParams.get('view'), /^[a-f0-9-]{36}$/);
+    assert.equal(route.request().headers()['x-camera-action'], 'angle');
+    const { target } = route.request().postDataJSON();
+    if (target) {
+      targets.push(target);
+      if (targets.length === 1) await arriving.promise;
+      if (target === targets.at(-1)) here = target;
+    }
+    return route.fulfill({ json: here }).catch(() => {});
+  });
+  await page.route('**/api/devices/' + id + '/angles**', route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    assert.ok(path.startsWith(mount + '/api/devices/' + id + '/angles'));
+    if (!path.endsWith('/angles'))
+      return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg"/>' });
+    if (request.method() === 'POST') {
+      assert.equal(request.headers()['x-camera-action'], 'angles');
+      const change = request.postDataJSON();
+      changes.push(change);
+      const { action, id: chosen, name, picture, ...place } = change;
+      const at = angles.findIndex(angle => angle.id === chosen);
+      if (picture) assert.equal(Buffer.from(picture, 'base64').readUIntBE(0, 3), 0xffd8ff, 'a picture is a JPEG');
+      if (action === 'add') angles.push({ id: '3'.repeat(24), name, ...place, picture: 9 });
+      if (action === 'rename') angles[at] = { ...angles[at], name };
+      if (action === 'picture') angles[at] = { ...angles[at], picture: 8 };
+      if (action === 'remove') angles.splice(at, 1);
+    }
+    return route.fulfill({ json: { angles } });
+  });
+  const open = tile.locator('[data-action=angles]');
+  const pad = await tile.locator('.ptz-arrows').boundingBox();
+  await clickTransient(page, open);
+  const popup = page.locator('.angles-window:popover-open');
+  const target = name => popup.getByRole('button', { name, exact: true });
+  const pressed = name =>
+    page.waitForFunction(
+      name => document.querySelector('.angle-target[aria-pressed=true]')?.textContent === name,
+      name,
+    );
+  await pressed('שער');
+  const button = await open.boundingBox();
+  assert.ok(button.x + button.width <= pad.x && button.y + button.height <= pad.y + pad.height + 1);
+  assert.equal(
+    await target('שער').locator('img').getAttribute('src'),
+    mount + '/api/devices/' + id + '/angles/' + gate.id + '?7',
+  );
+  // A second choice does not wait for the first, and its answer alone says where the camera stands.
+  await target('שער').click();
+  await popup.locator('.angle-target[data-going]', { hasText: 'שער' }).waitFor();
+  await target('חניה').click();
+  await pressed('חניה');
+  arriving.resolve();
+  assert.deepEqual(
+    targets.map(({ angle, elevation }) => [angle, elevation]),
+    [
+      [20, 40],
+      [80, 50],
+    ],
+  );
+  // An angle that had no picture gets one by itself, once the camera stands there.
+  await target('חניה').locator('img').waitFor();
+  assert.deepEqual([changes[0].action, changes[0].id], ['picture', angles[1].id]);
+  assert.equal(await popup.locator('.angle-target[aria-pressed=true]').textContent(), 'חניה');
+
+  await popup.getByRole('button', { name: 'שמירת הזווית הנוכחית' }).click();
+  const name = popup.getByRole('textbox', { name: 'שם הזווית החדשה' });
+  await name.fill('שער');
+  await popup.getByText('השם כבר בשימוש').waitFor();
+  assert.equal(await popup.getByRole('button', { name: 'שמירה' }).isDisabled(), true);
+  await name.press('ArrowLeft');
+  await name.fill('גינה');
+  await name.press('Enter');
+  await target('גינה').waitFor();
+  assert.deepEqual([changes[1].name, changes[1].angle, changes[1].elevation], ['גינה', 80, 50]);
+  await popup.getByRole('button', { name: 'עריכת הזוויות' }).click();
+  await popup.getByRole('button', { name: 'שינוי השם – שער' }).click();
+  await popup.getByRole('textbox', { name: 'שם חדש לזווית שער' }).fill('כניסה');
+  await popup.getByRole('button', { name: 'שמירה' }).click();
+  await popup.getByRole('button', { name: 'מחיקה – כניסה' }).click();
+  assert.equal(changes.length, 3, 'an angle is removed only after a question');
+  await popup.getByRole('group', { name: 'מחיקת הזווית כניסה' }).getByRole('button', { name: 'מחיקה' }).click();
+  await target('כניסה').waitFor({ state: 'detached' });
+  assert.deepEqual(changes[3], { action: 'remove', id: gate.id });
+  assert.equal(await popup.evaluate(node => node.scrollWidth <= node.clientWidth), true);
+  if (process.env.HOMEHUB_ANGLES_SCREENSHOT) await page.screenshot({ path: process.env.HOMEHUB_ANGLES_SCREENSHOT });
+  await page.keyboard.press('Escape');
+  await popup.waitFor({ state: 'detached' });
 }
 
 async function exerciseContinuous(browser) {

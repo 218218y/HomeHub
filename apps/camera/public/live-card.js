@@ -10,7 +10,7 @@ import {
   usesNative,
   usesShared,
 } from './live-choice.js';
-import { fastVideos } from './live-fast-videos.js';
+import { cameraAngles, noAngles } from './live-angles.js';
 import { requestFocus, toggleFullscreen } from './live-focus.js';
 import { editPresentation, setPresentation } from './live-names.js';
 import { cameraLayout, moveCamera, reorder, savePreferences } from './live-order.js';
@@ -85,6 +85,7 @@ export function buildCard(id, name, layoutId, presentation) {
     desiredNative: false,
     controlsLifetime: new AbortController(),
     moveState: { busy: false, status: '' },
+    angleState: noAngles,
   });
   setPresentation(camera, presentation);
   const movement = cameraMovement(
@@ -95,7 +96,18 @@ export function buildCard(id, name, layoutId, presentation) {
       if (!camera.controlsLifetime.signal.aborted) updateTile(camera);
     },
   );
-  camera.cancelMove = movement.cancel;
+  const { cancel, ...angles } = cameraAngles(
+    camera,
+    () => canMoveCamera(camera),
+    next => {
+      camera.angleState = next;
+      if (!camera.controlsLifetime.signal.aborted) updateTile(camera);
+    },
+  );
+  camera.cancelMove = () => {
+    movement.cancel();
+    cancel();
+  };
   camera.tile = mountCameraCard(
     grid,
     {
@@ -107,7 +119,7 @@ export function buildCard(id, name, layoutId, presentation) {
       talk: noTalk,
       recording: noRecording,
     },
-    { ...cardActions(camera), press: movement.press, release: movement.release },
+    { ...cardActions(camera), press: movement.press, release: movement.release, angles },
   );
   const { card, screen, layer, timeline } = camera.tile;
   Object.assign(camera, { card, layer, timeline });
@@ -153,10 +165,6 @@ function cardActions(camera) {
     settings() {
       closeTileActions(true);
       deviceSettings.open(camera);
-    },
-    fastVideos() {
-      closeTileActions(true);
-      fastVideos.open(camera, page.canControl);
     },
     size() {
       reorder.cancel();

@@ -40,11 +40,13 @@ const routes = {
       'GET ' + cameraDevice + 'fast-videos',
       'GET ' + cameraDevice + 'fast-videos/{ticket}',
     ],
-    control: ['step', 'control', 'quality', 'talk', 'power', 'settings', 'locate', 'catalog-warmup']
+    control: ['step', 'angle', 'angles', 'control', 'quality', 'talk', 'power', 'settings', 'locate', 'catalog-warmup']
       .map(action => 'POST ' + cameraDevice + action)
       .concat(
         'GET ' + cameraDevice + 'power',
         'GET ' + cameraDevice + 'settings',
+        'GET ' + cameraDevice + 'angles',
+        'GET ' + cameraDevice + 'angles/{camera}',
         'POST ' + cameraDevice + 'fast-videos',
         'PATCH /api/cameras/{camera}/presentation',
         ['start', 'follow', 'stop', 'status', 'ticket', 'release'].map(
@@ -534,8 +536,8 @@ test('the camera service matches only paths with a remote decision', async () =>
         [...paths].filter(path => path.startsWith(prefix)).map(path => path.slice(prefix.length).split('/')[0]),
       ),
     ].sort();
-  // The fast videos have a module and a matcher of their own, compared below.
-  assert.deepEqual([...actions[1].split('|'), 'fast-videos'].sort(), listed(cameraDevice));
+  // The fast videos and the saved angles have a module and a matcher of their own, compared below.
+  assert.deepEqual([...actions[1].split('|'), 'angles', 'fast-videos'].sort(), listed(cameraDevice));
   assert.deepEqual(recording[1].split('|').sort(), listed('/api/live-recordings/{camera}/'));
 
   // The device routes were compared above; every other module of the service is read here.
@@ -554,6 +556,7 @@ test('the camera service matches only paths with a remote decision', async () =>
     [
       String.raw`^\/api\/cameras\/([0-9a-f]{24})\/live-network$`,
       String.raw`^\/api\/cameras\/([0-9a-f]{24})\/presentation$`,
+      String.raw`^\/api\/devices\/([a-f0-9]{24})\/angles(?:\/([a-f0-9]{24}))?$`,
       String.raw`^\/api\/devices\/([a-f0-9]{24})\/fast-videos(?:\/([a-f0-9-]{36}))?$`,
       String.raw`^\/api\/xiaomi-account(?:\/(?:preview|import|refresh|saved\/[a-f0-9]{64}(?:\/refresh)?))?$`,
     ],

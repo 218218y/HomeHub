@@ -12,6 +12,7 @@ import (
 type cameraReportFixture struct {
 	values   map[[2]int]json.RawMessage
 	rejectSD bool
+	updated  map[[2]int]int64
 }
 
 func (f cameraReportFixture) MiotGetContext(_ context.Context, did string, props []cloud.MiotProp) (json.RawMessage, error) {
@@ -21,7 +22,8 @@ func (f cameraReportFixture) MiotGetContext(_ context.Context, did string, props
 			return nil, errors.New("storage service unavailable")
 		}
 		if value, ok := f.values[[2]int{prop.Siid, prop.Piid}]; ok {
-			results = append(results, map[string]any{"did": did, "siid": prop.Siid, "piid": prop.Piid, "code": 0, "value": value})
+			results = append(results, map[string]any{"did": did, "siid": prop.Siid, "piid": prop.Piid, "code": 0, "value": value,
+				"updateTime": f.updated[[2]int{prop.Siid, prop.Piid}]})
 		}
 	}
 	return json.Marshal(results)

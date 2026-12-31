@@ -99,6 +99,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/enrollment.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/catalog.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/camera-presentation.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/cluster/camera-angles.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-default-device.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/dreame-cleaning-defaults.sql
           psql -X -v ON_ERROR_STOP=1 -f tests/cluster/climate-timers.sql

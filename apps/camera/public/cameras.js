@@ -169,7 +169,7 @@ document.addEventListener('keydown', event => {
     page.focusId &&
     !page.fullscreenId &&
     !archive.active &&
-    !document.querySelector('dialog[open]')
+    !document.querySelector('dialog[open], :popover-open')
   )
     setFocus(undefined);
 });

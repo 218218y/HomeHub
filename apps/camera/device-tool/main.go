@@ -44,6 +44,7 @@ type request struct {
 	EventWindow   *cameraEventWindow   `json:"eventWindow,omitempty"`
 	LiveQuality   string               `json:"liveQuality,omitempty"`
 	EventProbeAt  int64                `json:"eventProbeAt,omitempty"`
+	Position      *positionChange      `json:"position,omitempty"`
 }
 
 type inventoryEntry struct {
@@ -265,7 +266,7 @@ func main() {
 		return
 	}
 	if req.Enrollment != nil || !slices.Contains([]string{"catalog", "step", "session", "inventory", "locate", "archiveLab",
-		"dualLab", "powerLab", "cameraPower", "cameraSettings", "cameraEvents", "cameraEventImage", "eventIndexLab", "qualityLab", "catalogOnlyLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
+		"dualLab", "powerLab", "cameraPower", "cameraSettings", "cameraPositions", "cameraEvents", "cameraEventImage", "eventIndexLab", "qualityLab", "catalogOnlyLab", "sharedLive", "xiaomiDiscovery", "xiaomiImport", "xiaomiRefresh", "xiaomiStatus", "xiaomiLogout"}, req.Operation) {
 		stop("invalidRequest")
 	}
 	if req.Operation == "powerLab" || req.Operation == "cameraPower" {
@@ -308,6 +309,14 @@ func main() {
 			stop("invalidRequest")
 		}
 	} else if req.EventImage != nil {
+		stop("invalidRequest")
+	}
+	if req.Operation == "cameraPositions" {
+		if !req.Managed || !keepsPositions(req.Model) || !supportsMove(req.Model, req.Lens) || (req.Position != nil && !req.Position.valid()) ||
+			req.Review || req.Talk || req.Single || req.Connect != "" || req.Direction != "" {
+			stop("invalidRequest")
+		}
+	} else if req.Position != nil {
 		stop("invalidRequest")
 	}
 	if req.Operation == "eventIndexLab" {
@@ -383,7 +392,7 @@ func main() {
 	lens := cameraMediaChannel(req.Lens)
 	motor := map[string]int{"left": miss.MotorPanPlus, "right": miss.MotorPanMinus, "up": miss.MotorTiltMinus, "down": miss.MotorTiltPlus}
 	switch req.Operation {
-	case "locate", "cameraSettings":
+	case "locate", "cameraSettings", "cameraPositions":
 	case "sharedLive":
 		if !req.Managed ||
 			req.Model != dualLabModel || (req.Lens != "0" && req.Lens != "1") || req.Review || req.Single || req.Talk {
@@ -429,7 +438,8 @@ func main() {
 	signedIn := newAccountSession(profile, req.DID)
 	// Media and event reads may continue a kept sign-in and repeat after a real
 	// one. Changes, address lookups and experiments start from a confirmed one.
-	reusable := slices.Contains([]string{"session", "sharedLive", "catalog", "step", "cameraEvents", "cameraEventImage"}, req.Operation)
+	reusable := slices.Contains([]string{"session", "sharedLive", "catalog", "step", "cameraEvents", "cameraEventImage"}, req.Operation) ||
+		(req.Operation == "cameraPositions" && req.Position == nil)
 	var account *cloud.Account
 	if !reusable {
 		if err := signedIn.open(opening, true); err != nil {
@@ -466,14 +476,6 @@ func main() {
 			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"storageResult": outcome})
 			return
 		}
-		if req.Settings != nil && req.Settings.Setting == "position" {
-			report, err := writePosition(opening, account, req.DID, req.Model, req.Settings)
-			if err != nil {
-				stop(openingIssue(opening, err, "cameraSettingsUnverified"))
-			}
-			_ = json.NewEncoder(os.Stdout).Encode(cameraSettingsView{Values: map[string]any{}, Writable: []string{}, Observations: report})
-			return
-		}
 		if req.Settings != nil && req.Settings.Setting == "surveillanceWindow" {
 			window, err := writeSurveillance(opening, account, req.DID, req.Model, req.Settings)
 			if errors.Is(err, errSettingRejected) {
@@ -504,6 +506,26 @@ func main() {
 			view.RecordingModes = recordingModes(req.Model, view.StorageActions)
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(view)
+		return
+	}
+	if req.Operation == "cameraPositions" {
+		var list positionList
+		var err error
+		if req.Position != nil {
+			list, err = changePositions(opening, account, req.DID, req.Model, *req.Position)
+		} else {
+			err = signedIn.read(opening, func(account *cloud.Account) (err error) {
+				list, err = readPositions(opening, account, req.DID)
+				return err
+			})
+		}
+		if errors.Is(err, errPositionsChanged) {
+			stop("cameraAnglesChanged")
+		}
+		if err != nil {
+			stop(readIssue(err, "cameraSettingsUnverified"))
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(list)
 		return
 	}
 	if req.Operation == "cameraEvents" {

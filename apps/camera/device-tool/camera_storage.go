@@ -140,7 +140,7 @@ func executeStorage(ctx context.Context, account storageAccount, did, model stri
 		return "", errSettingRejected
 	}
 	properties, _ := cameraObservationProperties(model)
-	found, err := readCameraProperties(ctx, account, did, properties)
+	found, err := readStorage(ctx, account, did, properties)
 	if err != nil && change.Action != "restart" {
 		return "", err
 	}

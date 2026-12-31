@@ -14,8 +14,8 @@ import (
 // cameraLink is what a session needs of the open connection to the camera.
 type cameraLink interface {
 	talkTransport
+	motorLink
 	Read() (*stream.Frame, error)
-	StepContext(ctx context.Context, direction string) error
 	ChangeQualityContext(ctx context.Context, quality string) error
 	ArchiveIndexContext(ctx context.Context, channel uint32) (stream.ArchiveCatalog, error)
 	ArchiveDiagnosticTransport() string
@@ -29,6 +29,12 @@ type cameraLink interface {
 type catalogReply struct {
 	id    uint32
 	index stream.ArchiveCatalog
+	err   error
+}
+
+type angleReport struct {
+	id    uint32
+	angle cameraAngle
 	err   error
 }
 
@@ -54,6 +60,9 @@ type cameraSession struct {
 
 	talk      liveTalk
 	talkLease string
+
+	moves  angleMoves
+	angles chan angleReport
 
 	qualities      chan qualityReply
 	qualityPending bool
@@ -88,6 +97,7 @@ func serveSession(lifetime context.Context, link cameraLink, model string, chann
 		out: sessionOutput{stdout}, commands: commands,
 		frames:    make(chan *stream.Frame),
 		talk:      newLiveTalk(lifetime, link, allowTalk, talkProfileFor(model), talkAudio),
+		angles:    make(chan angleReport, 1),
 		qualities: make(chan qualityReply, 1), catalogs: make(chan catalogReply, 1), files: make(chan fileReply, 1),
 		live: sessionMux{needKey: true, talkAudio: talkAudio, liveReconfigure: !review && supportsLiveQuality(model)},
 	}
@@ -132,6 +142,8 @@ func (s *cameraSession) run() {
 		case reply := <-s.qualities:
 			s.qualityPending = false
 			s.sent(reply.id, reply.err == nil)
+		case report := <-s.angles:
+			sendAngle(s.out, report)
 		case <-s.lifetime.Done():
 			s.close()
 			return
@@ -189,7 +201,16 @@ func (s *cameraSession) sent(id uint32, accepted bool) {
 	}
 }
 
+func sendAngle(out mediaOutput, report angleReport) {
+	if report.err != nil {
+		out.send(packetError, report.id, []byte("cameraUnavailable"))
+	} else if data, err := json.Marshal(report.angle); err == nil {
+		out.send(packetJSON, report.id, data)
+	}
+}
+
 func (s *cameraSession) close() {
+	s.moves.stop()
 	s.talk.close()
 	s.link.ClosePlayback(s.playing != nil || !s.cancelPending.IsZero())
 }
@@ -220,6 +241,11 @@ func (s *cameraSession) command(cmd sessionCommand) (ended bool) {
 			return false
 		}
 	}
+	// The motor obeys the newest request, and stands still for a recording.
+	switch cmd.Operation {
+	case "step", "play":
+		s.moves.stop()
+	}
 	switch cmd.Operation {
 	case "quality":
 		s.changeQuality(cmd)
@@ -229,6 +255,17 @@ func (s *cameraSession) command(cmd sessionCommand) (ended bool) {
 		step, cancel := context.WithTimeout(s.lifetime, 4*time.Second)
 		defer cancel()
 		s.sent(cmd.ID, s.playing == nil && s.channel == 0 && s.link.StepContext(step, cmd.Direction) == nil)
+	case "angle":
+		if s.playing != nil || s.channel != 0 || !supportsMove(s.model, "0") || !cmd.Target.reachable() {
+			s.refuse(cmd.ID, "unsupported")
+			return false
+		}
+		s.moves.start(s.lifetime, s.link, s.model, cmd.Target, func(angle cameraAngle, err error) {
+			select {
+			case s.angles <- angleReport{cmd.ID, angle, err}:
+			case <-s.lifetime.Done():
+			}
+		})
 	case "catalog":
 		if s.talkLease != "" || s.archiveBusy() {
 			s.refuse(cmd.ID, "cameraBusy")

@@ -327,6 +327,8 @@ test('every data entry a component names is classified against the storage contr
         'camera-address-recovery.json',
         'camera-presentation.json',
         'camera-presentation-cloud.json',
+        'camera-angles.json',
+        'camera-angles-cloud.json',
         'camera-power-state.json',
         'camera-power-unverified.json',
         'camera-xiaomi.dpapi',

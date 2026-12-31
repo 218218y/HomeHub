@@ -1,6 +1,7 @@
 // What the page scripts mount. They import it from camera-shell.js, which holds the only copy of React on the page.
 export { mountLivePage } from './cameras.tsx';
 export { mountCameraCard } from './camera-card.tsx';
+export type { Angle, AnglesView, SavedAngle } from './camera-angles.tsx';
 export { mountCameraEditor } from './camera-editor.tsx';
 export { mountCameraAccount } from './camera-account.tsx';
 export type { SettingsActions } from './camera-settings.tsx';

@@ -101,6 +101,25 @@ The Dual's HDR switch is separate from its unqualified WDR property (2.6).
 C500 Pro retains its three HDR choices. These detection settings control the
 camera's detectors. Tracking and physical movement are separate.
 
+### Saved angles
+
+The motor cameras report where they look over the picture's own connection (command
+0x112, operation 6): `angle` and `elevation`, each 0–100 of the range. Operation 13, which
+should set them, is accepted and ignored by all five installed motor models. HomeHub
+therefore moves in steps and reads the angle until it is reached.
+
+| Model                  | One step (pan / tilt) | List of saved angles  |
+| ---------------------- | --------------------- | --------------------- |
+| chuangmi.camera.061a03 | 4 / 7                 | Xiaomi, property 10.1 |
+| chuangmi.camera.046c04 | 3.5 / 13              | HomeHub               |
+| mxiang.camera.moc006   | 3.5 / 9               | HomeHub               |
+| mxiang.camera.c301     | 4 / 7.8               | Xiaomi, property 10.1 |
+| mxiang.camera.c500os   | 1.8 / 11              | Xiaomi, property 10.1 |
+
+A second step extends the first only when the motor rested for about a second before it;
+otherwise it is ignored. `camera_angle.go` waits for that before a longer movement. An
+angle is reached to within about one tick, a fifth of a step.
+
 ### Recording and monitoring report
 
 Card capacity and free space come from a single reply (properties 2 and 3 of the
@@ -127,6 +146,11 @@ Two mxiang models (mod11, mod13) publish 0 as "All Record" as well. The meaning 
 2 is therefore not known on these two models: it is neither shown nor offered.
 Every other row follows the published profile, and the installed cameras report the
 value of "always" in it.
+
+Xiaomi answers with the time at which each value was last reported. The installed HLC7
+went on reporting the card state "absent" from before its card was inserted, beside a
+fresh capacity. An "absent" that is older than a capacity is therefore dropped: the
+capacity proves the card, and the state is left out rather than guessed.
 
 Card codes 0–5 have the same names on all of these models: ready, absent, full,
 fault, formatting, ejected. C500 Dual and CW300 publish a range without names, so a

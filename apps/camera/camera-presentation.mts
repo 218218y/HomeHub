@@ -1,6 +1,6 @@
 import { dataDirectory as directory } from './runtime-paths.mts';
 import { readSettings, serialSettings, writeSettings } from './settings-file.mts';
-import { randomUUID } from 'node:crypto';
+import { newEdit, readProjection, waiting, type LocalEdit, type Projection } from './shared-setting.mts';
 import type { IncomingMessage } from 'node:http';
 
 interface Labels {
@@ -8,15 +8,7 @@ interface Labels {
   room: string;
 }
 // One saved camera, with the edit that still waits for the cloud.
-interface Entry extends Labels {
-  editId?: string;
-  editScope?: string | null;
-}
-interface Projection {
-  scope?: string;
-  items?: Record<string, Labels & { revision?: number }>;
-  processed?: Record<string, { editId?: string; conflict?: boolean }>;
-}
+type Entry = Labels & LocalEdit;
 
 const text = (value: unknown): value is string =>
   typeof value === 'string' && value.length <= 80 && !/[\u0000-\u001f\u007f]/u.test(value);
@@ -26,18 +18,11 @@ const validLabels = <T extends Partial<Labels>>(value: T | undefined): value is 
 const writes = serialSettings();
 const empty = { alias: '', room: '' };
 
-async function projection(location: URL): Promise<Projection> {
-  const value = await readSettings(new URL('camera-presentation-cloud.json', location));
-  return value.format === 1 && typeof value.scope === 'string' && value.items && value.processed ? value : {};
-}
+const projection = (location: URL) => readProjection<Labels>(new URL('camera-presentation-cloud.json', location));
 
-function displayed(id: string, local: Entry | undefined, cloud: Projection) {
+function displayed(id: string, local: Entry | undefined, cloud: Projection<Labels>) {
   const remote = cloud.items?.[id];
-  const hasPendingEdit =
-    local?.editId &&
-    (local.editScope === null || local.editScope === cloud.scope) &&
-    cloud.processed?.[id]?.editId !== local.editId;
-  return !hasPendingEdit && validLabels(remote) ? remote : local;
+  return !waiting(id, local, cloud) && validLabels(remote) ? remote : local;
 }
 
 // Every entry is checked by validLabels before it is used.
@@ -47,7 +32,7 @@ export async function cameraPresentation(location = directory) {
   try {
     const entries = await readEntries(new URL('camera-presentation.json', location));
     let cloudFailed = false;
-    const cloud = await projection(location).catch((): Projection => {
+    const cloud = await projection(location).catch((): Projection<Labels> => {
       cloudFailed = true;
       return {};
     });
@@ -114,20 +99,7 @@ export function saveCameraPresentation(
       throw Object.assign(new Error('Camera presentation changed'), { code: 'presentationConflict' });
     }
     if (current.alias === value.alias && current.room === value.room) return;
-    const pending =
-      previous?.editId &&
-      (previous.editScope === null || previous.editScope === cloud.scope) &&
-      previous.editId !== cloud.processed?.[id]?.editId;
-    const saved: Entry & { baseRevision: number; priorEdit: string | null } = {
-      ...previous,
-      alias: value.alias,
-      room: value.room,
-      editId: randomUUID(),
-      editScope: cloud.scope ?? null,
-      baseRevision: cloud.items?.[id]?.revision ?? 0,
-      priorEdit: pending ? previous.editId! : null,
-    };
-    entries[id] = saved;
+    entries[id] = { ...previous, alias: value.alias, room: value.room, ...newEdit(id, previous, cloud) };
     await writeSettings(file, entries);
   });
 }

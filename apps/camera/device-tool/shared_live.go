@@ -36,12 +36,16 @@ func serveSharedLive(ctx context.Context, pool *stream.SharedPool, key, openingL
 		laneOutput{id, &write, w}.send(kind, 0, []byte(body))
 	}
 	lanes := make(map[string]*liveLane)
+	var moves angleMoves
 	detach := func(lens string) {
 		lane := lanes[lens]
 		if lane == nil {
 			return
 		}
 		delete(lanes, lens)
+		if lens == "0" {
+			moves.stop()
+		}
 		lane.cancel()
 		lane.session.Close()
 	}
@@ -79,6 +83,7 @@ func serveSharedLive(ctx context.Context, pool *stream.SharedPool, key, openingL
 					send('E', cmd.ID, "unsupported")
 					continue
 				}
+				moves.stop()
 				stepCtx, finish := context.WithTimeout(ctx, 3*time.Second)
 				err := lane.session.StepContext(stepCtx, cmd.Direction)
 				finish()
@@ -87,6 +92,14 @@ func serveSharedLive(ctx context.Context, pool *stream.SharedPool, key, openingL
 				} else {
 					send('J', cmd.ID, "")
 				}
+			case "sharedAngle":
+				if lane == nil || cmd.Lens != "0" || !cmd.Target.reachable() {
+					send('E', cmd.ID, "unsupported")
+					continue
+				}
+				moves.start(ctx, lane.session, config.Model, cmd.Target, func(angle cameraAngle, err error) {
+					sendAngle(laneOutput{cmd.ID, &write, w}, angleReport{cmd.ID, angle, err})
+				})
 			case "sharedQuality":
 				if lane == nil || !supportsLiveQuality(config.Model) || (cmd.LiveQuality != "low" && cmd.LiveQuality != "high") {
 					send('E', cmd.ID, "unsupported")

@@ -63,6 +63,21 @@ test('shared playback attaches each lens, fences reattachments and drains the wo
   assert.equal(commands.at(-1).operation, 'sharedStep');
   packet(worker.stdout, 'J', commands.at(-1).id, '');
   await move;
+  // A newer movement takes the place of the last one, and the arrows stop both.
+  await assert.rejects(group.angle({ lens: '1' }, 'b', b.signal), /cameraInUse/);
+  const target = { angle: 38, elevation: 47.5 };
+  const older = assert.rejects(group.angle({ lens: '0' }, 'a', a.signal, { angle: 1, elevation: 2 }), /cameraUnav/);
+  const olderId = commands.at(-1).id;
+  const newer = group.angle({ lens: '0' }, 'a', a.signal, target);
+  assert.deepEqual([commands.at(-1).operation, commands.at(-1).target], ['sharedAngle', target]);
+  const newerId = commands.at(-1).id;
+  packet(worker.stdout, 'E', olderId, 'cameraUnavailable');
+  await older;
+  const nudge = group.step({ lens: '0' }, 'a', a.signal, 'up');
+  packet(worker.stdout, 'J', commands.at(-1).id, '');
+  await nudge;
+  packet(worker.stdout, 'J', newerId, JSON.stringify(target));
+  assert.deepEqual(await newer, target);
   packet(worker.stdout, 'M', right.id, '0000moof');
   await setImmediate();
   await assert.rejects(group.quality({ lens: '1' }, 'b', 'wrong-tab', b.signal, 'high'), /cameraInUse/);

@@ -2,12 +2,8 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/cloud"
 )
@@ -132,7 +128,7 @@ func cameraObservations(ctx context.Context, account powerProperties, did, model
 	}
 	result := map[string]any{}
 	// An unavailable SD service must not hide independent detection settings.
-	if found, err := readCameraProperties(ctx, account, did, storage); err == nil {
+	if found, err := readStorage(ctx, account, did, storage); err == nil {
 		result = storageReport(model, found)
 	}
 	if found, err := readCameraProperties(ctx, account, did, detection); err == nil {
@@ -143,22 +139,12 @@ func cameraObservations(ctx context.Context, account powerProperties, did, model
 			result["surveillanceEnd"] = end
 		}
 	}
-	if model == "mxiang.camera.c301" || model == "mxiang.camera.c500os" || model == "chuangmi.camera.061a03" {
-		props := positionProps()
-		if model == "chuangmi.camera.061a03" {
-			props["start"] = cloud.MiotProp{Siid: 11, Piid: 3}
-			props["end"] = cloud.MiotProp{Siid: 11, Piid: 4}
-		}
-		if found, err := readCameraProperties(ctx, account, did, props); err == nil {
-			if names := positionNames(found["positions"]); len(names) > 0 {
-				result["positions"] = names
-				if list, ok := parsePositions(did, found); ok {
-					result["presets"] = list.Views
-				}
-			}
-			start, ok := observationTime(found["start"])
-			end, valid := observationTime(found["end"])
-			if ok && valid {
+	if model == "chuangmi.camera.061a03" {
+		patrol := map[string]cloud.MiotProp{"start": {Siid: 11, Piid: 3}, "end": {Siid: 11, Piid: 4}}
+		if found, err := readCameraProperties(ctx, account, did, patrol); err == nil {
+			start, startKnown := observationTime(found["start"])
+			end, endKnown := observationTime(found["end"])
+			if startKnown && endKnown {
 				result["patrolWindow"] = start + "–" + end
 			}
 		}
@@ -166,36 +152,28 @@ func cameraObservations(ctx context.Context, account powerProperties, did, model
 	return result
 }
 
-// Expose labels only. Coordinates and vendor indices are not navigation authority.
-func positionNames(raw json.RawMessage) []string {
-	var payload string
-	var points []struct {
-		Idx  int
-		Name string
-		N    string
+// staleAbsence is how much older than the capacity a report of an absent card must be before it is not believed.
+const staleAbsence = 10 * 60
+
+// readStorage reads the card. The CW500 (isa.camera.hlc7) never told that a card was put into it: Xiaomi went on
+// answering "absent" from ten days before, beside a capacity that the camera had reported a moment ago. Such a state
+// counts as withheld.
+func readStorage(ctx context.Context, account powerProperties, did string, storage map[string]cloud.MiotProp) (map[string]json.RawMessage, error) {
+	replies, err := readCameraReplies(ctx, account, did, storage)
+	if err != nil {
+		return nil, err
 	}
-	if len(raw) > 32768 || json.Unmarshal(raw, &payload) != nil || json.Unmarshal([]byte(payload), &points) != nil || len(points) > 64 {
-		return nil
+	state, total := replies["sdStatus"], replies["sdTotal"]
+	code, known := observationInt(state.Value, 100)
+	capacity, _ := observationInt(total.Value, 1<<31)
+	if known && code == 1 && capacity > 0 && state.Updated > 0 && total.Updated-state.Updated > staleAbsence {
+		delete(replies, "sdStatus")
 	}
-	var names []string
-	seen := map[int]bool{}
-	for _, p := range points {
-		if p.Idx < 1 || p.Idx > 64 || seen[p.Idx] {
-			return nil
-		}
-		seen[p.Idx] = true
-		label := p.Name
-		if label == "" {
-			label = p.N
-		}
-		data, err := base64.StdEncoding.DecodeString(label)
-		name := strings.TrimSpace(string(data))
-		if err != nil || !utf8.Valid(data) || name == "" || len(data) > 128 || strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
-			continue
-		}
-		names = append(names, name)
+	result := make(map[string]json.RawMessage, len(replies))
+	for name, reply := range replies {
+		result[name] = reply.Value
 	}
-	return names
+	return result, nil
 }
 
 func storageReport(model string, found map[string]json.RawMessage) map[string]any {

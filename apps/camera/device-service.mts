@@ -11,6 +11,8 @@ import { archiveFiles } from './archive-files.mts';
 import { archiveQueue } from './archive-queue.mts';
 import type { UpdateStream } from './camera-addresses.mts';
 import { createCameraEvents } from './camera-events.mts';
+import { cameraAngleRoutes } from './camera-angle-routes.mts';
+import { cameraAngles } from './camera-angles.mts';
 import { cameraPowerState } from './camera-power-state.mts';
 import { createCameraPower, hasCameraSettings, hasLiveQuality } from './camera-power.mts';
 import { supportsTalk } from './camera-talk.mts';
@@ -172,6 +174,14 @@ export function createDeviceService({
     read: readPictures,
   });
   const handleFastVideos = fastVideoRoutes({ videos, cameraId, identities, send, headers, origin });
+  const handleAngles = cameraAngleRoutes({
+    angles: cameraAngles({ pictures: join(recordingDirectory(), 'camera-angles') }),
+    cameraId,
+    identities,
+    changeSetting: settings.changeSetting,
+    send,
+    origin,
+  });
   const { handle } = createDeviceRoutes({
     occupancy,
     addressing,
@@ -343,7 +353,7 @@ export function createDeviceService({
     /** Begins the work that no page asks for. */
     start: () => videos.start(),
     handle: async (req: IncomingMessage, res: Reply, url: URL) =>
-      (await handleFastVideos(req, res, url)) || (await handle(req, res, url)),
+      (await handleFastVideos(req, res, url)) || (await handleAngles(req, res, url)) || (await handle(req, res, url)),
     holdLive: liveSessions.holdLive,
     holdArchive: liveSessions.holdArchive,
     streamLive: liveSessions.streamLive,

@@ -1,5 +1,6 @@
 import type { SyncTask } from '../application-sync.mts';
 import { aircareScheduleEndpoint, aircareScheduleMinute, syncAircareSchedules } from './aircare-schedules.mts';
+import { syncCameraAngles } from './camera-angles-replica.mts';
 import { syncCameraPresentation } from './camera-presentation-replica.mts';
 import { syncClimateTimers } from './climate-timers-replica.mts';
 import { syncDreameAliases } from './dreame-alias-replica.mts';
@@ -58,8 +59,11 @@ export function applicationTasks(ports: { aircare: number }): SyncTask[] {
     {
       component: 'camera',
       scope: 'camera',
-      files: ['camera-presentation.json'],
-      read: syncCameraPresentation,
+      files: ['camera-presentation.json', 'camera-angles.json'],
+      async read(folder, api) {
+        const presented = await syncCameraPresentation(folder, api);
+        return (await syncCameraAngles(folder, api)) && presented;
+      },
     },
   ];
 }

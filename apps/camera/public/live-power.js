@@ -5,6 +5,7 @@ import { mountDeviceSettings, mountPowerConfirmation } from './camera-shell.js';
 import { reportCatalogIssue } from './live-catalog.js';
 import { canUseNativeActions } from './live-choice.js';
 import { byId, cameraPower, devices, page } from './live-page.js';
+import { fastVideos } from './live-fast-videos.js';
 import { reconcile, setWanted } from './live-player.js';
 import { archive, closeCardReview } from './live-review.js';
 import { updateTile } from './live-tile.js';
@@ -40,13 +41,10 @@ const askPower = async (camera, signal, change) => decodePowerState(await ask(ca
 
 export const deviceSettings = mountDeviceSettings(byId('camera-device-controls'), {
   allowed: (/** @type {Camera} */ camera) =>
-    Boolean(
-      page.canControl &&
-      page.active &&
-      devices.get(camera.id) === camera &&
-      canUseNativeActions(camera) &&
-      camera.features?.settings,
-    ),
+    Boolean(page.active && devices.get(camera.id) === camera && canUseNativeActions(camera)),
+  adjustable: camera => Boolean(page.canControl && camera.features?.settings),
+  hasFastVideos: camera => camera.features?.recordings === true,
+  openFastVideos: camera => fastVideos.open(camera, page.canControl),
   settings: async (camera, signal, change) => {
     const send = async () =>
       /** @type {import('./camera-shell.js').DeviceReply | undefined} */ (

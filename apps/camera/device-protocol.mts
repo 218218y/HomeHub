@@ -23,6 +23,7 @@ export const workerErrors = new Set([
   'powerUnverified',
   'cameraSettingsUnverified',
   'cameraSettingRejected',
+  'cameraAnglesChanged',
   'cameraEventsUnavailable',
   'livePeerClosed',
   'liveReadTimeout',
@@ -40,6 +41,7 @@ export const errorStatuses: Partial<Record<string, number>> = {
   cameraCancelled: 499,
   unverifiedBuild: 503,
   cameraSettingRejected: 409,
+  cameraAnglesChanged: 409,
 };
 // The native bridge may need 350 ms to stop talk, 450 ms to stop media,
 // and 1 s to notify/close CS2. Allow that bounded cleanup before killing it.

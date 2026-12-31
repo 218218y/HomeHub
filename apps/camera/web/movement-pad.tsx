@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Icon } from '../../../shared/ui/react/Icon.tsx';
 
 const directions = [
@@ -19,12 +19,15 @@ export function MovementPad({
   status,
   press,
   release,
+  children,
 }: {
   disabled: boolean;
   busy: boolean;
   status: string;
   press: (direction: Direction) => void;
   release: () => void;
+  /** What else moves the camera, beside the arrows. */
+  children?: ReactNode;
 }) {
   // What holds a button now: a pointer or a key. Only its own release ends the movement.
   const holder = useRef<number | string>(undefined);
@@ -64,16 +67,20 @@ export function MovementPad({
       data-no-reorder=""
       aria-busy={busy || undefined}
       onContextMenu={event => event.preventDefault()}
-      onKeyDown={event => {
-        const direction = directions.find(([, , , key]) => key === event.key)?.[0];
-        if (!direction) return;
-        event.preventDefault();
-        if (!event.repeat) hold(event.key, direction);
-      }}
-      onKeyUp={event => letGo(event.key)}
-      onBlur={() => typeof holder.current === 'string' && letGo(holder.current)}
     >
-      <div className="ptz-arrows" dir="ltr">
+      {children}
+      <div
+        className="ptz-arrows"
+        dir="ltr"
+        onKeyDown={event => {
+          const direction = directions.find(([, , , key]) => key === event.key)?.[0];
+          if (!direction) return;
+          event.preventDefault();
+          if (!event.repeat) hold(event.key, direction);
+        }}
+        onKeyUp={event => letGo(event.key)}
+        onBlur={() => typeof holder.current === 'string' && letGo(holder.current)}
+      >
         {directions.map(([direction, glyph, label]) => (
           <button
             key={direction}

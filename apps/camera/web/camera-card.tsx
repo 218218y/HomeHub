@@ -6,6 +6,7 @@ import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import type { RecordingView } from '../public/live-recording.js';
 import type { TalkView } from '../public/live-talk.js';
 import { cardTimeline } from './archive-workspace.tsx';
+import { CameraAngles, type AngleActions, type AnglesView } from './camera-angles.tsx';
 import { LiveQualityControls, type Profile, type Quality } from './live-quality.tsx';
 import { flag, mountView } from './mounted-view.tsx';
 import { MovementPad, type Direction } from './movement-pad.tsx';
@@ -40,8 +41,6 @@ type CardView = Identity & {
   timelineOpen: boolean | undefined;
   menuOpen: boolean;
   settings: boolean;
-  /** Hours of its recordings can become a short video. */
-  fastVideos: boolean;
   large: boolean;
   sizeHidden: boolean;
   fullscreen: boolean;
@@ -62,6 +61,7 @@ type CardView = Identity & {
   /** The camera has to be alone on the page before a conversation. */
   talkOpensCamera: boolean;
   movement: { disabled: boolean; busy: boolean; status: string } | undefined;
+  angles: AnglesView;
   quality: Quality;
   qualityChoice: Profile;
 };
@@ -72,7 +72,6 @@ type Actions = {
   edit: () => void;
   menu: () => void;
   settings: () => void;
-  fastVideos: () => void;
   size: () => void;
   fullscreen: () => void;
   focus: () => void;
@@ -87,6 +86,7 @@ type Actions = {
   download: () => void;
   press: (direction: Direction) => void;
   release: () => void;
+  angles: AngleActions;
 };
 type CardProps = CardView & { grid: Element; card: RefObject<HTMLElement | null>; actions: Actions };
 
@@ -103,7 +103,6 @@ const unread: Omit<CardView, keyof Identity> = {
   timelineOpen: undefined,
   menuOpen: false,
   settings: false,
-  fastVideos: false,
   large: false,
   sizeHidden: false,
   fullscreen: false,
@@ -121,6 +120,7 @@ const unread: Omit<CardView, keyof Identity> = {
   talkDisabled: false,
   talkOpensCamera: false,
   movement: undefined,
+  angles: { list: undefined, here: undefined, going: undefined, busy: false, status: '' },
   quality: {},
   qualityChoice: 'auto',
 };
@@ -212,7 +212,16 @@ function CameraCard(view: CardProps) {
         </div>
         <TalkStatus view={view.talk} />
         <PlaybackButtons view={view} />
-        {view.movement && <MovementPad {...view.movement} press={actions.press} release={actions.release} />}
+        {view.movement && (
+          <MovementPad {...view.movement} press={actions.press} release={actions.release}>
+            <CameraAngles
+              view={view.angles}
+              camera={view.name}
+              disabled={view.movement.disabled}
+              actions={actions.angles}
+            />
+          </MovementPad>
+        )}
       </div>
     </article>,
     view.grid,
@@ -285,15 +294,6 @@ function CornerButtons({ view }: { view: CardProps }) {
           aria-haspopup="dialog"
           hidden={!view.settings}
           onClick={actions.settings}
-        />
-        <TileButton
-          action="fast-videos"
-          camera={name}
-          label="סרטון מהיר"
-          icon="fast-forward"
-          aria-haspopup="dialog"
-          hidden={!view.fastVideos}
-          onClick={actions.fastVideos}
         />
         <TileButton
           action="size"

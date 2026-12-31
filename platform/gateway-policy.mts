@@ -50,8 +50,11 @@ const policy = {
       route('/api/devices/' + cameraId + '/fast-videos(?:/' + uuid + ')?'),
     ],
     control: [
-      route('/api/devices/' + cameraId + '/(?:step|control|quality|talk|power|settings|locate|catalog-warmup)', 'POST'),
-      route('/api/devices/' + cameraId + '/(?:power|settings)', 'GET'),
+      route(
+        '/api/devices/' + cameraId + '/(?:step|angle|angles|control|quality|talk|power|settings|locate|catalog-warmup)',
+        'POST',
+      ),
+      route('/api/devices/' + cameraId + '/(?:power|settings|angles(?:/[a-f0-9]{24})?)', 'GET'),
       route('/api/devices/' + cameraId + '/fast-videos', 'POST'),
       route('/api/live-recordings/' + cameraId + '/(?:start|follow|stop|status|ticket|release)', 'POST'),
       route('/api/live-recordings/download/' + uuid, 'GET'),

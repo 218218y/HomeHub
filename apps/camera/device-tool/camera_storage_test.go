@@ -185,6 +185,28 @@ func TestEveryCameraWithACardOffersFormat(t *testing.T) {
 	if actions := storageActions("chuangmi.camera.061a03", withheld); withheld["sdStatus"] != nil || !slices.Equal(actions, []string{"restart", "format", "recordingMode"}) {
 		t.Fatal("a card without a state offers", actions, withheld)
 	}
+	// A CW500 went on being "absent" after a card was put into it, while its capacity was reported again and again.
+	for _, c := range []struct {
+		total  string
+		since  int64
+		usable bool
+	}{{"62364544", 864000, true}, {"62364544", 30, false}, {"0", 864000, false}} {
+		stale := &cardFixture{cameraReportFixture: cameraReportFixture{values: map[[2]int]json.RawMessage{}, updated: map[[2]int]int64{}}}
+		properties, _ := cameraObservationProperties("isa.camera.hlc7")
+		for name, value := range map[string]string{"recordingMode": "0", "sdStatus": "1", "sdTotal": c.total, "sdFree": "0"} {
+			id := [2]int{properties[name].Siid, properties[name].Piid}
+			stale.values[id], stale.updated[id] = json.RawMessage(value), 1_797_886_874+c.since
+		}
+		stale.updated[[2]int{4, 1}] = 1_797_886_874
+		report := cameraObservations(t.Context(), stale, "camera", "isa.camera.hlc7")
+		if offered := slices.Contains(storageActions("isa.camera.hlc7", report), "format"); offered != c.usable || (report["sdStatus"] == nil) != c.usable {
+			t.Fatal("an old absence", c, report)
+		}
+		_, err := executeStorage(t.Context(), stale, "camera", "isa.camera.hlc7", storageChange{Action: "format", Capacity: 62364544})
+		if (err == nil) != c.usable || (len(stale.actions) == 1) != c.usable {
+			t.Fatal("format after an old absence", c, err)
+		}
+	}
 	// The restart is a remedy for a camera whose card service does not answer.
 	silent := testCard()
 	silent.rejectSD = true

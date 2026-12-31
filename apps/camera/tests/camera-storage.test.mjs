@@ -66,16 +66,3 @@ test('advanced controls require an observed inactive feature and a qualified opt
     assert.equal(validSettingsReply(reply), true);
   }
 });
-
-test('preset controls accept only a camera-bound selection or a short replacement name', () => {
-  const expected = { id: 8, name: 'שער', active: false, revision: 'b'.repeat(64) };
-  const request = { setting: 'position', expected, value: null };
-  assert.ok(validSettingChange(request));
-  assert.ok(validSettingChange({ ...request, value: 'כניסה' }));
-  for (const value of [8, '', {}, 'a'.repeat(49)]) assert.equal(validSettingChange({ ...request, value }), false);
-  assert.equal(validSettingChange({ ...request, expected: { ...expected, id: 0 } }), false);
-  const reply = { values: {}, writable: [], observations: { presets: [expected] } };
-  assert.ok(validSettingsReply(reply));
-  reply.observations.presets.push(expected);
-  assert.equal(validSettingsReply(reply), false);
-});

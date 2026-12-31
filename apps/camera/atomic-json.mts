@@ -1,1 +1,1 @@
-export { writeAtomicJson } from '../../shared/node/atomic-json.mts';
+export { writeAtomicFile, writeAtomicJson } from '../../shared/node/atomic-json.mts';

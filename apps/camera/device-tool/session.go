@@ -37,6 +37,7 @@ type sessionCommand struct {
 	ID                uint32            `json:"id"`
 	Operation         string            `json:"operation"`
 	Direction         string            `json:"direction"`
+	Target            *cameraAngle      `json:"target,omitempty"`
 	Lens              string            `json:"lens,omitempty"`
 	LiveQuality       string            `json:"liveQuality,omitempty"`
 	Start             int64             `json:"start"`

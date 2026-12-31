@@ -118,7 +118,8 @@ background reconcile does not disconnect the Dreame run worker; maintenance does
 ## Verified
 
 `tests/cluster/dreame-presence.sql` and `tests/cluster/climate-timers.sql`,
-`tests/cluster/sync-heads.sql` (heads, ring once per scope and transaction, silence for
+`tests/cluster/camera-angles.sql` (saved camera angles, which share the head and the ring `camera` with names and
+rooms), `tests/cluster/sync-heads.sql` (heads, ring once per scope and transaction, silence for
 heartbeats, failure isolation, authorization), `tests/cluster/realtime-bell.test.mjs` (a fake
 Phoenix server), `tests/cluster/sync-gate.test.mjs` and `tests/cluster/shadow-agent.test.mjs`.
 On the hosted sandbox project the same ring, policy and client were exercised with two real

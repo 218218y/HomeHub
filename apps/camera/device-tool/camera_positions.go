@@ -1,143 +1,206 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/spec8472/xiaomi-viewer/bridge/internal/cloud"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/spec8472/xiaomi-viewer/bridge/internal/cloud"
 )
 
-type presetView struct {
-	ID       int    `json:"id"`
-	Name     string `json:"name"`
-	Revision string `json:"revision"`
-	Active   bool   `json:"active"`
+// Some models keep their saved angles themselves, in one list that the Xiaomi app edits too. HomeHub adds, renames and
+// removes entries of that list. It never touches the others: they are written back byte for byte.
+
+var positionProperty = cloud.MiotProp{Siid: 10, Piid: 1}
+
+const (
+	mostPositions     = 64
+	longestPosition   = 48
+	positionListLimit = 32768
+)
+
+func keepsPositions(model string) bool {
+	return model == "mxiang.camera.c301" || model == "chuangmi.camera.061a03" || model == "mxiang.camera.c500os"
 }
+
+type savedPosition struct {
+	Index int    `json:"index"`
+	Name  string `json:"name"`
+	cameraAngle
+	raw json.RawMessage
+}
+
 type positionList struct {
-	Views  []presetView
-	Raw    string
-	Active int
-	On     bool
+	Positions []savedPosition `json:"positions"`
+	// Revision names this very list of this very camera. A change is made only to the list that was shown.
+	Revision string `json:"revision"`
+	raw      string
 }
 
-func positionProps() map[string]cloud.MiotProp {
-	return map[string]cloud.MiotProp{"positions": {Siid: 10, Piid: 1}, "active": {Siid: 10, Piid: 2}, "power": {Siid: 2, Piid: 1}}
+// positionChange is one edit. Index names the entry, except for a new one.
+type positionChange struct {
+	Action   string       `json:"action"`
+	Revision string       `json:"revision"`
+	Index    int          `json:"index,omitempty"`
+	Name     string       `json:"name,omitempty"`
+	Angle    *cameraAngle `json:"angle,omitempty"`
 }
-func parsePositions(did string, v map[string]json.RawMessage) (positionList, bool) {
-	var l positionList
-	var points []struct {
-		Idx int
-		Pos string
+
+func validPositionName(name string) bool {
+	return name != "" && len(name) <= longestPosition && utf8.ValidString(name) && strings.TrimSpace(name) == name &&
+		!strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
+}
+
+func (c *positionChange) valid() bool {
+	if c == nil || len(c.Revision) != 64 {
+		return false
 	}
-	names := positionNames(v["positions"])
-	if len(names) == 0 || json.Unmarshal(v["positions"], &l.Raw) != nil || json.Unmarshal([]byte(l.Raw), &points) != nil || len(names) != len(points) || string(v["active"]) == "null" || json.Unmarshal(v["active"], &l.Active) != nil || l.Active < 0 || l.Active > 64 || json.Unmarshal(v["power"], &l.On) != nil {
-		return l, false
+	entry := c.Index >= 1 && c.Index <= mostPositions
+	switch c.Action {
+	case "add":
+		return c.Index == 0 && validPositionName(c.Name) && c.Angle != nil && c.Angle.valid()
+	case "rename":
+		return entry && validPositionName(c.Name) && c.Angle == nil
+	case "remove":
+		return entry && c.Name == "" && c.Angle == nil
 	}
-	rev := fmt.Sprintf("%x", sha256.Sum256([]byte(did+"\x00"+l.Raw)))
-	for i, p := range points {
-		var coords []float64
-		if json.Unmarshal([]byte(p.Pos), &coords) != nil || len(coords) != 2 {
+	return false
+}
+
+func parsePositions(did, raw string) (positionList, bool) {
+	list := positionList{Positions: []savedPosition{}, raw: raw,
+		Revision: fmt.Sprintf("%x", sha256.Sum256([]byte(did+"\x00"+raw)))}
+	var entries []json.RawMessage
+	if len(raw) > positionListLimit || json.Unmarshal([]byte(raw), &entries) != nil || entries == nil || len(entries) > mostPositions {
+		return positionList{}, false
+	}
+	for _, entry := range entries {
+		var fields struct {
+			Idx          int
+			Name, N, Pos string
+		}
+		var place []float64
+		if json.Unmarshal(entry, &fields) != nil || json.Unmarshal([]byte(fields.Pos), &place) != nil || len(place) != 2 ||
+			fields.Idx < 1 || fields.Idx > mostPositions {
 			return positionList{}, false
 		}
-		l.Views = append(l.Views, presetView{p.Idx, names[i], rev, p.Idx == l.Active})
+		name, err := base64.StdEncoding.DecodeString(fields.Name + fields.N)
+		position := savedPosition{fields.Idx, strings.TrimSpace(strings.ToValidUTF8(string(name), "")), cameraAngle{place[0], place[1]}, entry}
+		taken := slices.ContainsFunc(list.Positions, func(p savedPosition) bool { return p.Index == position.Index })
+		if err != nil || !position.valid() || taken {
+			return positionList{}, false
+		}
+		list.Positions = append(list.Positions, position)
 	}
-	return l, true
-}
-func positionChange(c *cameraSettingChange, model string) (presetView, string, bool) {
-	var p presetView
-	var name string
-	if (model != "mxiang.camera.c301" && model != "chuangmi.camera.061a03" && model != "mxiang.camera.c500os") || c == nil || c.Setting != "position" || len(c.On) > 0 || json.Unmarshal(c.Expected, &p) != nil || len(p.Revision) != 64 || p.ID < 1 || p.ID > 64 || p.Name == "" {
-		return p, name, false
-	}
-	if string(c.Value) == "null" {
-		return p, name, true
-	}
-	if json.Unmarshal(c.Value, &name) != nil || name == "" || strings.TrimSpace(name) != name || len(name) > 48 || strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
-		return p, name, false
-	}
-	return p, name, true
+	return list, true
 }
 
-// Keep the original coordinates and vendor metadata byte for byte.
-func renamedList(l positionList, p presetView, name string) (string, bool) {
-	old := `"` + base64.StdEncoding.EncodeToString([]byte(p.Name)) + `"`
-	if strings.Count(l.Raw, old) != 1 {
-		return "", false
+// newEntry writes an entry as the Xiaomi app of this model writes it.
+func newEntry(model string, index int, name string, angle cameraAngle) json.RawMessage {
+	number := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+	place := "[" + number(angle.Angle) + "," + number(angle.Elevation) + "]"
+	encoded := base64.StdEncoding.EncodeToString([]byte(name))
+	if model == "mxiang.camera.c500os" {
+		return fmt.Appendf(nil, `{"idx":%d,"pos":"%s","l":%d,"n":"%s"}`, index, place, index, encoded)
 	}
-	next := strings.Replace(l.Raw, old, `"`+base64.StdEncoding.EncodeToString([]byte(name))+`"`, 1)
-	encoded, _ := json.Marshal(next)
-	names := positionNames(encoded)
-	if len(names) != len(l.Views) {
-		return "", false
-	}
-	for i, v := range l.Views {
-		want := v.Name
-		if v.ID == p.ID {
-			want = name
-		} else if v.Name == name {
-			return "", false
-		}
-		if names[i] != want {
-			return "", false
-		}
-	}
-	return next, true
+	return fmt.Appendf(nil, `{"idx":%d,"location":%d,"name":"%s","pos":"%s"}`, index, index, encoded, place)
 }
-func writePosition(ctx context.Context, a powerProperties, did, model string, c *cameraSettingChange) (map[string]any, error) {
-	p, name, ok := positionChange(c, model)
+
+// changed returns the list as it should be after the edit.
+func (l positionList) changed(model string, c positionChange) (string, bool) {
+	at := slices.IndexFunc(l.Positions, func(p savedPosition) bool { return p.Index == c.Index })
+	if c.Name != "" && slices.ContainsFunc(l.Positions, func(p savedPosition) bool { return p.Name == c.Name && p.Index != c.Index }) {
+		return "", false
+	}
+	entries := make([]json.RawMessage, 0, len(l.Positions)+1)
+	for _, position := range l.Positions {
+		entries = append(entries, position.raw)
+	}
+	switch {
+	case c.Action == "add" && len(entries) < mostPositions:
+		index := 1
+		for slices.ContainsFunc(l.Positions, func(p savedPosition) bool { return p.Index == index }) {
+			index++
+		}
+		entries = append(entries, newEntry(model, index, c.Name, *c.Angle))
+	case c.Action == "rename" && at >= 0:
+		quoted := func(name string) []byte {
+			return []byte(`"` + base64.StdEncoding.EncodeToString([]byte(name)) + `"`)
+		}
+		if bytes.Count(entries[at], quoted(l.Positions[at].Name)) != 1 {
+			return "", false
+		}
+		entries[at] = bytes.Replace(entries[at], quoted(l.Positions[at].Name), quoted(c.Name), 1)
+	case c.Action == "remove" && at >= 0:
+		entries = slices.Delete(entries, at, at+1)
+	default:
+		return "", false
+	}
+	return "[" + string(bytes.Join(asBytes(entries), []byte(","))) + "]", true
+}
+
+func asBytes(entries []json.RawMessage) [][]byte {
+	parts := make([][]byte, len(entries))
+	for i, entry := range entries {
+		parts[i] = entry
+	}
+	return parts
+}
+
+var errPositionsChanged = errors.New("the saved angles changed")
+
+func readPositions(ctx context.Context, account powerProperties, did string) (positionList, error) {
+	found, err := readCameraProperties(ctx, account, did, map[string]cloud.MiotProp{"positions": positionProperty})
+	if err != nil {
+		return positionList{}, err
+	}
+	var raw string
+	if json.Unmarshal(found["positions"], &raw) != nil {
+		return positionList{}, errSettingUnknown
+	}
+	list, ok := parsePositions(did, raw)
 	if !ok {
-		return nil, errSettingUnknown
+		return positionList{}, errSettingUnknown
 	}
-	read := func() (positionList, bool) {
-		v, err := readCameraProperties(ctx, a, did, positionProps())
-		if err != nil {
-			return positionList{}, false
+	return list, nil
+}
+
+// changePositions sends one edit once, and answers with the list that the camera reports afterwards.
+func changePositions(ctx context.Context, account powerProperties, did, model string, change positionChange) (positionList, error) {
+	list, err := readPositions(ctx, account, did)
+	if err != nil {
+		return positionList{}, err
+	}
+	next, ok := list.changed(model, change)
+	if list.Revision != change.Revision || !ok {
+		return positionList{}, errPositionsChanged
+	}
+	if next == list.raw {
+		return list, nil
+	}
+	send, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+	property := positionProperty
+	property.Value = next
+	// The answer may be lost although the camera took the list. Only the list itself tells.
+	_, _ = account.MiotSetContext(send, did, []cloud.MiotProp{property})
+	cancel()
+	for _, wait := range []time.Duration{200, 700, 1500, 2200} {
+		if err := pause(ctx, wait*time.Millisecond); err != nil {
+			return positionList{}, err
 		}
-		return parsePositions(did, v)
-	}
-	l, ok := read()
-	if !ok || !l.On {
-		return nil, errSettingUnknown
-	}
-	matched := false
-	for _, v := range l.Views {
-		if p == v {
-			matched = true
-		}
-	}
-	if !matched {
-		return nil, errSettingUnknown
-	}
-	next := l.Raw
-	prop := cloud.MiotProp{Siid: 10, Piid: 2, Value: p.ID}
-	if name != "" {
-		next, ok = renamedList(l, p, name)
-		if !ok {
-			return nil, errSettingUnknown
-		}
-		prop.Piid = 1
-		prop.Value = next
-	}
-	if (name == "" && !p.Active) || (name != "" && next != l.Raw) {
-		send, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
-		_, _ = a.MiotSetContext(send, did, []cloud.MiotProp{prop})
-		cancel()
-	}
-	for _, wait := range []time.Duration{400, 900, 1600, 2200} {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(wait * time.Millisecond):
-		}
-		after, valid := read()
-		if valid && after.Raw == next && (name != "" || after.Active == p.ID) {
-			return map[string]any{"presets": after.Views}, nil
+		if after, err := readPositions(ctx, account, did); err == nil && after.raw == next {
+			return after, nil
 		}
 	}
-	return nil, errSettingUnknown
+	return positionList{}, errSettingUnknown
 }

@@ -50,6 +50,8 @@ type powerProperty struct {
 	PIID  int             `json:"piid"`
 	Code  *int            `json:"code"`
 	Value json.RawMessage `json:"value"`
+	// When the camera reported the value, in seconds. Xiaomi answers with what it remembers.
+	Updated int64 `json:"updateTime"`
 }
 
 func powerResults(body json.RawMessage, did string) (map[int]powerProperty, error) {

@@ -44,6 +44,9 @@ export interface ViewingSession extends DeviceSession, Pick<TalkSession, 'talkTu
   archiveInterrupted?: boolean;
 }
 
+/** The tool itself gives a movement 12 seconds. */
+export const movementMs = 15000;
+
 export function connectDeviceSession(
   worker: SessionWorker,
   receive: (kind: string, id: number, bytes: Buffer) => unknown,
@@ -236,12 +239,13 @@ export function bindDeviceSession(
         }
       };
       const abort = () => cancel(new DeviceError('timedOut', 504));
+      const commandTimeouts: Partial<Record<string, number>> = { catalog: catalogTimeout, angle: movementMs };
       const { start, duration, following }: CommandFields = fields;
       const tail = following?.at(-1);
       const window = tail ? tail.start + tail.duration - start! : duration!;
       let timeout: NodeJS.Timeout = setTimeout(
         abort,
-        operation === 'play' ? (window + 25) * 1000 : operation === 'catalog' ? catalogTimeout : 4500,
+        operation === 'play' ? (window + 25) * 1000 : (commandTimeouts[operation] ?? 4500),
       ).unref();
       commandSignal.addEventListener('abort', abort, { once: true });
       requests.set(id, {

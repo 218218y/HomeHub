@@ -2,6 +2,7 @@
 import { createHmac } from 'node:crypto';
 import type { IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
+import { validAngle } from './angle-rules.mts';
 import type { archiveQueue } from './archive-queue.mts';
 import { requireArchiveSession } from './archive-request.mts';
 import type { createCameraEvents } from './camera-events.mts';
@@ -81,8 +82,8 @@ type CameraCall = DeviceCall & { target: CameraTarget };
 type Archive = ReturnType<typeof archiveOptions>;
 
 const matcher =
-  /^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|archive|session|locate|control|talk|power|settings|events|event-image|catalog-warmup|quality)(?:\/(\d{1,10}))?)$/;
-const commands = new Set(['step', 'locate', 'control', 'talk', 'catalog-warmup', 'quality']);
+  /^\/api\/(?:device-capabilities|devices\/([a-f0-9]{24})\/(step|angle|archive|session|locate|control|talk|power|settings|events|event-image|catalog-warmup|quality)(?:\/(\d{1,10}))?)$/;
+const commands = new Set(['step', 'angle', 'locate', 'control', 'talk', 'catalog-warmup', 'quality']);
 // These answer from what is known already. They never start the native program to list the cameras.
 const cachedActions = new Set(['catalog-warmup', 'quality']);
 const hasBody = (req: IncomingMessage) =>
@@ -135,7 +136,7 @@ function checkMethod(req: IncomingMessage, action: string, prepare: boolean, ori
 }
 
 function supportsAction(target: CameraTarget, action: string, review: boolean) {
-  if (action === 'step' || action === 'control') return target.move;
+  if (['step', 'angle', 'control'].includes(action)) return target.move;
   if (action === 'session') return review ? target.recordings : target.direct;
   if (action === 'locate') return target.singleSource;
   return target.recordings;
@@ -455,10 +456,30 @@ export function createDeviceRoutes({
     return active?.id === id && active.owner === owner ? active : undefined;
   };
 
+  // The picture and the pad open together. The session may be a moment behind.
+  async function openingSession({ group }: CameraTarget, signal: AbortSignal) {
+    for (let attempt = 0; !sessions.has(group) && !shared.has(group) && attempt < 10; attempt++)
+      await delay(150, undefined, { signal });
+  }
+
+  /** Turns the camera to an angle, or only reads where it looks. It travels with the picture, which is open already. */
+  async function angle({ req, id, target, abort, json }: CameraCall, owner: string | null) {
+    const { target: wanted, ...rest } = (await input(req)) ?? {};
+    if (!owner || Object.keys(rest).length || (wanted !== undefined && !validAngle(wanted)))
+      throw new DeviceError('invalidRequest', 400);
+    await openingSession(target, abort.signal);
+    const session = ownSession(target, id, owner);
+    const sharedSession = shared.get(target.group);
+    if (!session && !sharedSession) throw new DeviceError('cameraBusy', 409);
+    const reached = session
+      ? await session.command('angle', { target: wanted }, abort.signal)
+      : await sharedSession!.angle(target, owner, abort.signal, wanted);
+    if (!validAngle(reached)) throw new DeviceError('cameraUnavailable');
+    json({ angle: reached.angle, elevation: reached.elevation });
+  }
+
   async function step({ req, id, target, configured, abort, json }: CameraCall, owner: string | null) {
-    // The picture and the pad open together. The session may be a moment behind.
-    for (let attempt = 0; owner && !sessions.has(target.group) && !shared.has(target.group) && attempt < 10; attempt++)
-      await delay(150, undefined, { signal: abort.signal });
+    if (owner) await openingSession(target, abort.signal);
     const session = ownSession(target, id, owner);
     const body = await input(req);
     if (!body || !directions.has(body.direction)) throw new DeviceError('invalidRequest', 400);
@@ -510,6 +531,7 @@ export function createDeviceRoutes({
     if (owner !== null && !/^[a-f0-9-]{36}$/.test(owner)) throw new DeviceError('invalidRequest', 400);
     if (action === 'session') return openSession(call, owner, review);
     if (action === 'step') return step(call, owner);
+    if (action === 'angle') return angle(call, owner);
     const session = ownSession(target, id, owner);
     await serveArchive({ ...call, ...archive, owner, session, cachedExport, indexKey }, reply);
   }

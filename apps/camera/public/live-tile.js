@@ -246,8 +246,8 @@ function tileView(camera) {
     wanted,
     interrupted: Boolean(camera.autoplayBlocked || camera.stalled || camera.archivePaused),
     recordings: Boolean(usable && features?.recordings),
-    settings: Boolean(page.canControl && usable && features?.settings),
-    fastVideos: Boolean(!shortcut && usable && features?.recordings),
+    // The fast videos are there for everyone who may see the recordings.
+    settings: Boolean(usable && ((page.canControl && features?.settings) || (!shortcut && features?.recordings))),
     large: preferences.large.has(camera.layoutId),
     sizeHidden: sizeHidden(camera),
     fullscreen,
@@ -271,6 +271,7 @@ function tileView(camera) {
       page.canControl && features?.move && usesNative(camera)
         ? { ...camera.moveState, disabled: !canMoveCamera(camera) }
         : undefined,
+    angles: camera.angleState,
     ...qualityView(camera),
   };
 }

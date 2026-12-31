@@ -94,17 +94,20 @@ export type DeviceReply = {
   storageResult?: 'accepted' | 'verified';
   surveillanceWindowWritable?: boolean;
 };
-type Preset = NonNullable<CameraObservations['presets']>[number];
-type PositionChange = { setting: 'position'; expected: Preset; value: string | null };
 type Change = { setting: string; expected: Value } & ({ on: boolean } | { value: number });
 type Field = { key: string; label: string; detail: string; value: Value; options: Option[]; writable: boolean };
 type Host<Camera> = {
   allowed: (camera: Camera) => boolean;
+  /** Whether this person may change the settings of the camera itself. */
+  adjustable: (camera: Camera) => boolean;
+  /** Whether hours of its recordings can become a short video. */
+  hasFastVideos: (camera: Camera) => boolean;
+  openFastVideos: (camera: Camera) => void;
   /** The settings that the camera reports now, or its answer to a change. */
   settings: (
     camera: Camera,
     signal: AbortSignal,
-    change?: Change | StorageChange | WindowChange | PositionChange,
+    change?: Change | StorageChange | WindowChange,
   ) => Promise<DeviceReply | undefined>;
   hasPower: (camera: Camera) => boolean;
   /** Whether the camera is on. */
@@ -121,6 +124,8 @@ type Session<Camera> = {
 };
 type View = {
   name: string;
+  adjustable: boolean;
+  fastVideos: boolean;
   status: string;
   busy: boolean;
   fields: Field[];
@@ -135,9 +140,9 @@ type Actions = {
   refresh: () => void;
   change: (field: Field, value: Value) => void;
   storage: (change: StorageChange) => void;
-  position: (change: PositionChange) => Promise<boolean>;
   surveillance: (change: WindowChange) => Promise<boolean>;
   switchPower: (on: boolean) => void;
+  fastVideos: () => void;
 };
 
 /** The settings of this camera that can be shown. A choice without the list it was made from cannot. */
@@ -165,11 +170,11 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     refresh: () => void load(current),
     change: (field, value) => void change(field, value),
     storage: request => void updateStorage(request),
-    position: updatePosition,
     surveillance: updateSurveillance,
     switchPower: on => void switchPower(on),
+    fastVideos: () => valid(current) && host.openFastVideos(current.camera),
   };
-  const blank: View = {
+  const blank: Omit<View, 'adjustable' | 'fastVideos'> = {
     name: '',
     status: '',
     busy: true,
@@ -179,7 +184,13 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     storage: {},
     power: undefined,
   };
-  const view = mountView(element, DeviceSettings, { ...blank, dialog, actions });
+  const view = mountView(element, DeviceSettings, {
+    ...blank,
+    adjustable: false,
+    fastVideos: false,
+    dialog,
+    actions,
+  });
 
   const valid = (session: Session<Camera> | undefined): session is Session<Camera> =>
     session !== undefined && session === current && dialog.current?.open === true && host.allowed(session.camera);
@@ -292,34 +303,6 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     if (valid(session)) view.update({ status: message });
   }
 
-  async function updatePosition(change: PositionChange) {
-    const session = current;
-    if (!valid(session) || session.busy) return false;
-    const moving = change.value === null;
-    hold(session, { status: moving ? 'עובר לזווית השמורה…' : 'שומר שם במצלמה…' });
-    let verified = false;
-    try {
-      const reply = await host.settings(session.camera, session.lifetime.signal, change);
-      const result = reply?.observations?.presets?.find(p => p.id === change.expected.id);
-      verified =
-        !!result &&
-        (moving ? result.active && result.revision === change.expected.revision : result.name === change.value);
-    } catch {
-      /* Read the camera again without retrying a write. */
-    }
-    if (!valid(session)) return false;
-    session.busy = false;
-    await load(session);
-    if (!valid(session)) return false;
-    view.update({
-      status: verified
-        ? moving
-          ? 'המצלמה דיווחה שהזווית שנבחרה פעילה.'
-          : 'השם נשמר במצלמה.'
-        : 'השינוי לא אומת. בדקו את הזוויות ורעננו לפני ניסיון נוסף.',
-    });
-    return verified;
-  }
   async function updateSurveillance(change: WindowChange) {
     const session = current;
     if (!valid(session) || session.busy) return false;
@@ -367,9 +350,16 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     open(camera: Camera) {
       if (!host.allowed(camera) || dialog.current?.open) return;
       current = { camera, lifetime: new AbortController(), busy: false, observations: {} };
-      view.update({ ...blank, name: camera.name });
+      const adjustable = host.adjustable(camera);
+      view.update({
+        ...blank,
+        name: camera.name,
+        busy: adjustable,
+        adjustable,
+        fastVideos: host.hasFastVideos(camera),
+      });
       dialog.current?.showModal();
-      void load(current);
+      if (adjustable) void load(current);
     },
     close: () => dialog.current?.close(),
   };
@@ -416,6 +406,8 @@ const sections = [
 function DeviceSettings({
   dialog,
   name,
+  adjustable,
+  fastVideos,
   status,
   busy,
   fields,
@@ -486,37 +478,18 @@ function DeviceSettings({
           />
         )}
         <div id="camera-device-settings-fields" className="camera-device-settings-fields">
-          {observations.positions?.length || observations.patrolWindow ? (
-            <section aria-label="עמדות וסיור">
+          {observations.patrolWindow && (
+            <section aria-label="סיור">
               <h3>
                 <Icon name="camera" />
-                עמדות וסיור
+                סיור
               </h3>
-              {observations.patrolWindow && (
-                <div className="setting-switch">
-                  <strong>שעות סיור שמורות</strong>
-                  <bdi dir="ltr">{observations.patrolWindow}</bdi>
-                </div>
-              )}
-              {observations.presets?.length ? (
-                <PositionPanel
-                  key={observations.presets[0]?.revision}
-                  items={observations.presets}
-                  disabled={busy || power?.on === false}
-                  submit={actions.position}
-                />
-              ) : observations.positions?.length ? (
-                <div className="camera-observation">
-                  <strong>עמדות שמורות במצלמה</strong>
-                  <div className="position-tags">
-                    {observations.positions.map((name, i) => (
-                      <bdi key={i}>{name}</bdi>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
+              <div className="setting-switch">
+                <strong>שעות סיור שמורות</strong>
+                <bdi dir="ltr">{observations.patrolWindow}</bdi>
+              </div>
             </section>
-          ) : null}
+          )}
           {sections.map(({ heading, icon, matches }) => {
             const items = fields.filter(matches);
             if (!items.length) return null;
@@ -537,6 +510,23 @@ function DeviceSettings({
               </section>
             );
           })}
+          {fastVideos && (
+            <section aria-label="סרטון מהיר">
+              <h3>
+                <Icon name="fast-forward" />
+                סרטון מהיר
+              </h3>
+              <div className="setting-switch">
+                <span>
+                  <strong>שעות של הקלטה בסרטון קצר</strong>
+                  <small>הכנה, תזמון קבוע, צפייה והורדה</small>
+                </span>
+                <button type="button" className="button" aria-haspopup="dialog" onClick={actions.fastVideos}>
+                  פתיחה
+                </button>
+              </div>
+            </section>
+          )}
         </div>
       </div>
       <form method="dialog" className="camera-edit-actions">
@@ -544,6 +534,7 @@ function DeviceSettings({
           type="button"
           className="button"
           id="camera-device-settings-refresh"
+          hidden={!adjustable}
           disabled={busy}
           onClick={actions.refresh}
         >
@@ -659,87 +650,5 @@ function SettingField({ field, busy, change }: { field: Field; busy: boolean; ch
         />
       )}
     </label>
-  );
-}
-
-function PositionPanel({
-  items,
-  disabled,
-  submit,
-}: {
-  items: Preset[];
-  disabled: boolean;
-  submit: Actions['position'];
-}) {
-  const [editing, edit] = useState<number>();
-  const [name, setName] = useState('');
-  const value = name.trim();
-  const error = !value
-    ? 'הזינו שם'
-    : new TextEncoder().encode(value).length > 48
-      ? 'השם ארוך מדי'
-      : items.some(p => p.id !== editing && p.name === value)
-        ? 'השם כבר בשימוש'
-        : '';
-  return (
-    <div className="preset-list">
-      {items.map(p => (
-        <div key={p.id} className="preset-card" data-active={p.active}>
-          {editing === p.id ? (
-            <form
-              onSubmit={e => {
-                e.preventDefault();
-                if (!disabled && !error && value !== p.name)
-                  void submit({ setting: 'position', expected: p, value }).then(ok => {
-                    if (ok) edit(undefined);
-                  });
-              }}
-            >
-              <input
-                aria-label="שם הזווית"
-                dir="auto"
-                autoFocus
-                value={name}
-                maxLength={48}
-                disabled={disabled}
-                onChange={e => setName(e.target.value)}
-              />
-              <button type="submit" disabled={disabled || !!error || value === p.name}>
-                שמירה
-              </button>
-              <button type="button" disabled={disabled} onClick={() => edit(undefined)}>
-                ביטול
-              </button>
-              {error && <small role="alert">{error}</small>}
-            </form>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="preset-target"
-                disabled={disabled || editing !== undefined || p.active}
-                aria-current={p.active}
-                onClick={() => void submit({ setting: 'position', expected: p, value: null })}
-              >
-                <Icon name="camera" />
-                <bdi>{p.name}</bdi>
-                <span>{p.active ? 'פעילה' : 'מעבר לזווית'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={disabled || editing !== undefined}
-                aria-label={'עריכת שם הזווית ' + p.name}
-                onClick={() => {
-                  edit(p.id);
-                  setName(p.name);
-                }}
-              >
-                עריכת שם
-              </button>
-            </>
-          )}
-        </div>
-      ))}
-    </div>
   );
 }

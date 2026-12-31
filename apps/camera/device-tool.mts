@@ -101,6 +101,7 @@ const operationTimeouts = {
   sharedLive: 15000,
   cameraPower: 20000,
   cameraSettings: 25000,
+  cameraPositions: 15000,
   cameraEvents: 14000,
   cameraEventImage: 14000,
   xiaomiStatus: 4000,
