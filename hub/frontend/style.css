@@ -208,14 +208,14 @@
   margin-block-start: 16px;
   border: 1px solid var(--edge);
   background: var(--surface);
-  border-radius: 22px;
+  border-radius: var(--radius-4xl);
   overflow: clip;
 }
 .schedule-center :is(button, a, input) {
   color: inherit;
   font: inherit;
   min-height: 42px;
-  border-radius: 14px;
+  border-radius: var(--radius-2xl);
   border: 1px solid transparent;
   background: transparent;
   padding: 8px 13px;
@@ -249,7 +249,7 @@
 }
 .schedule-toggle b {
   margin-inline-start: auto;
-  font-size: 22px;
+  font-size: var(--text-3xl);
 }
 .schedule-toggle[aria-expanded='true'] b {
   transform: rotate(180deg);
@@ -257,7 +257,7 @@
 .schedule-center small {
   display: block;
   color: var(--muted);
-  font-size: 0.87rem;
+  font-size: var(--text-base);
   margin-block: 3px;
 }
 .schedule-body {
@@ -278,7 +278,7 @@
 .schedule-tools button[aria-pressed='true'] {
   background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--accent);
-  font-weight: 700;
+  font-weight: var(--weight-bold);
 }
 .schedule-tools input {
   min-width: 0;
@@ -287,7 +287,7 @@
 }
 .schedule-links {
   margin-block: 12px;
-  font-size: 0.92rem;
+  font-size: var(--text-base);
 }
 .schedule-links svg {
   width: 15px;
@@ -307,7 +307,7 @@
 .schedule-rows bdi {
   color: var(--accent);
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
+  font-weight: var(--weight-bold);
   justify-self: start;
 }
 @media (max-width: 620px) {
@@ -317,7 +317,7 @@
   }
   .schedule-rows a span:last-child {
     grid-column: 2;
-    font-size: 0.88rem;
+    font-size: var(--text-base);
   }
   .schedule-body {
     padding-inline: 12px;
@@ -602,8 +602,8 @@ html.viewer-scroll-lock { overflow:hidden; }
 .camera-shortcut-archive { --tile-key:clamp(26px,8.9cqw,42px); --tile-inset:clamp(6px,2.2cqw,14px); }
 .camera-shortcut-archive .camera-archive-dock[hidden] { display:none; }
 .camera-shortcut-stage[data-archive="true"] .tile-name { display:none; }
-.threshold-preview { margin-block: 12px; padding: 14px; border: 1px solid var(--edge); border-radius: 16px; }
-.threshold-preview summary { cursor: pointer; font-weight: 650; color: var(--accent); }
+.threshold-preview { margin-block: 12px; padding: 14px; border: 1px solid var(--edge); border-radius: var(--radius-3xl); }
+.threshold-preview summary { cursor: pointer; font-weight: var(--weight-strong); color: var(--accent); }
 .threshold-preview fieldset { display:flex; flex-wrap: wrap; align-items:end; gap:10px; border:0; padding:0; margin:12px 0 0; }
 .threshold-preview label { display:grid; gap:4px; font-size:var(--text-sm); flex:1; }
 .threshold-preview input { width:100%; min-width:85px; }
