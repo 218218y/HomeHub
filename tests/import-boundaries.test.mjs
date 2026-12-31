@@ -22,10 +22,10 @@ const allowed = [
   [/^apps\/[^/]+\//, /^shared\/ui\//],
   // The home page shows cameras with the browser code of the camera application itself.
   [/^hub\/(?:frontend\/|camera-inventory\.js$)/, /^apps\/camera\/(?:public|web)\//],
-  [/^hub\/frontend\//, /^(?:config\/apps\.json$|shared\/ui\/)/],
-  [/^hub\/[^/]+\.mts$/, /^(?:shared\/node\/|platform\/(?:rpc|upstream-websocket)\.mts$)/],
+  [/^hub\/frontend\//, /^(?:config\/apps\.json$|shared\/(?:ui|contracts)\/)/],
+  [/^hub\/[^/]+\.mts$/, /^(?:shared\/(?:node|contracts)\/|platform\/(?:rpc|upstream-websocket)\.mts$)/],
   [/^hub\/build\.mts$/, /^scripts\/render-web\.mts$/],
-  [/^platform\//, /^shared\/node\//],
+  [/^platform\//, /^shared\/(?:node|contracts)\//],
   [/^cloud-web\/remote-desktop\.d\.ts$/, /^platform\/remote-desktop\.mjs$/],
 ];
 const permitted = (from, to) => part(from) === part(to) || allowed.some(([a, b]) => a.test(from) && b.test(to));

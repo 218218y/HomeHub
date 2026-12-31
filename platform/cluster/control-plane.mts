@@ -127,21 +127,32 @@ export class ControlPlane {
     );
   }
 
-  cameraRules() {
-    return this.#rpc('camera_rules_read', {}, true, 1024 * 1024);
+  homeRules() {
+    return this.#rpc('rules_read', {}, true, 1024 * 1024);
   }
-  changeCameraRules(id: string, rules: unknown, expected: number, mutation: string, previous: string | null) {
+
+  /** What the rules did lately. */
+  homeRuleRuns() {
+    return this.#rpc('rules_runs', {}, true, 1024 * 1024);
+  }
+
+  /** Without a value the rule is deleted. */
+  changeHomeRule(id: string, value: unknown, expected: number) {
+    return this.#rpc('rules_change', { p_id: id, p_value: value, p_expected: expected }, true, 32768);
+  }
+
+  /** The occurrence is written as the clock on the wall shows it. */
+  claimHomeRule(id: string, revision: number, occurrence: string, permit: string, state: string) {
     return this.#rpc(
-      'camera_rules_mutate',
-      { p_id: id, p_rules: rules, p_expected: expected, p_mutation: mutation, p_previous: previous },
+      'rules_claim',
+      { p_id: id, p_revision: revision, p_occurrence: occurrence, p_permit: permit, p_state: state },
       true,
+      1024,
     );
   }
-  claimCameraRule(id: string, revision: number, rule: unknown) {
-    return this.#rpc('camera_rule_claim', { p_id: id, p_revision: revision, p_rule: rule }, true);
-  }
-  finishCameraRule(permit: string, outcome: string) {
-    return this.#rpc('camera_rule_finish', { p_permit: permit, p_outcome: outcome }, true);
+
+  finishHomeRule(permit: string, outcomes: readonly string[]) {
+    return this.#rpc('rules_finish', { p_permit: permit, p_outcomes: outcomes }, true, 1024);
   }
 
   cameraAngles() {
@@ -295,10 +306,10 @@ export class ControlPlane {
     );
   }
 
-  claimAircareSchedule(id: string, revision: number, device: string, model: string, sample?: unknown) {
+  claimAircareSchedule(id: string, revision: number, device: string, model: string) {
     return this.#rpc(
-      sample ? 'aircare_schedule_claim_v3' : 'aircare_schedule_claim_v2',
-      { p_id: id, p_revision: revision, p_device: device, p_model: model, ...(sample ? { p_sample: sample } : {}) },
+      'aircare_schedule_claim_v2',
+      { p_id: id, p_revision: revision, p_device: device, p_model: model },
       true,
       4096,
     );

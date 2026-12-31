@@ -47,7 +47,7 @@ foreach ($id in $targets) {
                 & $NodeBinary "$root/hub/build.mts" $hubDestination
                 if ($LASTEXITCODE) { throw 'Hub frontend build check failed.' }
                 if ($BuildOnly) { return }
-                & $NodeBinary --test @nodeReport "$root/tests/hub-contracts.test.mjs" "$root/tests/home-shortcuts.test.mjs" "$root/tests/native-shortcuts.test.mjs" "$root/tests/presentation-theme.test.mjs" "$root/tests/presentation-assets.test.mjs"
+                & $NodeBinary --test @nodeReport "$root/tests/hub-contracts.test.mjs" "$root/tests/home-schedules.test.mjs" "$root/tests/home-shortcuts.test.mjs" "$root/tests/native-shortcuts.test.mjs" "$root/tests/presentation-theme.test.mjs" "$root/tests/presentation-assets.test.mjs"
                 if ($LASTEXITCODE) { throw 'Hub system contracts failed.' }
             }
             if ($id -eq 'platform') {
@@ -65,14 +65,14 @@ foreach ($id in $targets) {
                 & $NodeBinary "$root/hub/build-gateway.mts" $gatewayDestination
                 if ($LASTEXITCODE) { throw 'Gateway dashboard build check failed.' }
                 if ($BuildOnly) { return }
-                $testFiles = @("$root/tests/gateway.test.mjs", "$root/tests/gateway-sessions.test.mjs", "$root/tests/gateway-tls.test.mjs", "$root/tests/portal-session.test.mjs", "$root/tests/tailnet.test.mjs", "$root/tests/cloud-build.test.mjs", "$root/tests/cloud-site.test.mjs", "$root/tests/gateway-listeners.test.mjs", "$root/tests/gateway-routes.test.mjs", "$root/tests/gateway-web-ui.test.mjs", "$root/tests/remote-desktop.test.mjs", "$root/tests/presentation-assets.test.mjs", "$root/tests/home-shortcuts.test.mjs", "$root/tests/native-shortcuts.test.mjs", "$root/tests/maintenance.test.mjs", "$root/tests/safety-state.test.mjs", "$root/tests/candidate-inputs.test.mjs", "$root/tests/device-client.test.mjs",
+                $testFiles = @("$root/tests/gateway.test.mjs", "$root/tests/gateway-sessions.test.mjs", "$root/tests/gateway-tls.test.mjs", "$root/tests/portal-session.test.mjs", "$root/tests/tailnet.test.mjs", "$root/tests/cloud-build.test.mjs", "$root/tests/cloud-site.test.mjs", "$root/tests/gateway-listeners.test.mjs", "$root/tests/gateway-routes.test.mjs", "$root/tests/gateway-web-ui.test.mjs", "$root/tests/remote-desktop.test.mjs", "$root/tests/presentation-assets.test.mjs", "$root/tests/home-shortcuts.test.mjs", "$root/tests/native-shortcuts.test.mjs", "$root/tests/home-schedules.test.mjs", "$root/tests/maintenance.test.mjs", "$root/tests/safety-state.test.mjs", "$root/tests/candidate-inputs.test.mjs", "$root/tests/device-client.test.mjs",
                     "$root/tests/workspace-storage.test.mjs", "$root/tests/updater-source.test.mjs", "$root/tests/distribution-trust.test.mjs",
                     "$root/tests/coordinators.test.mjs", "$root/tests/supervisor-rpc.test.mjs", "$root/tests/supervisor-dispatch.test.mjs", "$root/tests/supervisor-turn.test.mjs", "$root/tests/supervisor-status.test.mjs", "$root/tests/import-boundaries.test.mjs", "$root/tests/application-sync.test.mjs", "$root/tests/component-cycle.test.mjs", "$root/tests/version-cleanup.test.mjs", "$root/tests/incidents.test.mjs", "$root/tests/activity-log.test.mjs", "$root/tests/directory-replacement.test.mjs",
                     "$root/tests/port-reader.test.mjs", "$root/tests/lighting-preparation.test.mjs", "$root/tests/release-store.test.mjs", "$root/tests/install-cleanup.test.mjs", "$root/tests/build-evidence.test.mjs",
                     "$root/tests/open-target.test.mjs", "$root/tests/launcher.test.mjs",
                     "$root/tests/registry.test.mjs", "$root/tests/coverage-summary.test.mjs", "$root/tests/compare-schema.test.mjs", "$root/tests/cluster/agent.test.mjs", "$root/tests/cluster/catalog.test.mjs",
                     "$root/tests/cluster/definitions.test.mjs", "$root/tests/cluster/shadow-agent.test.mjs", "$root/tests/cluster/owner.test.mjs",
-                    "$root/tests/cluster/settings-replica.test.mjs", "$root/tests/cluster/camera-presentation.test.mjs", "$root/tests/cluster/camera-angles.test.mjs", "$root/tests/cluster/switcher-log.test.mjs", "$root/tests/cluster/dreame-default-device.test.mjs",
+                    "$root/tests/cluster/settings-replica.test.mjs", "$root/tests/cluster/camera-presentation.test.mjs", "$root/tests/cluster/camera-angles.test.mjs", "$root/tests/cluster/switcher-log.test.mjs", "$root/tests/cluster/home-rules.test.mjs", "$root/tests/cluster/dreame-default-device.test.mjs",
                     "$root/tests/cluster/dreame-alias.test.mjs", "$root/tests/cluster/aircare-schedules.test.mjs",
                     "$root/tests/cluster/dreame-cleaning-defaults.test.mjs",
                     "$root/tests/cluster/household-schedules.test.mjs",

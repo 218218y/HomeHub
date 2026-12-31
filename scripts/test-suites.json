@@ -12,6 +12,8 @@
     "tests/cluster/camera-presentation.test.mjs": ["camera aliases and rooms converge with offline edits, conflicts and cleared labels"],
     "tests/cluster/camera-angles.test.mjs": ["the saved angles of a camera go to the cloud once and come back with their receipt"],
     "tests/cluster/switcher-log.test.mjs": ["one question adds the lines of this computer and brings only what came after the last one"],
+    "tests/cluster/home-rules.test.mjs": ["an hour is carried out by one computer, and until then the cloud is not asked", "the computer that reaches the devices acts, and a device that nobody reaches is told as such", "a rule that waits for a device acts when the state begins, once, and not on how things already stood"],
+    "tests/home-schedules.test.mjs": ["the Hub answers only the home page and its own supervisor, and only fixed addresses", "a step is sent once, only to a device that answers and can do it"],
     "tests/cluster/dreame-default-device.test.mjs": ["the home default robot converges across computers with offline choices, conflicts and lost receipts"],
     "tests/cluster/dreame-alias.test.mjs": ["Dreame shortcut aliases converge independently with tombstones, conflicts and lost receipts"],
     "tests/cluster/aircare-schedules.test.mjs": ["AirCare schedule occurrences use one cloud admission and never replay a lost response"],

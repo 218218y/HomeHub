@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFile } from 'node:fs/promises';
 import { rpc } from './rpc.mts';
 import { cameraShortcutStreams, handleShortcut } from './shortcut-http.mts';
+import { rulesDoor } from './rules-http.mts';
 import { managedShutdown, preflight } from './managed-http.mts';
 import { logActivity, observeRequest } from './request-log.mts';
 
@@ -70,6 +71,8 @@ function call(command: string, args: string[], timeout = 10000) {
 /** Another page in this browser can send a request here, but not with this origin and header together. */
 const fromManagement = (req: IncomingMessage) =>
   req.headers.origin === origin && req.headers['x-homehub-client'] === 'management';
+
+const homeRules = rulesDoor(origin, shortcutPorts, call, json);
 
 /** Starts, stops, restores or backs up, once the request proves that it came from the management page. */
 async function runOperation(
@@ -201,7 +204,7 @@ const server = createServer((req, res) =>
     }
     const path = url.pathname;
     const appLink = /^\/apps\/([a-z][a-z0-9-]{0,31})$/.exec(path)?.[1];
-    const linked = appLink && appLink !== 'camera' && manageable(appLink);
+    const linked = appLink && manageable(appLink);
     const foreign = ['cross-site', 'same-site'].includes(String(req.headers['sec-fetch-site']));
     if (
       req.headers.host !== '127.0.0.1:' + port ||
@@ -222,6 +225,7 @@ const server = createServer((req, res) =>
       if (preflight) return json(res, 403, { error: 'preflight' });
       if (path.startsWith('/api/v1/shortcuts/'))
         return await handleShortcut(req, res, url, origin, shortcutPorts, json);
+      if (path.startsWith('/api/v1/home-rules')) return await homeRules(req, res, url);
       if (get && path.startsWith('/cameras') && pageRequests.has(path)) {
         const destination = path.startsWith('/cameras/recordings') ? '/cameras/recordings/' : '/cameras/';
         return redirect(res, cameraOrigin + destination + url.search);

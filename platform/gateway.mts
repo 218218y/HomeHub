@@ -12,6 +12,7 @@ import {
   canonicalAppPage,
   managementPage,
   managementPolicy,
+  homeRulesPolicy,
   mayManage,
   refusalReason,
 } from './gateway-policy.mts';
@@ -425,7 +426,8 @@ export async function listenGateway(
         if (canonical) return send(res, 302, 'text/plain', '', { Location: canonical + url.search });
         const match =
           appPolicy(url.pathname, req.method, session.account) ??
-          managementPolicy(url.pathname, req.method, session.account);
+          managementPolicy(url.pathname, req.method, session.account) ??
+          homeRulesPolicy(url.pathname, req.method, session.account);
         if (!match) {
           const reason = refusalReason(url.pathname, req.method, session.account);
           return reason

@@ -9,7 +9,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { appPolicy, lanApps, lanPath, managementPolicy } from '../platform/gateway-policy.mts';
+import { appPolicy, lanApps, lanPath, homeRulesPolicy, managementPolicy } from '../platform/gateway-policy.mts';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const source = path => readFile(join(root, path), 'utf8');
@@ -29,7 +29,6 @@ const routes = {
       'GET /assets/runtime.js',
       'GET /api/cameras',
       'GET /api/cameras/presentation',
-      'GET /api/cameras/schedules',
       'GET /api/device-capabilities',
       'WS /stream',
       'GET ' + cameraDevice + 'session',
@@ -65,7 +64,7 @@ const routes = {
         'POST /api/xiaomi-account/saved/{secret}/refresh',
       ),
     local: [
-      'GET /api/camera-rule-targets',
+      'GET /api/cameras/rule-targets',
       'GET /health/live',
       'GET /engine/video-rtc.js',
       // The gateway redirects these entry aliases itself.
@@ -381,6 +380,34 @@ const hubRoutes = {
   // The gateway has a home page, addresses and shortcuts of its own.
   local: ['GET /', 'GET /health', 'GET /api/v1/system/apps', 'GET /cameras', 'GET /api/v1/shortcuts/camera'],
 };
+
+test('the schedules and rules of the home follow the applications and the role of an account', () => {
+  const all = { apps: lanApps, role: 'control' };
+  const watching = { apps: lanApps, role: 'view' };
+  const one = { apps: ['climate'], role: 'control' };
+  const rule = '/api/v1/home-rules/aaaaaaaa-1111-4111-8111-111111111111';
+  const expected = [
+    ['GET /api/v1/home-rules/climate/schedules', [all, watching, one]],
+    ['GET /api/v1/home-rules/climate/devices', [all, watching, one]],
+    ['POST /api/v1/home-rules/climate/schedules', [all, one]],
+    ['GET /api/v1/home-rules/aircare/schedules', [all, watching]],
+    ['GET /api/v1/home-rules/camera/settings/' + 'a'.repeat(24), [all]],
+    // A rule may move every device of the home.
+    ['GET /api/v1/home-rules', [all]],
+    ['GET /api/v1/home-rules/runs', [all]],
+    ['POST ' + rule, [all]],
+    ['POST ' + rule + '/run', [all]],
+    // Only the supervisor of this computer sends single steps.
+    ['POST /api/v1/home-rules/step', []],
+    ['DELETE ' + rule, []],
+    ['GET /api/v1/home-rules/other/schedules', []],
+  ];
+  for (const [entry, accounts] of expected) {
+    const [method, path] = entry.split(' ');
+    for (const account of [all, watching, one])
+      assert.equal(Boolean(homeRulesPolicy(path, method, account)), accounts.includes(account), entry + account.role);
+  }
+});
 
 test('the Hub serves only its management page through the gateway, to an account that controls everything', async () => {
   const owner = { apps: lanApps, role: 'control' };

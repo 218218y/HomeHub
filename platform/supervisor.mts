@@ -74,6 +74,7 @@ import { ShadowAgent } from './cluster/agent.mts';
 import { DreameReplica, dreameReplicaEndpoint } from './cluster/dreame-replica.mts';
 import { DreameHistoryWorker } from './cluster/dreame-history-run.mts';
 import { applicationTasks } from './cluster/application-tasks.mts';
+import { HomeRules, homeRuleCommands, hubDevices } from './cluster/home-rules.mts';
 import { readSafety } from './cluster/sync-gate.mts';
 
 import { componentPort, componentSpec } from './runtime-contract.mts';
@@ -674,6 +675,13 @@ async function shutdown() {
   return { supervisor: false, ...(eventsPending && { eventsPending }) };
 }
 
+const homeRules = new HomeRules({
+  api: () => (agent.shadow ? null : agent.replicaApi()),
+  gate: agent.gate,
+  rank: () => agent.rank,
+  devices: hubDevices(componentPort(registry, 'hub')),
+  failed: (action, error) => void incidents.failed('system', action, error, 0),
+});
 const dispatch = createSupervisorDispatcher(
   {
     ping: () => ({ supervisor: true }),
@@ -691,6 +699,7 @@ const dispatch = createSupervisorDispatcher(
       shutdownGateway: () => lan.shutdown(),
       executable: clusterComponent,
     }),
+    ...homeRuleCommands(homeRules),
     'lan-status': () => lan.status(),
     'open-target': openTarget,
     'open-target-pin': async args => {
@@ -765,7 +774,7 @@ function worker(action: string, pass: Promise<unknown> | null | undefined | void
   if (pass) void incidents.watch('system', action, () => pass);
 }
 const applicationSync = new ApplicationSync(
-  applicationTasks({ aircare: componentPort(registry, 'aircare'), camera: componentPort(registry, 'camera') }),
+  applicationTasks({ aircare: componentPort(registry, 'aircare') }),
   [
     {
       component: 'dreame',
@@ -799,6 +808,7 @@ const turn = new SupervisorTurn(
       { name: 'cloud-agent', run: () => worker('cloud-agent', agent.tick()) },
       { name: 'dreame-history', run: () => worker('dreame-history', dreameHistory.tick(historyContext())) },
       ...applicationSync.steps(),
+      { name: 'home-rules', detached: true, run: () => homeRules.tick() },
       {
         name: 'web-ui',
         run: () => {

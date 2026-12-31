@@ -1,5 +1,4 @@
 import { weekOrder, weekdayNames } from './week.ts';
-import './weekday-picker.css';
 
 /** The days on which a schedule repeats. Give a label when no surrounding group names the choice. */
 export function WeekdayPicker({

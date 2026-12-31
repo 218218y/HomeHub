@@ -309,6 +309,7 @@ const headsFixture = (overrides = {}) => ({
   'dreame-alias': 'f1',
   'dreame-shortcuts': 'g1',
   aircare: 'h1',
+  rules: 'k1',
   'switcher-log': '0',
   'dreame-run': 'i1',
   ...overrides,

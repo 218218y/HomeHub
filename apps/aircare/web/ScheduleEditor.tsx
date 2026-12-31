@@ -128,65 +128,9 @@ function ModeFields({
   );
 }
 
-function Condition({
-  value,
-  change,
-  devices,
-}: {
-  value: ScheduleValue;
-  change: (part: Partial<ScheduleValue>) => void;
-  devices: Device[];
-}) {
-  return (
-    <section className="panel" aria-label="תנאי לפי מדידה">
-      <label>
-        תנאי בזמן הביצוע
-        <select
-          value={value.sensor ?? ''}
-          onChange={e =>
-            change({
-              sensor: e.target.value || undefined,
-              threshold: e.target.value ? (value.threshold ?? 35) : undefined,
-            })
-          }
-        >
-          <option value="">ללא תנאי</option>
-          {devices
-            .filter(d => num(d.values.pm25) || value.sensor === d.id)
-            .map(d => (
-              <option key={d.id} value={d.id}>
-                חלקיקים עדינים · {d.name}
-              </option>
-            ))}
-          {value.sensor && !devices.some(d => d.id === value.sensor) && (
-            <option value={value.sensor}>חיישן לא זמין</option>
-          )}
-        </select>
-      </label>
-      {value.sensor && (
-        <>
-          <label>
-            סף PM2.5 במיקרוגרם למ״ק
-            <input
-              type="number"
-              required
-              min={1}
-              max={1000}
-              value={value.threshold ?? ''}
-              onChange={e => change({ threshold: e.target.value ? Number(e.target.value) : undefined })}
-            />
-          </label>
-          <p>הפעולה תתבצע רק אם המדידה האחרונה שווה לסף או גבוהה ממנו. ללא מדידה עדכנית מדלגים על הפעולה.</p>
-        </>
-      )}
-    </section>
-  );
-}
-
 export function ScheduleEditor({
   device,
   dated,
-  devices,
   existing,
   initial,
   extended,
@@ -196,7 +140,6 @@ export function ScheduleEditor({
 }: {
   device: Device;
   dated: boolean;
-  devices: Device[];
   existing: boolean;
   initial: ScheduleValue;
   extended: boolean;
@@ -272,7 +215,6 @@ export function ScheduleEditor({
           />
         )}
       </section>
-      {dated && <Condition value={value} devices={devices} change={change} />}
       <section className="panel" aria-label="מה">
         <Choices
           title="פעולה"

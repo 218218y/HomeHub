@@ -123,7 +123,6 @@ test('one palette names the colours of every application, and every used name is
     'react/home-shortcuts.css',
     'react/view-only-note.css',
     'floating-notice.css',
-    'react/weekday-picker.css',
   ];
   const widget = shared.map(name => 'shared/ui/' + name);
   const applications = {

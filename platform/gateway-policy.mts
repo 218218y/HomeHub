@@ -44,7 +44,7 @@ const policy = {
     page: '/cameras/',
     read: [
       route('/cameras/(?:recordings/)?|/favicon\\.svg|/health|' + file),
-      route('/api/(?:cameras(?:/(?:presentation|schedules))?|device-capabilities)'),
+      route('/api/(?:cameras(?:/presentation)?|device-capabilities)'),
       route('/api/devices/' + cameraId + '/(?:session|events|event-image|archive(?:/\\d{1,10})?)'),
       route('/api/devices/' + cameraId + '/archive/\\d{1,10}', 'POST'),
       route('/api/devices/' + cameraId + '/fast-videos(?:/' + uuid + ')?'),
@@ -293,5 +293,34 @@ export function managementPolicy(path: string, method: string | undefined, accou
   );
   return allowed
     ? { id: 'hub' as GatewayTarget, mount: '', upstream: path, spec: management, headers: management.headers }
+    : null;
+}
+
+// The schedules and rules of the home. The devices of one application belong to an account that may use it. A rule can
+// name any device of the home, so rules are shown to, and changed by, an account that controls all of them.
+const homeRules = '/api/v1/home-rules';
+const rules: AppPolicy = {
+  page: '/',
+  headers: ['x-homehub-client'],
+  read: [route(homeRules + '/[a-z]+/(?:schedules|devices)')],
+  control: [route(homeRules + '/camera/settings/[a-f0-9]{24}'), route(homeRules + '/[a-z]+/schedules', 'POST')],
+};
+const ruleRoutes = [
+  route(homeRules + '(?:/runs)?'),
+  route(homeRules + '/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?:/run)?', 'POST'),
+];
+
+export function homeRulesPolicy(path: string, method: string | undefined, account: Account) {
+  if (!method || !path.startsWith(homeRules)) return null;
+  const app = path.split('/')[4];
+  const routes = isLanApp(app)
+    ? account.apps.includes(app)
+      ? [...rules.read, ...(account.role === 'control' ? rules.control : [])]
+      : []
+    : mayManage(account)
+      ? ruleRoutes
+      : [];
+  return routes.some(([pattern, methods]) => methods.includes(method) && pattern.test(path))
+    ? { id: 'hub' as GatewayTarget, mount: '', upstream: path, spec: rules, headers: rules.headers }
     : null;
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { HomeDevices } from './home-devices.tsx';
-import { ScheduleCenter } from './schedule-center.tsx';
+import { Schedules } from './schedules.tsx';
 import { HomeCardGrid } from './home-grid.tsx';
 import { usePageVisible, useSeenReading } from './shortcut-reading.ts';
 import { readStatus, refreshTime } from './system-client.ts';
@@ -23,7 +23,7 @@ export function Home() {
         createPortal(
           <>
             <HomeDevices statuses={state.value?.apps} />
-            <ScheduleCenter />
+            <Schedules />
           </>,
           shortcutMount,
         )}

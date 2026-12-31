@@ -1,13 +1,12 @@
 begin;
 
+-- A purifier schedule may name one date instead of repeating every week. A computer that does not know dates yet reads
+-- the older functions, which leave such a schedule out, so it never carries it out on another week.
 create function homehub_private.valid_aircare_dated(v jsonb) returns boolean
 language plpgsql immutable set search_path='' as $$
 begin
     if v is null then return true; end if;
-    if jsonb_typeof(v)<>'object' or not homehub_private.valid_aircare_schedule(v-array['date','sensor','threshold']) then return false; end if;
-    if (v ? 'sensor' or v ? 'threshold') and not coalesce(jsonb_typeof(v->'sensor')='string'
-        and v->>'sensor' ~ '^[0-9a-f]{8}$' and jsonb_typeof(v->'threshold')='number'
-        and v->>'threshold' ~ '^([1-9][0-9]{0,2}|1000)$',false) then return false; end if;
+    if jsonb_typeof(v)<>'object' or not homehub_private.valid_aircare_schedule(v-'date') then return false; end if;
     if not v ? 'date' then return true; end if;
     return coalesce(jsonb_typeof(v->'date')='string' and v->>'date' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
         and (v->>'days')::integer=(1<<extract(dow from (v->>'date')::date)::integer),false);
@@ -110,7 +109,7 @@ begin
         'items',coalesce((select jsonb_object_agg(s.id,jsonb_build_object('value',s.value,'revision',s.revision,
             'last',(select jsonb_build_object('at',extract(epoch from o.admitted_at)*1000,'outcome',o.outcome)
                     from homehub_private.aircare_occurrence o where o.home_id=s.home_id and o.schedule=s.id
-                    order by o.admitted_at desc limit 1))) from homehub_private.aircare_schedule s where s.home_id=p_home and not coalesce(s.value ?| array['date','sensor'],false)),'{}'::jsonb));
+                    order by o.admitted_at desc limit 1))) from homehub_private.aircare_schedule s where s.home_id=p_home and not coalesce(s.value ? 'date',false)),'{}'::jsonb));
 end;
 $$;
 
@@ -121,8 +120,8 @@ begin
     perform homehub_private.dreame_default_device_actor(p_home,p_protocol);
     perform from homehub_private.homes where id=p_home for update;
     perform homehub_private.dreame_default_device_actor(p_home,p_protocol);
-    if p_value ?| array['date','sensor'] or exists(select from homehub_private.aircare_schedule
-        where home_id=p_home and id=p_id and value ?| array['date','sensor']) then
+    if p_value ? 'date' or exists(select from homehub_private.aircare_schedule
+        where home_id=p_home and id=p_id and value ? 'date') then
         return jsonb_build_object('conflict',true,'row',null);
     end if;
     return public.homehub_aircare_schedule_mutate_v3(p_home,p_protocol,p_id,p_value,p_expected,p_mutation,p_previous);
@@ -135,31 +134,4 @@ revoke all on function homehub_private.valid_aircare_dated(jsonb),
 grant execute on function public.homehub_aircare_schedule_mutate_v3(uuid,integer,uuid,jsonb,integer,uuid,uuid),
     public.homehub_aircare_schedule_read_v3(uuid,integer) to authenticated;
 
-create function public.homehub_aircare_schedule_claim_v3(p_home uuid,p_protocol integer,p_id uuid,p_revision integer,
-    p_device text,p_model text,p_sample jsonb) returns jsonb language plpgsql security definer set search_path='' as $$
-declare u uuid; v jsonb; instant timestamptz;
-begin
-    perform homehub_private.dreame_default_device_actor(p_home,p_protocol);
-    perform from homehub_private.homes where id=p_home for update;
-    u:=homehub_private.dreame_default_device_actor(p_home,p_protocol);
-    select value into v from homehub_private.aircare_schedule where home_id=p_home and id=p_id and revision=p_revision;
-    instant:=clock_timestamp();
-    if v ? 'sensor' then
-        if not coalesce(p_sample->>'sensor'=v->>'sensor' and jsonb_typeof(p_sample->'checkedAt')='number'
-            and extract(epoch from instant)-(p_sample->>'checkedAt')::numeric between -3 and 45
-            and jsonb_typeof(p_sample->'pm25')='number'
-            and (p_sample->>'pm25')::numeric between (v->>'threshold')::integer and 1000,false)
-            then return null; end if;
-    end if;
-    return homehub_private.aircare_claim_at_v2(p_home,u,p_id,p_revision,p_device,p_model,instant);
-end;
-$$;
-
-create or replace function public.homehub_aircare_schedule_claim_v2(p_home uuid,p_protocol integer,p_id uuid,p_revision integer,
-    p_device text,p_model text) returns jsonb language sql security definer set search_path='' as $$
-    select public.homehub_aircare_schedule_claim_v3(p_home,p_protocol,p_id,p_revision,p_device,p_model,null);
-$$;
-
-revoke all on function public.homehub_aircare_schedule_claim_v3(uuid,integer,uuid,integer,text,text,jsonb) from public,anon,authenticated,service_role;
-grant execute on function public.homehub_aircare_schedule_claim_v3(uuid,integer,uuid,integer,text,text,jsonb) to authenticated;
 commit;

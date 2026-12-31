@@ -1,0 +1,297 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import test from 'node:test';
+import { homeRule } from '../shared/contracts/home-rules.mts';
+import { cookieNames } from '../hub/frontend/native-shortcut-contract.mts';
+import { rulesDoor } from '../hub/rules-http.mts';
+import {
+  draftOfRule,
+  draftOfSchedule,
+  emptyDraft,
+  keeper,
+  missing,
+  ruleOf,
+  scheduleOf,
+  tidy,
+} from '../hub/frontend/rule-draft.ts';
+import { scheduleItems, upcoming } from '../hub/frontend/schedule-list.ts';
+
+const unit = '0123456789ab';
+const purifier = '12345678';
+const camera = 'c'.repeat(24);
+const inner = 'd'.repeat(24);
+const key = 'aaaaaaaa-1111-4111-8111-111111111111';
+const listen = async (t, handler) => {
+  const server = createServer(handler);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  return server.address().port;
+};
+
+/** The applications of an example home, which remember every request, and the Hub before them. */
+async function hub(t, routes) {
+  const answers = { 'GET /': {}, ...routes };
+  const sent = [];
+  const app = await listen(t, async (req, res) => {
+    let body = '';
+    for await (const part of req) body += part;
+    const url = new URL(req.url, 'http://app');
+    const { method } = req;
+    if (method !== 'GET') sent.push({ method, path: req.url, body: body ? JSON.parse(body) : null });
+    const found = answers[method + ' ' + url.pathname];
+    const [status, value] = typeof found === 'function' ? found(sent.at(-1)) : found ? [200, found] : [404, {}];
+    res.writeHead(status, {
+      'content-type': 'application/json',
+      ...(status === 409 && { 'x-homehub-dispatch': 'none' }),
+      'set-cookie': Object.values(cookieNames).map(name => name + '=x'),
+    });
+    res.end(JSON.stringify(value));
+  });
+  const calls = [];
+  const names = ['climate', 'lighting', 'aircare', 'switcher', 'camera', 'dreame'];
+  const ports = Object.fromEntries(names.map(name => [name, app]));
+  let door;
+  const port = await listen(t, (req, res) => {
+    const url = new URL(req.url, 'http://hub');
+    door(req, res, url).catch(() => res.writeHead(500).end('{}'));
+  });
+  const origin = 'http://127.0.0.1:' + port;
+  door = rulesDoor(
+    origin,
+    ports,
+    async (command, args) => (calls.push([command, ...args]), { result: 'saved' }),
+    (res, status, value) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value)),
+  );
+  async function ask(path, body, headers = {}) {
+    const response = await fetch(origin + '/api/v1/home-rules' + path, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: {
+        'x-homehub-client': 'home',
+        ...(body !== undefined && { origin, 'content-type': 'application/json' }),
+        ...headers,
+      },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, value: await response.json() };
+  }
+  const step = (app, device, set, only = 'do') =>
+    ask('/step', { app, device, set, only }, { 'x-homehub-client': 'rules', origin: '' }).then(
+      ({ value }) => value.outcome,
+    );
+  return { ask, step, sent, calls };
+}
+
+const air = {
+  'GET /api/overview': {
+    devices: [
+      { id: unit, name: 'Room', online: true, state: { power: 1, room: 26 }, capabilities: ['power', 'temperature'] },
+    ],
+  },
+  'GET /api/schedules': [
+    {
+      ...{ id: 's1', name: 'Saturday', devices: [unit], enabled: true, kind: 'range', days: [5], editVersion: 'v7' },
+      ...{ time: '08:00', end: '12:00', at: null, paused_until: null, next: 1_796_709_600 },
+      action: { power: 1, mode: 1, temperature: 24, quiet: 2 },
+    },
+  ],
+};
+
+test('the Hub answers only the home page and its own supervisor, and only fixed addresses', async t => {
+  const { ask, calls } = await hub(t, air);
+  assert.equal((await ask('', undefined, { 'x-homehub-client': '' })).status, 403);
+  assert.equal(
+    (await ask('/' + key, { revision: 0, value: null }, { origin: 'https://elsewhere.example' })).status,
+    403,
+  );
+  assert.equal((await ask('/step', { app: 'climate' })).status, 404);
+  assert.equal((await ask('/camera/schedules')).status, 404);
+  assert.equal((await ask('/climate/devices/' + camera)).status, 404);
+  assert.equal((await ask('/' + key, { revision: 0, value: { name: 'x' } })).status, 400);
+  assert.deepEqual(calls, []);
+  assert.equal((await ask('/' + key, { revision: 3, value: null })).status, 200);
+  assert.deepEqual(calls, [['home-rule-change', key, '3', 'null']]);
+});
+
+test('a schedule of the air conditioners is read, changed and created where it is kept', async t => {
+  const answers = { ...air };
+  for (const entry of ['POST /api/schedules', 'PATCH /api/schedules/s1', 'DELETE /api/schedules/s1'])
+    answers[entry] = { ok: true };
+  const { ask, sent } = await hub(t, answers);
+  const [shown] = (await ask('/climate/schedules')).value;
+  assert.deepEqual(shown.when, { time: '08:00', days: 64 });
+  assert.deepEqual(shown.set, { power: true, mode: 1, temperature: 24, quiet: true });
+  assert.deepEqual([shown.end, shown.version, shown.manage], ['12:00', 'v7', 'all']);
+  const of = { id: 's1', device: unit, version: 'v7' };
+  const draft = draftOfSchedule(shown, '2026-12-31');
+  assert.equal(keeper(draft), 'climate');
+  const value = scheduleOf({ ...draft, time: '09:00' }, () => 'Room');
+  for (const change of [
+    { do: 'edit', ...of, value },
+    { do: 'enable', ...of, enabled: false },
+    { do: 'create', key, value },
+    { do: 'delete', ...of },
+  ])
+    assert.deepEqual((await ask('/climate/schedules', change)).value, { result: 'saved' });
+  const [edit, enable, create, remove] = sent;
+  assert.equal(edit.path, '/api/schedules/s1?expected=v7');
+  assert.deepEqual([edit.body.kind, edit.body.days, edit.body.time, edit.body.end], ['range', [5], '09:00', '12:00']);
+  assert.deepEqual(edit.body.action, { power: 1, mode: 1, temperature: 24, quiet: 2 });
+  assert.deepEqual([enable.body.enabled, enable.body.time, 'editVersion' in enable.body], [false, '08:00', false]);
+  assert.equal(create.path, '/api/schedules?mutation=' + key);
+  assert.deepEqual([remove.method, remove.path], ['DELETE', '/api/schedules/s1?expected=v7']);
+});
+
+test('a refusal of the application is told with its reason, and a lost answer is not sent again', async t => {
+  let status = 409;
+  const reply = () => [status, { detail: 'scheduleConflict' }];
+  const { ask, sent } = await hub(t, { ...air, 'DELETE /api/schedules/s1': reply });
+  const change = { do: 'delete', id: 's1', device: unit, version: 'v1' };
+  assert.deepEqual((await ask('/climate/schedules', change)).value, { result: 'refused', reason: 'scheduleConflict' });
+  status = 503;
+  assert.deepEqual((await ask('/climate/schedules', change)).value, { result: 'unknown' });
+  assert.equal(sent.length, 2);
+  assert.equal((await ask('/climate/schedules', { ...change, id: '../devices' })).status, 400);
+});
+
+test('the purifier and the switch keep what the home page writes in their own form', async t => {
+  const row = { device: purifier, model: 'm', name: 'Night', minute: 1410, days: 127, power: true, enabled: true };
+  const { ask, sent } = await hub(t, {
+    'GET /api/devices': {
+      devices: [
+        { id: purifier, name: 'Purifier', model: 'm', availability: 'online', controls: ['power'], values: {} },
+        { id: 'plug', name: 'Plug', online: true, power: true, state: 'off', schedules: true },
+      ],
+    },
+    'GET /api/schedules': { schedules: [{ id: key, revision: 4, editId: null, value: row }] },
+    'POST /api/schedules': { schedules: [] },
+    'GET /api/devices/plug/schedules': { revision: 'r1', items: [] },
+    'POST /api/devices/plug/schedules': { items: [] },
+  });
+  const [night] = (await ask('/aircare/schedules')).value;
+  assert.deepEqual([night.when, night.set, night.version], [{ time: '23:30', days: 127 }, { power: true }, '4:']);
+  const value = {
+    ...{ title: 'Guests', devices: [purifier], enabled: true, when: { time: '16:05', date: '2026-12-05' } },
+    set: { power: true, mode: 2, favoriteLevel: 7 },
+  };
+  assert.deepEqual((await ask('/aircare/schedules', { do: 'create', key, value })).value, { result: 'saved' });
+  assert.deepEqual(sent[0].body, {
+    ...{ id: key, revision: 0, editId: null },
+    value: {
+      ...{ device: purifier, model: 'm', name: 'Guests', minute: 965, date: '2026-12-05', days: 64, enabled: true },
+      ...{ power: true, settings: { mode: 2, field: 'favoriteLevel', value: 7 } },
+    },
+  });
+  const timer = { title: 'Urn', devices: ['plug'], enabled: true, when: { time: '06:00', days: 1 }, end: '06:30' };
+  await ask('/switcher/schedules', { do: 'create', key, value: { ...timer, set: { power: true } } });
+  assert.deepEqual(sent[1].body, { revision: 'r1', start: '06:00', end: '06:30', days: [6] });
+});
+
+test('a step is sent once, only to a device that answers and can do it', async t => {
+  let lost = false;
+  const { step, sent } = await hub(t, {
+    ...air,
+    [`PATCH /api/devices/${unit}/state`]: () => (lost ? [502, {}] : [200, { outcome: { state: 'verified' } }]),
+  });
+  assert.equal(await step('climate', unit, { power: true, temperature: 24 }, 'check'), 'verified');
+  assert.equal(await step('climate', 'ffffffffffff', { power: true }), 'unreachable');
+  assert.equal(await step('climate', unit, { sleep: true }), 'unsupported');
+  assert.deepEqual(sent, []);
+  await step('climate', unit, { power: true, temperature: 24 });
+  assert.deepEqual(sent.at(-1).body, { power: 1, temperature: 24 });
+  lost = true;
+  assert.equal(await step('climate', unit, { power: false }), 'unconfirmed');
+  assert.equal(sent.length, 2);
+});
+
+test('a camera takes the name of a choice in its own numbers, and only what differs from now', async t => {
+  const values = { humanTracking: false, nightShot: 3, indicatorLight: true };
+  const nightShot = [
+    { value: 1, label: 'off' },
+    { value: 2, label: 'on' },
+    { value: 3, label: 'automatic' },
+  ];
+  const report = () => [200, { values: { ...values }, writable: Object.keys(values), options: { nightShot } }];
+  const { ask, step, sent } = await hub(t, {
+    'GET /api/cameras/rule-targets': [{ id: inner, key: camera, name: 'Yard', power: true, settings: true }],
+    [`GET /api/devices/${inner}/settings`]: report,
+    [`POST /api/devices/${inner}/settings`]: ({ body }) => {
+      values[body.setting] = body.on ?? body.value;
+      return report();
+    },
+  });
+  const shown = (await ask('/camera/settings/' + camera)).value;
+  assert.deepEqual(shown[1], { field: 'nightShot', value: 'automatic', choices: ['off', 'on', 'automatic'] });
+  const set = { humanTracking: true, nightShot: 'on', indicatorLight: true };
+  assert.equal(await step('camera', camera, set, 'check'), 'verified');
+  assert.deepEqual(sent, []);
+  assert.equal(await step('camera', camera, set), 'verified');
+  assert.deepEqual(
+    sent.map(({ body }) => body),
+    [
+      { setting: 'humanTracking', expected: false, on: true },
+      { setting: 'nightShot', expected: 3, value: 2 },
+    ],
+  );
+  assert.equal(await step('camera', camera, { hdrMode: 'on' }), 'unsupported');
+});
+
+const name = () => 'Device';
+const draft = change => ({ ...emptyDraft('2026-12-31'), ...change });
+const action = (app, set, ...devices) => ({ app, devices, set });
+
+test('what an application can keep by itself is saved there, and anything more is a rule', () => {
+  const on = action('climate', { power: true }, unit);
+  assert.equal(keeper(draft({ actions: [on] })), 'climate');
+  assert.equal(keeper(draft({ actions: [on], only: [{ kind: 'hours', from: '08:00', to: '09:00' }] })), null);
+  assert.equal(keeper(draft({ actions: [on, action('aircare', { power: true }, purifier)] })), null);
+  assert.equal(keeper(draft({ actions: [on], repeat: 'state' })), null);
+  assert.equal(keeper(draft({ actions: [action('aircare', { power: true, sound: false }, purifier)] })), null);
+  // A switch keeps only pairs of hours.
+  assert.equal(keeper(draft({ actions: [action('switcher', { power: true }, 'plug')] })), null);
+  assert.equal(keeper(draft({ actions: [action('switcher', { power: true }, 'plug')], end: '21:00' })), 'switcher');
+  assert.equal(keeper(draft({ actions: [action('camera', { power: false }, camera)] })), null);
+  assert.deepEqual(tidy('climate', { power: false, temperature: 24 }), { power: false });
+  assert.deepEqual(tidy('aircare', { power: true, mode: 0, fanLevel: 2 }), { power: true, mode: 0 });
+});
+
+test('the editor names what is missing, and a rule comes back from it as it was', () => {
+  const night = draft({ actions: [action('camera', { humanTracking: true }, camera, inner)] });
+  assert.equal(missing(night, '2026-12-31'), null);
+  for (const change of [
+    { days: 0 },
+    { time: '' },
+    { actions: [] },
+    { repeat: 'date', date: '2026-12-30' },
+    { repeat: 'state' },
+    { only: [{ kind: 'state' }] },
+    { actions: [night.actions[0], night.actions[0]] },
+  ])
+    assert.ok(missing({ ...night, ...change }, '2026-12-31'), JSON.stringify(change));
+  const value = ruleOf({ ...night, title: 'Night' }, name);
+  assert.deepEqual(homeRule(value), value);
+  assert.deepEqual(ruleOf(draftOfRule({ id: key, revision: 1, value }, '2026-12-31'), name), value);
+});
+
+test('the coming hours show every occurrence of today and tomorrow, and promise nothing that was stopped', () => {
+  const now = Date.parse('2026-12-31T10:00:00Z');
+  const schedule = {
+    ...{ app: 'aircare', id: 'a', title: 'Night', devices: [purifier], enabled: true, next: null, manage: 'all' },
+    ...{ when: { time: '23:30', days: 127 }, set: { power: true }, version: '1:' },
+  };
+  const rows = [
+    schedule,
+    { ...schedule, id: 'b', enabled: false },
+    { ...schedule, id: 'c', when: { time: '08:00', date: '2026-12-01' } },
+    // An application that counts by itself has a pause that only it knows.
+    { ...schedule, app: 'climate', id: 'd', devices: [unit], next: null },
+  ];
+  const items = scheduleItems(rows, [], name, now);
+  assert.deepEqual([items.at(-1).over, items.length], [true, 4]);
+  const soon = upcoming(items, now);
+  assert.deepEqual(
+    [soon.today, soon.tomorrow].map(day => day.map(({ time, item }) => time + item.key)),
+    [['23:30aircare/12345678/a'], ['23:30aircare/12345678/a']],
+  );
+});

@@ -201,9 +201,7 @@ export function App() {
         {panel && tab === 'control' && (
           <Control panel={panel} role={role} refresh={{ disabled: !control || operation.busy, run: refresh }} />
         )}
-        {device && tab === 'schedules' && (
-          <Schedules key={device.id} devices={devices} device={device} control={control} />
-        )}
+        {device && tab === 'schedules' && <Schedules key={device.id} device={device} control={control} />}
         {tab === 'settings' && (
           <Settings
             key={id}

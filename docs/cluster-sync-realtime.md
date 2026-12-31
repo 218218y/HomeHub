@@ -8,7 +8,7 @@ computers when something changed, and a computer reads only what changed.
 
 - **Heads.** `homehub_sync_heads(home, protocol, node)` returns one short digest per scope:
   `catalog`, `climate`, `lighting`, `climate-timers`, `camera`, `dreame-default`, `dreame-cleaning`, `dreame-alias`,
-  `dreame-shortcuts`, `aircare`, `switcher-log` and `dreame-run`. Digests are computed from the data (revisions,
+  `dreame-shortcuts`, `aircare`, `rules`, `switcher-log` and `dreame-run`. Digests are computed from the data (revisions,
   run state, readiness assignments), take no lock and are always correct. A head that differs from
   the last one means "read that scope". The same answer carries `rank`: how many computers of the home
   carry out something shared before this one (see "Who acts first").
@@ -78,6 +78,24 @@ slowly: nobody waits for it.
 - `apps/switcher/shared_log.py` joins the lines that tell of the same change, up to 30 seconds apart, and shows the
   one that knows the most: a command, then a report with a reason, then a report without one.
 
+## The rules of the home
+
+What an application can keep by itself (an hour for an air conditioner, a lamp, a purifier or a switch) is saved
+in that application, and the home page only shows it and writes it there. Anything more is a rule of the home:
+several devices, a condition, a camera, a robot, or something that a device reports.
+
+- `shared/contracts/home-rules.mts` is the one definition of a rule, for the page, the Hub and the Platform.
+- `platform/cluster/home-rules.mts` knows the rules in memory and watches the devices of this network through the
+  Hub, from what the applications already know. Nothing about a device's state goes to the cloud.
+- Only when a rule is about to act does each computer that reaches the devices ask
+  `homehub_rules_claim`, and one gets the permit. The outcome is written once. An occurrence therefore costs one
+  request from each computer and one more from the computer that acted, however many devices the rule has.
+- An occurrence whose devices nobody reached within 90 seconds is written in the log as such and is not
+  carried out later. A step whose answer was lost is not sent again.
+- A rule that waits for a device acts when the state begins, not on how things stood when the watching began, and
+  at most once in ten minutes.
+- The log is read from the cloud only while somebody has it open.
+
 ## Who acts first
 
 The owner's order of computers for the robot (`dreame_executor_priority`) is the order for everything
@@ -87,6 +105,7 @@ says who tries first; every other computer covers for it after a pause:
 | Shared action | Pause for each computer that comes before |
 | --- | --- |
 | Climate, lighting and AirCare schedules | 3 s, inside the 12 s in which a start is allowed; one computer gets the permit |
+| Rules of the home | 4 s; one computer gets the permit |
 | End of an air conditioner's timer | 20 s; turning off twice is harmless, so no permit is needed |
 | Constant time after turning on | 15 s, after 5 s in which a time chosen by a person arrives |
 

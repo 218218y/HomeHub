@@ -41,10 +41,7 @@ function ScheduleCard({
       </span>
       <div className="schedule-what">
         <h3 dir="auto">{value.name}</h3>
-        <p>
-          {scheduleSummary(value)}
-          {value.sensor && ' · בתנאי PM2.5 ≥ ' + value.threshold}
-        </p>
+        <p>{scheduleSummary(value)}</p>
       </div>
       <div className="schedule-when">
         <strong dir="ltr">{scheduleTime(value.minute)}</strong>
@@ -84,7 +81,7 @@ function ListNotes({ state, empty }: { state: ReturnType<typeof scheduleState>; 
   );
 }
 
-export function Schedules({ device, control, devices }: { device: Device; control: boolean; devices: Device[] }) {
+export function Schedules({ device, control }: { device: Device; control: boolean }) {
   const [epoch, setEpoch] = useState(0);
   const [draft, setDraft] = useState<{ row?: ScheduleRow; value: ScheduleValue }>();
   const operation = useOperation();
@@ -115,7 +112,6 @@ export function Schedules({ device, control, devices }: { device: Device; contro
           device={device}
           existing={Boolean(draft.row)}
           initial={draft.value}
-          devices={devices}
           dated={state?.dated === true}
           extended={state?.scheduleProtocol === 2}
           busy={operation.busy}

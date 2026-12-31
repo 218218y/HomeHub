@@ -183,6 +183,6 @@ test('a timed copy is renewed only while the cloud is known not to have changed'
 
 test('every scope of the cloud heads that a file replica serves is registered once', () => {
   const tasks = applicationTasks({ aircare: 1 });
-  const elsewhere = new Set(['catalog', 'dreame-shortcuts', 'dreame-run']);
+  const elsewhere = new Set(['catalog', 'dreame-shortcuts', 'dreame-run', 'rules']);
   assert.deepEqual(tasks.map(({ scope }) => scope).sort(), scopes.filter(scope => !elsewhere.has(scope)).sort());
 });

@@ -57,6 +57,7 @@ test(
     await Promise.all([
       cp(join(root, 'platform'), runtime, { recursive: true }),
       cp(join(root, 'shared/node'), join(scratch, 'shared/node'), { recursive: true }),
+      cp(join(root, 'shared/contracts'), join(scratch, 'shared/contracts'), { recursive: true }),
       mkdir(releaseDir, { recursive: true }),
       mkdir(generationDir, { recursive: true }),
       mkdir(join(data, 'state'), { recursive: true }),

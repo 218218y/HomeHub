@@ -7,7 +7,7 @@ const webUiHelp =
   'Use web-ui status, configure SOURCE PUBLIC_KEY MIN_SEQUENCE [MINUTES], refresh, import DIRECTORY, rollback, factory, or disable';
 const actions = ['start', 'stop', 'restart', 'backup', 'rollback', 'restore'] as const;
 type Action = (typeof actions)[number];
-type Group = 'query' | 'cluster' | 'gateway' | 'maintenance' | 'lifecycle' | 'backup' | 'dev';
+type Group = 'query' | 'cluster' | 'gateway' | 'maintenance' | 'lifecycle' | 'backup' | 'dev' | 'rules';
 type Policy = {
   group: Group;
   arity: readonly number[];
@@ -39,6 +39,10 @@ export const commandPolicies = {
   'cluster-resume': { group: 'cluster', arity: [0] },
   'cluster-observe': { group: 'cluster', arity: [3] },
   'cluster-plan': { group: 'cluster', arity: [1, 3] },
+  'home-rules': { group: 'rules', arity: [0], web: 'allowed' },
+  'home-rule-runs': { group: 'rules', arity: [0], web: 'allowed' },
+  'home-rule-change': { group: 'rules', arity: [3], web: 'allowed', shadow: 'deny' },
+  'home-rule-run': { group: 'rules', arity: [1], web: 'allowed', shadow: 'deny' },
   'lan-status': { group: 'gateway', arity: [0], trial: true },
   'open-target': { group: 'query', arity: [0], trial: true },
   'open-target-pin': { group: 'gateway', arity: [1] },

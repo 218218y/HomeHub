@@ -26,6 +26,10 @@ const queries = [
   'queue-operation-clock',
   'backups',
   'lan-device',
+  'home-rules',
+  'home-rule-runs',
+  'home-rule-change',
+  'home-rule-run',
 ];
 const actions = ['backup', 'restore', 'start', 'stop', 'restart', 'rollback'];
 const trialCommands = ['ping', 'status', 'support', 'lan-status', 'open-target', 'shutdown'];
@@ -39,6 +43,8 @@ const shadowDenied = [
   'restore',
   'restore-portable',
   'restore-disaster',
+  'home-rule-change',
+  'home-rule-run',
 ];
 const shadowHubOnly = ['install', 'update', 'repair', 'start', 'restart', 'rollback'];
 function argsFor(command) {

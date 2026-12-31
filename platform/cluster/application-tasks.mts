@@ -1,6 +1,5 @@
 import type { SyncTask } from '../application-sync.mts';
 import { aircareScheduleEndpoint, aircareScheduleMinute, syncAircareSchedules } from './aircare-schedules.mts';
-import { cameraRuleMinute, syncCameraRules } from './camera-rule-replica.mts';
 import { syncCameraAngles } from './camera-angles-replica.mts';
 import { syncCameraPresentation } from './camera-presentation-replica.mts';
 import { syncClimateTimers } from './climate-timers-replica.mts';
@@ -29,7 +28,7 @@ function householdSchedules(adapter: 'climate' | 'lighting'): SyncTask {
   };
 }
 
-export function applicationTasks(ports: { aircare: number; camera?: number }): SyncTask[] {
+export function applicationTasks(ports: { aircare: number }): SyncTask[] {
   return [
     { component: 'dreame', scope: 'dreame-default', files: ['default-device.json'], read: syncDreameDefaultDevice },
     { component: 'dreame', scope: 'dreame-alias', files: ['shortcut-alias-sync'], read: syncDreameAliases },
@@ -63,14 +62,10 @@ export function applicationTasks(ports: { aircare: number; camera?: number }): S
     {
       component: 'camera',
       scope: 'camera',
-      files: ['camera-presentation.json', 'camera-angles.json', 'camera-rules.json'],
-      urgent: cameraRuleMinute,
-      spacing: 3000,
-      async read(folder, api, rank) {
+      files: ['camera-presentation.json', 'camera-angles.json'],
+      async read(folder, api) {
         const presented = await syncCameraPresentation(folder, api);
-        const angles = await syncCameraAngles(folder, api);
-        if (!ports.camera) return angles && presented;
-        return (await syncCameraRules(folder, api, ports.camera, rank)) && angles && presented;
+        return (await syncCameraAngles(folder, api)) && presented;
       },
     },
   ];

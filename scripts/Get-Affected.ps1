@@ -28,6 +28,9 @@ function CompareSource([string]$Revision) {
         '^shared/(ui/(react/|home-shortcuts\.js$|pointer-reorder\.js$|floating-notice\.css$|(vite-)?presentation\.(css|js|mts)$|heebo-\w+\.woff2$)|licenses/Heebo-OFL\.txt$)' {
             foreach ($id in 'climate','dreame','lighting','switcher','aircare') { $null = $selected.Add($id) }
         }
+        '^shared/contracts/' { $null = $selected.Add('platform'); $null = $selected.Add('hub') }
+        # The home page names the settings of a camera as the camera page does.
+        '^apps/camera/web/setting-labels\.ts$' { $null = $selected.Add('hub'); $null = $selected.Add('platform') }
         '^shared/ui/talk-' { $null = $selected.Add('dreame') }
         '^shared/ui/homehub(?:-192\.png|-512\.png|\.webmanifest)$' { $null = $selected.Add('platform'); $null = $selected.Add('hub') }
         '^shared/ui/favicon\.svg$' { $null = $selected.Add('platform'); $null = $selected.Add('switcher') }

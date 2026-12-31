@@ -1,7 +1,7 @@
 // The camera service of this computer: joins who holds each camera, its address, its sessions, recordings and routes.
-import { cameraRuleKey } from './camera-rules.mts';
 import { createHash } from 'node:crypto';
 import { addressKey } from './camera-persistence.mts';
+import { sharedCameraKey } from './shared-key.mts';
 import type { IncomingMessage, OutgoingHttpHeaders } from 'node:http';
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -15,7 +15,7 @@ import { createCameraEvents } from './camera-events.mts';
 import { cameraAngleRoutes } from './camera-angle-routes.mts';
 import { cameraAngles } from './camera-angles.mts';
 import { cameraPowerState } from './camera-power-state.mts';
-import { createCameraPower, hasCameraSettings, hasLiveQuality } from './camera-power.mts';
+import { canSwitchPower, createCameraPower, hasCameraSettings, hasLiveQuality } from './camera-power.mts';
 import { supportsTalk } from './camera-talk.mts';
 import { backgroundConnectionRecovery } from './connection-recovery.mts';
 import { createCameraAddressing } from './device-addressing.mts';
@@ -360,14 +360,24 @@ export function createDeviceService({
     streamLive: liveSessions.streamLive,
     recordEngineStream: recordingRoutes.recordEngineStream,
     identities,
-    async scheduleTargets() {
+    /** Every physical camera by the identity that all computers of the home share, and what a rule may ask of it. */
+    async ruleTargets() {
       const { sources, issue } = await cameraInventory();
-      if (issue) return {};
-      return Object.fromEntries(
-        [...sources]
-          .filter(([, source]) => source.did && !source.missing)
-          .map(([name, source]) => [cameraRuleKey(source.did), cameraId(name)]),
-      );
+      if (issue) throw new Error('Camera inventory unavailable');
+      const cameras = new Map<string, { id: string; power: boolean; settings: boolean }>();
+      for (const [name, source] of sources) {
+        const target = targetFor(source);
+        if (!target?.did || target.missing) continue;
+        const key = sharedCameraKey(target.did);
+        // A camera with two lenses is one device, and its first lens stands for it.
+        if (!cameras.has(key))
+          cameras.set(key, {
+            id: cameraId(name),
+            power: canSwitchPower(target) === true,
+            settings: hasCameraSettings(target),
+          });
+      }
+      return cameras;
     },
     capabilities,
     health,

@@ -5,7 +5,13 @@ import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { components } from '../scripts/dev/config.mts';
 import { startComponent } from '../scripts/dev/server.mts';
-import { readiness, screens, views } from './screens.mjs';
+import { answerHomeRules, cameras } from './home-rules-fixture.mjs';
+import { readiness, screens as first, views } from './screens.mjs';
+
+const editor = '/#schedules?camera=' + cameras[0];
+const screens = [...first, ['hub', editor, 'camera-hub.theme', 'light']];
+readiness['hub' + editor] = '.plan-editor[open] .plan-fields select';
+views['hub/'] = '.plan-head > button';
 
 const desktop = { width: 1366, height: 800 };
 const phone = { width: 390, height: 800 };
@@ -109,6 +115,7 @@ test('Every screen fits a narrow window and enlarged text without scrolling side
       await t.test(`${id}${path} ${width}px, text ${size}`, async t => {
         const page = await browser.newPage({ viewport: { width, height: 700 }, reducedMotion: 'reduce' });
         t.after(() => page.close());
+        if (id === 'hub') await answerHomeRules(page);
         await page.addInitScript(
           ([values, fontSize]) => {
             for (const [name, value] of Object.entries(values)) localStorage.setItem(name, value);
@@ -158,6 +165,7 @@ test('Every screen can be read by a screen reader and used from the keyboard', {
       await t.test(`${id}${path} ${theme} ${viewport.width}px`, async t => {
         const page = await browser.newPage({ viewport, colorScheme: theme, reducedMotion: 'reduce' });
         t.after(() => page.close());
+        if (id === 'hub') await answerHomeRules(page);
         // The list holds Dreame's language in place of its theme.
         const saved = { ...seed, [id === 'dreame' ? 'dreame.theme' : key]: theme };
         await page.addInitScript(values => {
@@ -202,6 +210,9 @@ test('Every screen can be read by a screen reader and used from the keyboard', {
             await show();
             const opener = page.locator(selector).nth(index);
             if (!(await opener.isVisible()) || !(await opener.isEnabled())) continue;
+            // What stands behind an open dialog is not reached either.
+            const covered = item => ((top = document.querySelector('dialog:modal')) => !!top && !top.contains(item))();
+            if (await opener.evaluate(covered)) continue;
             const name = await opener.evaluate(item => item.getAttribute('aria-label') || item.textContent.trim());
             await opener.click({ timeout: 3000 });
             await page.waitForTimeout(350);

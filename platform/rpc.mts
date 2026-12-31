@@ -5,7 +5,7 @@ import { isRecord } from './record.mts';
 export type Access = 'operator' | 'web';
 export type Failure = { error: string; errorCode?: string; errorId?: string };
 type Request = { command: string; args: string[] };
-const requestLimit = 16384;
+const requestLimit = 32768;
 const responseLimit = 512000;
 const decoder = new TextDecoder('utf-8', { fatal: true });
 function equal(candidate: unknown, secret: string) {
@@ -23,7 +23,7 @@ function validRequest(value: unknown): value is Request {
     /^[a-z][a-z0-9-]{0,63}$/.test(value.command) &&
     Array.isArray(value.args) &&
     value.args.length <= 8 &&
-    value.args.every(arg => typeof arg === 'string' && arg.length <= 1600)
+    value.args.every(arg => typeof arg === 'string' && arg.length <= 12000)
   );
 }
 

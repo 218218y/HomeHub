@@ -20,6 +20,7 @@ from .shared_rows import merge_rows, rank, shared_home, trusted
 # Each computer lets the one before it claim an occurrence first. A start is only sent in its first
 # twelve seconds, so the last computer still has time to cover for the others.
 CLAIM_STEP = 3
+RECEIPT_AGE = 86400
 
 # Builds the saved form of a schedule from its fields and the devices it commands.
 type Normalize = Callable[[Json, list[str]], Json]
@@ -72,7 +73,11 @@ def change_schedule(
                 raise Conflict("בקשת השמירה כבר שימשה לתזמון אחר")
             return dict(receipt["result"])
         result = apply()
-        store.put("settings", key, {"fingerprint": fingerprint, "result": result})
+        # A receipt answers a request that is sent again after a lost answer, which happens within minutes.
+        for old, value in store.all("settings").items():
+            if old.startswith("schedule-create-") and value.get("at", 0) < time() - RECEIPT_AGE:
+                store.remove("settings", old)
+        store.put("settings", key, {"fingerprint": fingerprint, "result": result, "at": time()})
         return result
 
 
