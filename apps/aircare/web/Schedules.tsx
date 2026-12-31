@@ -45,7 +45,7 @@ function ScheduleCard({
       </div>
       <div className="schedule-when">
         <strong dir="ltr">{scheduleTime(value.minute)}</strong>
-        <DayMarks days={weekOrder.filter(day => value.days & dayBit(day))} />
+        {value.date ? <bdi>{value.date}</bdi> : <DayMarks days={weekOrder.filter(day => value.days & dayBit(day))} />}
       </div>
       <button
         type="button"
@@ -112,6 +112,7 @@ export function Schedules({ device, control }: { device: Device; control: boolea
           device={device}
           existing={Boolean(draft.row)}
           initial={draft.value}
+          dated={state?.dated === true}
           extended={state?.scheduleProtocol === 2}
           busy={operation.busy}
           save={value => change(draft.row, value)}

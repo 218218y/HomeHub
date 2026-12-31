@@ -137,12 +137,13 @@ export function catalog(app: App, raw: unknown, device = '', name = ''): Row[] {
                         ? 'במחשב'
                         : 'פעיל';
     const title = robot || sw ? label(name) : label(item.name);
-    const once = item.kind === 'once' || (sw && item.start_at) || (robot && !item.weekly);
+    const once = (air && item.date) || item.kind === 'once' || (sw && item.start_at) || (robot && !item.weekly);
     const selected = once ? [] : days(app, item.days);
     if (!once && !selected.length) throw Error('Empty week');
     let repeat = once ? 'חד־פעמי' : selected.length === 7 ? 'כל יום' : selected.map(d => weekdayNames[d]).join(' · ');
     let time: string;
     if (air) {
+      if (item.date) repeat += ' · ' + label(item.date);
       const m = item.minute;
       if (typeof m !== 'number' || !Number.isInteger(m) || m < 0 || m > 1439) throw Error('Invalid minute');
       time = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');

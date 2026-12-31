@@ -273,12 +273,22 @@ export class ControlPlane {
   }
 
   aircareSchedules() {
-    return this.#rpc('aircare_schedule_read_v2', {}, true, 512 * 1024);
+    return this.#rpc('aircare_schedule_read_v3', {}, true, 512 * 1024).catch(error => {
+      if (error?.status !== 404) throw error;
+      return this.#rpc('aircare_schedule_read_v2', {}, true, 512 * 1024);
+    });
   }
 
-  changeAircareSchedule(id: string, value: unknown, expected: number, mutation: string, previous: string | null) {
+  changeAircareSchedule(
+    id: string,
+    value: unknown,
+    expected: number,
+    mutation: string,
+    previous: string | null,
+    dated = false,
+  ) {
     return this.#rpc(
-      'aircare_schedule_mutate_v2',
+      dated ? 'aircare_schedule_mutate_v3' : 'aircare_schedule_mutate_v2',
       { p_id: id, p_value: value, p_expected: expected, p_mutation: mutation, p_previous: previous },
       true,
       4096,

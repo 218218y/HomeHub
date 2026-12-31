@@ -1,5 +1,6 @@
-"""Shared weekly schedules. Only Platform may claim a physical occurrence."""
+"""Shared weekly and dated schedules. Only Platform may claim a physical occurrence."""
 
+from datetime import date as CalendarDate
 from pathlib import Path
 from time import time
 from typing import Self
@@ -35,6 +36,7 @@ class Schedule(BaseModel):
     model: str = Field(pattern=r"^zhimi\.airp\.mb5a?$")
     name: str = Field(min_length=1, max_length=64, pattern=r"^[^\x00-\x1f\x7f]+$")
     minute: StrictInt = Field(ge=0, le=1439)
+    date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     days: StrictInt = Field(ge=1, le=127)
     power: StrictBool
     enabled: StrictBool
@@ -42,6 +44,8 @@ class Schedule(BaseModel):
 
     @model_validator(mode="after")
     def validate_power(self) -> Self:
+        if self.date and self.days != 1 << (CalendarDate.fromisoformat(self.date).isoweekday() % 7):
+            raise ValueError("Wrong weekday for date")
         if not self.power and self.settings is not None:
             raise ValueError("A power-off schedule cannot change operating settings")
         return self
@@ -78,7 +82,11 @@ class ScheduleLibrary:
             rows[identity] = {**item, "id": identity, "editId": None, "pending": False, "conflict": False}
         for identity, edit in edits.items():
             scope = cloud.get("scope")
-            if not scope or edit.get("editScope") not in (scope, scope + "|aircare-settings-v2"):
+            if not scope or edit.get("editScope") not in (
+                scope,
+                scope + "|aircare-settings-v2",
+                scope + "|aircare-date-v3",
+            ):
                 continue
             receipt = cloud.get("processed", {}).get(identity, {})
             item = rows.get(identity, {"id": identity, "value": None, "revision": 0})
@@ -107,6 +115,7 @@ class ScheduleLibrary:
         return {
             "configured": bool(cloud.get("scope")),
             "fresh": bool(cloud.get("scope")) and abs(time() * 1000 - cloud.get("readAt", 0)) < 20000,
+            "dated": cloud.get("dated") is True,
             "scheduleProtocol": cloud.get("scheduleProtocol", 1),
             "schedules": [
                 item
@@ -127,6 +136,14 @@ class ScheduleLibrary:
             str(change.editId) if change.editId else None
         ):
             raise DeviceError("scheduleConflict")
+        dated = bool(
+            change.value
+            and change.value.date
+            or (current.get("value") or {}).get("date")
+            or edits.get(identity, {}).get("editScope") == cloud["scope"] + "|aircare-date-v3"
+        )
+        if dated and cloud.get("dated") is not True:
+            raise DeviceError("scheduleNotConfigured")
         rich = (
             bool((current.get("value") or {}).get("settings"))
             or bool(change.value and change.value.settings)
@@ -143,7 +160,7 @@ class ScheduleLibrary:
         edits[identity] = {
             "value": change.value.model_dump(exclude_none=True) if change.value is not None else None,
             "editId": str(uuid4()),
-            "editScope": cloud["scope"] + ("|aircare-settings-v2" if rich else ""),
+            "editScope": cloud["scope"] + ("|aircare-date-v3" if dated else "|aircare-settings-v2" if rich else ""),
             "baseRevision": current["revision"],
             "priorEdit": current.get("editId"),
         }

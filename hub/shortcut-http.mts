@@ -570,6 +570,49 @@ async function dreameExchange(
   return { status: 200, value };
 }
 
+function schedulePath(app: string, device?: string) {
+  if (app === 'lighting') return '/api/lighting/schedules';
+  if (app === 'switcher') return device ? '/api/devices/' + device + '/schedules' : '/api/devices';
+  if (app === 'aircare' && device) return device === 'devices' ? '/api/devices' : '/api/devices/' + device + '/history';
+  return '/api/schedules';
+}
+
+async function cameraScheduleList(upstream: string, signal: AbortSignal) {
+  const result = await fetch(upstream + '/api/cameras/schedules', { signal, redirect: 'error' });
+  if (!result.ok) {
+    await result.body?.cancel();
+    throw Error('Camera schedules unavailable');
+  }
+  return { status: 200, value: await upstreamJson(result) };
+}
+
+async function dreameScheduleList(upstream: string, signal: AbortSignal) {
+  const inbound = await fetch(upstream + '/api/v1/session', { redirect: 'error', signal });
+  const token = inbound.headers
+    .getSetCookie()
+    .map(v => v.split(';')[0] ?? '')
+    .find(v => v.startsWith('dreame_local='));
+  if (!inbound.ok || !token || !dreameIdentity(token.slice('dreame_local='.length))) {
+    await inbound.body?.cancel();
+    throw new Error('Session unavailable');
+  }
+  const { snapshot } = await upstreamJson(inbound);
+  const device = snapshot?.device?.id,
+    generation = snapshot?.runtimeGeneration;
+  if (!dreameIdentity(device) || !dreameIdentity(generation)) throw new Error('No robot');
+  const query = new URLSearchParams({ runtimeDevice: device, runtimeGeneration: generation });
+  const result = await fetch(upstream + '/api/v1/schedules?' + query, {
+    signal,
+    redirect: 'error',
+    headers: { cookie: token },
+  });
+  if (!result.ok) {
+    await result.body?.cancel();
+    throw new Error('Schedules unavailable');
+  }
+  return { status: 200, value: { list: await upstreamJson(result), device, name: snapshot.device.name } };
+}
+
 export async function handleShortcut(
   req: RequestMessage,
   res: Reply,
@@ -629,42 +672,8 @@ export async function handleShortcut(
   let exchange: ((signal: AbortSignal) => Promise<{ status: number; value: unknown }>) | undefined;
   let native;
   try {
-    if (catalog && camera)
-      exchange = async signal => {
-        const result = await fetch(upstream + '/api/cameras/schedules', { signal, redirect: 'error' });
-        if (!result.ok) {
-          await result.body?.cancel();
-          throw Error('Camera schedules unavailable');
-        }
-        return { status: 200, value: await upstreamJson(result) };
-      };
-    else if (catalog && dreame)
-      exchange = async signal => {
-        const inbound = await fetch(upstream + '/api/v1/session', { redirect: 'error', signal });
-        const token = inbound.headers
-          .getSetCookie()
-          .map(v => v.split(';')[0] ?? '')
-          .find(v => v.startsWith('dreame_local='));
-        if (!inbound.ok || !token || !dreameIdentity(token.slice('dreame_local='.length))) {
-          await inbound.body?.cancel();
-          throw new Error('Session unavailable');
-        }
-        const { snapshot } = await upstreamJson(inbound);
-        const device = snapshot?.device?.id,
-          generation = snapshot?.runtimeGeneration;
-        if (!dreameIdentity(device) || !dreameIdentity(generation)) throw new Error('No robot');
-        const query = new URLSearchParams({ runtimeDevice: device, runtimeGeneration: generation });
-        const result = await fetch(upstream + '/api/v1/schedules?' + query, {
-          signal,
-          redirect: 'error',
-          headers: { cookie: token },
-        });
-        if (!result.ok) {
-          await result.body?.cancel();
-          throw new Error('Schedules unavailable');
-        }
-        return { status: 200, value: { list: await upstreamJson(result), device, name: snapshot.device.name } };
-      };
+    if (catalog && camera) exchange = signal => cameraScheduleList(upstream, signal);
+    else if (catalog && dreame) exchange = signal => dreameScheduleList(upstream, signal);
     else if (camera) {
       const payload = req.method === 'POST' ? await incoming(req, cameraAction === 'talk' ? 11000 : 1024) : undefined;
       if (cameraAction === 'power') {
@@ -688,19 +697,7 @@ export async function handleShortcut(
       const plan =
         req.method === 'GET'
           ? {
-              path: catalog
-                ? app === 'lighting'
-                  ? '/api/lighting/schedules'
-                  : app === 'switcher'
-                    ? catalog[2]
-                      ? '/api/devices/' + id + '/schedules'
-                      : '/api/devices'
-                    : app === 'aircare' && catalog[2]
-                      ? id === 'devices'
-                        ? '/api/devices'
-                        : '/api/devices/' + id + '/history'
-                      : '/api/schedules'
-                : readPath(target),
+              path: catalog ? schedulePath(app, catalog[2]) : readPath(target),
               method: 'GET',
               body: undefined,
             }

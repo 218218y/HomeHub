@@ -14,6 +14,29 @@ class Registry:
 
 
 class SharedSchedulesTest(unittest.TestCase):
+    def test_single_date_requires_matching_day_and_capability(self):
+        with tempfile.TemporaryDirectory() as temp:
+            library = ScheduleLibrary(Path(temp), Registry())
+            value = dict(
+                device="12345678",
+                model="zhimi.airp.mb5",
+                name="once",
+                minute=480,
+                days=1,
+                power=True,
+                enabled=True,
+                date="2031-01-05",
+            )
+            request = dict(id=str(uuid4()), revision=0, value=value, editId=None)
+            change = ScheduleEdit.model_validate(request)
+            with self.assertRaises(DeviceError):
+                library.change(change)
+            library.cloud.write_text(json.dumps({"scope": "home", "dated": True, "items": {}, "processed": {}}))
+            self.assertEqual(library.change(change)["schedules"][0]["value"]["date"], value["date"])
+            value["days"] = 2
+            with self.assertRaises(ValueError):
+                ScheduleEdit.model_validate(request)
+
     def test_pending_edit_conflict_and_confirmed_tombstone(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)

@@ -130,6 +130,7 @@ function ModeFields({
 
 export function ScheduleEditor({
   device,
+  dated,
   existing,
   initial,
   extended,
@@ -138,6 +139,7 @@ export function ScheduleEditor({
   close,
 }: {
   device: Device;
+  dated: boolean;
   existing: boolean;
   initial: ScheduleValue;
   extended: boolean;
@@ -181,11 +183,37 @@ export function ScheduleEditor({
             }}
           />
         </label>
-        <WeekdayPicker
-          label="ימי השבוע"
-          chosen={day => Boolean(value.days & dayBit(day))}
-          toggle={day => change({ days: value.days ^ dayBit(day) })}
-        />
+        {dated && (
+          <Choices
+            title="חזרה"
+            options={[
+              { value: false, name: 'שבועי' },
+              { value: true, name: 'חד־פעמי' },
+            ]}
+            value={value.date !== undefined}
+            choose={once => change({ date: once ? '' : undefined, days: once ? 0 : 127 })}
+          />
+        )}
+        {value.date !== undefined ? (
+          <label>
+            תאריך לפי שעון ישראל
+            <input
+              required
+              type="date"
+              value={value.date}
+              onChange={event => {
+                const date = event.target.value;
+                change({ date, days: date ? 1 << new Date(date + 'T00:00:00Z').getUTCDay() : 0 });
+              }}
+            />
+          </label>
+        ) : (
+          <WeekdayPicker
+            label="ימי השבוע"
+            chosen={day => Boolean(value.days & dayBit(day))}
+            toggle={day => change({ days: value.days ^ dayBit(day) })}
+          />
+        )}
       </section>
       <section className="panel" aria-label="מה">
         <Choices

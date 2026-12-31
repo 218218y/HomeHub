@@ -13,6 +13,7 @@ export type ScheduleValue = {
   model: string;
   name: string;
   minute: number;
+  date?: string | undefined;
   days: number;
   power: boolean;
   enabled: boolean;
@@ -28,7 +29,13 @@ export type ScheduleRow = {
   rejectedValue?: ScheduleValue | null;
   last?: { at: number; outcome: string } | null;
 };
-type ScheduleState = { configured: boolean; fresh: boolean; scheduleProtocol?: number; schedules: ScheduleRow[] };
+type ScheduleState = {
+  dated?: boolean;
+  configured: boolean;
+  fresh: boolean;
+  scheduleProtocol?: number;
+  schedules: ScheduleRow[];
+};
 const scheduleSettings = (v: unknown): v is ScheduleSettings =>
   object(v) &&
   num(v.mode) &&
@@ -55,6 +62,7 @@ const scheduleValue = (v: unknown): v is ScheduleValue =>
   Number.isInteger(v.days) &&
   v.days >= 1 &&
   v.days <= 127 &&
+  (v.date === undefined || (str(v.date) && /^\d{4}-\d{2}-\d{2}$/.test(v.date))) &&
   bool(v.power) &&
   bool(v.enabled) &&
   (v.settings === undefined || (v.power && scheduleSettings(v.settings)));
