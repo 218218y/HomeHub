@@ -649,7 +649,8 @@ test(
       await fs.mkdir(dirname(file), { recursive: true });
       await fs.writeFile(file, contents);
     };
-    await write('scripts/Build.ps1', await fs.readFile(new URL('../scripts/Build.ps1', import.meta.url)));
+    const buildScript = await fs.readFile(new URL('../scripts/Build.ps1', import.meta.url), 'utf8');
+    await write('scripts/Build.ps1', buildScript);
     await write(
       'scripts/WorkspaceWebAccess.ps1',
       await fs.readFile(new URL('../scripts/WorkspaceWebAccess.ps1', import.meta.url)),
@@ -708,43 +709,11 @@ if (receipt !== (mode === 'ci') || receipt !== process.argv.includes('--update-c
 writeFileSync(join(target, 'release.json'), JSON.stringify({ mode }));
 `,
     );
-    for (const file of [
-      'hub/server.mjs',
-      'hub/server.mts',
-      'hub/shortcut-http.mts',
-      'platform/rpc.mts',
-      'platform/record.mts',
-      'platform/upstream-websocket.mts',
-      ...['camera-inventory.js', 'camera-http.js'].map(name => 'apps/camera/public/' + name),
-      ...[
-        'native-shortcut-contract.mts',
-        'dreame-shortcut-contract.mts',
-        'camera-shortcut-contract.mts',
-        'index.html',
-      ].map(name => 'hub/frontend/' + name),
-      ...[
-        'homehub.webmanifest',
-        'homehub-192.png',
-        'homehub-512.png',
-        'base.css',
-        'camera-archive.css',
-        'theme.js',
-        'icons.svg',
-        'favicon.svg',
-        'presentation.css',
-        'presentation.js',
-        'heebo-hebrew.woff2',
-        'heebo-latin.woff2',
-        'floating-notice.css',
-        'bounded-json.js',
-        'talk-capture.js',
-      ].map(name => 'shared/ui/' + name),
-      'shared/licenses/Heebo-OFL.txt',
-      'shared/node/managed-http.mts',
-      'shared/node/request-log.mts',
-      'config/apps.json',
-    ])
-      await write(file);
+    // Every file that the script packs for the home page, by the script itself.
+    const [, packed] = /\n {12}'hub' \{([\s\S]*?)\n {12}\}/.exec(buildScript.replaceAll('\r\n', '\n'));
+    const files = [...packed.matchAll(/"\$root\/([\w./-]+\.\w+)"/g)].map(([, file]) => file);
+    assert.ok(files.includes('hub/server.mts') && files.length > 20, 'the packaging of the home page changed shape');
+    for (const file of [...files, 'hub/frontend/index.html', 'shared/licenses/Heebo-OFL.txt']) await write(file);
     await write(
       'verify.ps1',
       `
