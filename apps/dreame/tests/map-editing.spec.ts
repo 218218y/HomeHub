@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { demoMaps } from '../apps/web/src/demo';
-import { emptySnapshot, type Room } from '../packages/api-contracts';
+import { emptySnapshot, type Room, type Snapshot } from '../packages/api-contracts';
 
 test('map edits preview, confirm and update names and restrictions in the demo', async ({ page }) => {
   await page.goto('/');
@@ -169,6 +169,8 @@ test('furniture can be placed, rotated, dragged, resized and removed only on con
   const open = async () => {
     await page.getByRole('button', { name: 'עריכת מפה' }).click();
     await page.getByRole('button', { name: 'עריכת רהיטים', exact: true }).click();
+    // The tools move the map. A forced click does not wait for that by itself.
+    await expect(page.locator('.furniture-fields')).toBeVisible();
   };
   const save = async () => {
     await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
@@ -224,37 +226,42 @@ test('a verified manual hold exposes only furniture and binds the save to that h
   await page.addInitScript(() => {
     localStorage.setItem('dreame.mode', 'live');
     window.EventSource = class {
-      close() {}
+      onmessage?: (event: MessageEvent) => void;
+      forward = (event: Event) => this.onmessage?.(event as MessageEvent);
+      constructor() {
+        window.addEventListener('mock-hold', this.forward);
+      }
+      close() {
+        window.removeEventListener('mock-hold', this.forward);
+      }
     } as unknown as typeof EventSource;
   });
+  const snapshot = (change: Partial<Snapshot> = {}): Snapshot => ({
+    ...emptySnapshot,
+    connection: 'online',
+    phase: 'docked',
+    device,
+    activeMap: floor.id,
+    maps: [{ id: floor.id, revision: floor.revision, name: floor.name }],
+    coordinationArmed: true,
+    coordinationUpdatedAt: Date.now(),
+    exclusionBusy: true,
+    sharedRun: {
+      id: run,
+      state: 'review',
+      stage: 0,
+      total: 1,
+      controlPaused: false,
+      mapHold: 'held',
+      mapHeld: true,
+      nativeHoldControl: true,
+    },
+    ...change,
+  });
+  const publish = (value: Snapshot) =>
+    page.evaluate(next => window.dispatchEvent(new MessageEvent('mock-hold', { data: JSON.stringify(next) })), value);
   await page.route('**/api/v1/session', route =>
-    route.fulfill({
-      json: {
-        csrf: 'fixture',
-        devices: [device],
-        snapshot: {
-          ...emptySnapshot,
-          connection: 'online',
-          phase: 'docked',
-          device,
-          activeMap: floor.id,
-          maps: [{ id: floor.id, revision: floor.revision, name: floor.name }],
-          coordinationArmed: true,
-          coordinationUpdatedAt: Date.now(),
-          exclusionBusy: true,
-          sharedRun: {
-            id: run,
-            state: 'review',
-            stage: 0,
-            total: 1,
-            controlPaused: false,
-            mapHold: 'held',
-            mapHeld: true,
-            nativeHoldControl: true,
-          },
-        },
-      },
-    }),
+    route.fulfill({ json: { csrf: 'fixture', devices: [device], snapshot: snapshot() } }),
   );
   await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: floor }));
   await page.route('**/api/v1/commands', route =>
@@ -267,7 +274,15 @@ test('a verified manual hold exposes only furniture and binds the save to that h
   await page.getByRole('button', { name: 'אסלה', exact: true }).click();
   const box = (await page.locator('.map-canvas').boundingBox())!;
   await page.mouse.click(box.x + box.width * 0.47, box.y + box.height * 0.52);
-  await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  // A late report closes saving for a moment. The draft waits for it and is not lost.
+  const save = page.getByRole('button', { name: 'שמירת שינוי', exact: true });
+  await expect(save).toBeEnabled();
+  await publish(snapshot({ coordinationUnknown: true }));
+  await expect(save).toBeDisabled();
+  await expect(page.getByLabel('רוחב בס״מ')).toBeVisible();
+  await publish(snapshot());
+  await expect(save).toBeEnabled();
+  await save.click();
   const sent = page.waitForRequest('**/api/v1/commands');
   await page.getByRole('dialog').getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
   expect((await sent).postDataJSON()).toMatchObject({

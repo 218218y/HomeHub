@@ -59,7 +59,13 @@ function sharedRunState(snapshot: Snapshot, demo: boolean, clock: number) {
     mapHold,
     coordinationFresh,
     heldNative,
-    furnitureOnly: !demo && (sharedRun ? heldNative && !sharedRun.forShortcut : snapshot.localMapHeld === true),
+    /** The hold of a person's own area. A late report closes saving through `exclusionBusy`, not this. */
+    manualHold:
+      !demo && mapHold === 'held' && sharedRun?.nativeHoldControl === true && !sharedRun.forShortcut
+        ? sharedRun.id
+        : !demo && !sharedRun && snapshot.localMapHeld === true
+          ? 'local'
+          : undefined,
     heldNativeStop: sharedRun?.nativeHoldControl === true && sharedRun.mapHeld === true,
     exclusionBusy,
     durableControl,

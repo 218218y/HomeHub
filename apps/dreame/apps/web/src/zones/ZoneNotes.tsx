@@ -20,31 +20,19 @@ export function ZoneNotes({ model }: { model: PlanZonesModel }) {
   const {
     t,
     snapshot,
-    mapReady,
     canStop,
-    canHold,
     busy,
     runState,
-    runReadFailed,
-    retryRunRead,
-    readOnly,
-    toggleDisabled,
-    canStart,
     cancel,
     verifyShortcutStop,
     selectedArea,
     optionsOpen,
-    coordinated,
-    coordinationKnown,
     sharedHold,
     held,
     localActive,
-    active,
-    usable,
-    current,
     applied,
-    coveredCurrent,
     yields,
+    blocked,
   } = model;
   const status =
     sharedHold === 'held'
@@ -56,28 +44,11 @@ export function ZoneNotes({ model }: { model: PlanZonesModel }) {
           : 'mapHoldApplying';
   return (
     <>
-      {!applied && toggleDisabled && readOnly && <p className="info-copy">{t('viewOnlyAccount')}</p>}
-      {!applied && runReadFailed && !busy && (
-        <div role="status" className="info-copy">
-          {t('zoneReadFailed')}
-          <button className="text-button" type="button" onClick={retryRunRead}>
-            {t('retry')}
-          </button>
-        </div>
+      {blocked && (
+        <p role="status" className="info-copy">
+          {t(blocked)}
+        </p>
       )}
-      {!applied && active && !localActive && !held && (
-        <p className="info-copy">{t(snapshot.sharedRun ? 'activeRunConflict' : 'zoneAwaitingRecovery')}</p>
-      )}
-      {!active &&
-        !busy &&
-        !readOnly &&
-        current &&
-        runState &&
-        !held &&
-        mapReady &&
-        !canStart &&
-        !yields &&
-        snapshot.workActive !== true && <p className="info-copy">{t('zoneWaitingIdle')}</p>}
       {sharedHold && (
         <p role="status" className="plan-run-status">
           {t(
@@ -109,15 +80,7 @@ export function ZoneNotes({ model }: { model: PlanZonesModel }) {
           {t('cancelWork')}
         </button>
       )}
-      {coveredCurrent && !applied && <p className="info-copy">{t('planRestrictionPermanent')}</p>}
-      {mapReady && current && !usable.includes(current) && <p className="info-copy">{t('zoneInvalidGeometry')}</p>}
-      {!active && !busy && snapshot.workActive === true && (
-        <p className="info-copy">{t(yields ? 'zoneDryingFirst' : 'zoneRobotBusy')}</p>
-      )}
-      {coordinated && !canHold && !active && snapshot.workActive !== true && mapReady && (
-        <p className="info-copy">{t(coordinationKnown ? 'mapHoldUnavailable' : 'mapHoldCoordinationReconnect')}</p>
-      )}
-      {!mapReady && <p className="info-copy">{t('planActiveMap')}</p>}
+      {!applied && !blocked && !busy && yields && <p className="info-copy">{t('zoneDryingFirst')}</p>}
       {selectedArea && !optionsOpen && (
         <p className="info-copy" role="status">
           {t('zoneIncludeInPlan')}: <bdi>{selectedArea.name}</bdi>

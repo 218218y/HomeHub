@@ -108,16 +108,20 @@ test('drying is given up only for a start that would then be possible', () => {
 test('only manual temporary zones offer furniture editing while the map is held', () => {
   const hold = { ...run, state: 'review', mapHold: 'held', nativeHoldControl: true, mapHeld: true };
   const snapshot = { ...coordinated, exclusionBusy: true, sharedRun: hold };
-  assert.equal(decide(snapshot).robot.furnitureOnly, true);
-  assert.equal(decide({ ...docked, localMapHeld: true }).robot.furnitureOnly, true);
-  assert.equal(decide({ ...snapshot, coordinationUnknown: true }).robot.furnitureOnly, false);
+  assert.equal(decide(snapshot).robot.manualHold, hold.id);
+  assert.equal(decide(snapshot).robot.exclusionBusy, false);
+  assert.equal(decide({ ...docked, localMapHeld: true }).robot.manualHold, 'local');
+  assert.equal(decide(docked).robot.manualHold, undefined);
+  // A late report of the ledger closes the writes, and still names the hold the draft belongs to.
+  const late = decide({ ...snapshot, coordinationUnknown: true }).robot;
+  assert.deepEqual([late.manualHold, late.exclusionBusy], [hold.id, true]);
   for (const change of [
     { forShortcut: true },
     { mapHold: 'removing' },
     { mapHold: 'applying' },
     { mapHold: 'review' },
   ]) {
-    assert.equal(decide({ ...snapshot, sharedRun: { ...hold, ...change } }).robot.furnitureOnly, false);
+    assert.equal(decide({ ...snapshot, sharedRun: { ...hold, ...change } }).robot.manualHold, undefined);
   }
 });
 

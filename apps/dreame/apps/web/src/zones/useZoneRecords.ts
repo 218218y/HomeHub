@@ -16,8 +16,8 @@ export function useZoneRecords(device: string, floor: string, exclusionBusy: boo
   const runEndpoint = `${base}/exclusion-run`;
   const [saved, setSaved] = useState<SavedLivingKitchen[]>();
   const [runState, setRunState] = useState<RunState>();
-  const [runReadFailed, setRunReadFailed] = useState(false);
-  const [retry, setRetry] = useState(0);
+  // One lost answer is asked again within seconds. Only a second one in a row is worth telling.
+  const [missedReads, setMissedReads] = useState(0);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<TextKey>();
   const [notice, setNotice] = useState<TextKey>();
@@ -57,12 +57,12 @@ export function useZoneRecords(device: string, floor: string, exclusionBusy: boo
         const state = await read(runEndpoint, decodeExclusionRun, 'GET', undefined, undefined, controller.signal);
         if (!controller.signal.aborted && !inFlight.current && version === generation.current) {
           setRunState(state);
-          setRunReadFailed(false);
+          setMissedReads(0);
         }
       } catch {
         if (!controller.signal.aborted && !inFlight.current && version === generation.current) {
           setRunState(undefined);
-          setRunReadFailed(true);
+          setMissedReads(count => count + 1);
         }
       }
       if (!controller.signal.aborted) timer = setTimeout(poll, 3000);
@@ -72,7 +72,7 @@ export function useZoneRecords(device: string, floor: string, exclusionBusy: boo
       controller.abort();
       clearTimeout(timer);
     };
-  }, [runEndpoint, exclusionBusy, retry]);
+  }, [runEndpoint, exclusionBusy]);
 
   async function exclusive(change: () => Promise<void>) {
     inFlight.current = true;
@@ -91,8 +91,7 @@ export function useZoneRecords(device: string, floor: string, exclusionBusy: boo
   return {
     endpoint,
     runEndpoint,
-    runReadFailed,
-    retryRunRead: () => setRetry(n => n + 1),
+    runReadFailed: missedReads > 1,
     saved,
     setSaved,
     runState,

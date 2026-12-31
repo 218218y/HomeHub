@@ -7,14 +7,15 @@ import { usableZones, zoneCovered } from '../nativeShortcutZone';
 import { useZonePreference } from '../useZonePreference';
 import type { PlanZonesProps } from './types';
 import type { ZoneRecords } from './useZoneRecords';
+import { zoneBlocked } from './zoneBlocked';
 
 /** Which zone the row acts on, whether it is on the map now, and putting it there or taking it away. */
 export function useZoneRun(
   { device, floor, map, csrf, snapshot, mapReady, readOnly, canStart, canStop, canHold, canYield, run }: PlanZonesProps,
   records: ZoneRecords,
 ) {
-  const { runEndpoint, saved, runState, setRunState, busy, setBusy, setProblem, setNotice, inFlight, exclusive } =
-    records;
+  const { runEndpoint, saved, runState, runReadFailed, setRunState, busy, setBusy } = records;
+  const { setProblem, setNotice, inFlight, exclusive } = records;
   const [preference, changePreference] = useZonePreference(device);
   const coordinated = snapshot.coordinationArmed === true;
   const sharedHold = snapshot.sharedRun?.mapHold;
@@ -47,6 +48,23 @@ export function useZoneRun(
     : applied
       ? busy || !canStop
       : locked || (!!current && (!(canApply || yields) || coveredCurrent || !usable.includes(current)));
+  const blocked =
+    toggleDisabled && !applied && !busy
+      ? zoneBlocked({
+          snapshot,
+          readOnly,
+          mapReady,
+          active,
+          local: localActive || held,
+          known: saved !== undefined && runState !== undefined,
+          runReadFailed,
+          fits: !current || usable.includes(current),
+          covered: coveredCurrent,
+          coordinated,
+          coordinationKnown,
+          canHold,
+        })
+      : undefined;
 
   async function perform(entry: SavedLivingKitchen, action: 'apply' | 'remove') {
     const { map, run } = latest.current;
@@ -118,16 +136,15 @@ export function useZoneRun(
     sharedHold,
     held,
     localActive,
-    active,
     locked,
     canApply,
     owner,
     usable,
     current,
     applied,
-    coveredCurrent,
     yields,
     toggleDisabled,
+    blocked,
     perform,
     applyAfterDrying,
   };

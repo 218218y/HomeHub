@@ -130,9 +130,7 @@ export function useDashboard({ lang, t, openPage }: Input) {
     const { map, id: mapId, revision } = maps;
     if (!map || !maps.usable || !robot.inactive || !access.canControl) return;
     if (robot.exclusionBusy || flights.pending || robot.scopeLocked || robot.betweenStages) return;
-    if (robot.mapHold || robot.furnitureOnly) {
-      if (!robot.furnitureOnly || edit.kind !== 'furniture') return;
-    }
+    if ((robot.mapHold || robot.manualHold) && !(robot.manualHold && edit.kind === 'furniture')) return;
     if (demo) {
       demoHome.editMap(mapId, map, edit);
       robotView.setNotice('editSaved');

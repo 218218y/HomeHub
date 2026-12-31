@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { decodeSnapshot, InvalidBridgePayload } from '../packages/api-contracts/decode.ts';
+import { decodeExclusionRun, decodeSnapshot, InvalidBridgePayload } from '../packages/api-contracts/decode.ts';
 import { requests } from './examples.ts';
 
 const shared = name => new URL(`./shared/${name}.json`, import.meta.url);
@@ -29,6 +29,14 @@ function replaced(value, [key, ...rest], field) {
   copy[key] = rest.length ? replaced(value[key], rest, field) : field;
   return copy;
 }
+
+test('the page reads every state of a temporary zone the engine reports', () => {
+  for (const phase of JSON.parse(readFileSync(shared('zone-phases'), 'utf8')))
+    assert.equal(decodeExclusionRun({ phase, floor: '7', plan: 'zone', restriction: 'unknown' }).phase, phase);
+  // Words of the engine's own journal: it translates them before it answers.
+  for (const phase of ['reconciled', 'restored', 'checkpoint'])
+    assert.throws(() => decodeExclusionRun({ phase, floor: '7', restriction: 'inactive' }), InvalidBridgePayload);
+});
 
 test('the page reads every field of a snapshot the engine published', () => {
   const published = JSON.parse(readFileSync(shared('snapshot'), 'utf8'));

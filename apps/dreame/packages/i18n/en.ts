@@ -723,7 +723,7 @@ export const en: Record<keyof typeof he, string> = {
   updateItem: 'Update furniture',
   moveItem: 'Move furniture',
   itemRemoval: 'Removal takes effect after saving and confirming.',
-  itemPosition: 'Drag to move or resize. Tap an empty spot to move the item there.',
+  itemPosition: 'Drag to move or resize. Tap an empty spot to move the item there. Its centre must be inside a room.',
   itemInvalid: 'Keep the item within map bounds and use dimensions from 10 to 500 cm.',
   placeItem: 'Tap inside a room to place the item.',
   chooseItem: 'Select furniture on the map or choose an icon to add an item.',

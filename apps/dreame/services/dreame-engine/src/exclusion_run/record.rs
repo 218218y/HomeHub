@@ -253,12 +253,50 @@ pub(super) fn phase(
     persist(app, device, record)
 }
 
-pub(super) fn record_view(record: &Recovery, restriction: &str) -> Value {
-    let phase = if record.phase == "checkpoint" {
-        "preparing"
-    } else {
-        &record.phase
+/// Every state of a temporary zone that a page can be told. The page refuses any other word, so the
+/// names of the journal and of the receipts are translated here and never sent as they are.
+pub(crate) const REPORTED_PHASES: [&str; 10] = [
+    "idle",
+    "preparing",
+    "sweeping",
+    "mopping",
+    "native",
+    "held",
+    "restoring",
+    "recovery",
+    "completed",
+    "interrupted",
+];
+
+fn reported(phase: &str) -> &str {
+    match phase {
+        "checkpoint" => "preparing",
+        known if REPORTED_PHASES.contains(&known) => known,
+        _ => "recovery",
+    }
+}
+
+/// What the last receipt says once no journal is left. A peer writes `reconciled` when it found the
+/// original map after another computer had closed the run.
+pub(super) fn receipt_view(receipt: &Value) -> Value {
+    let phase = match receipt["phase"].as_str() {
+        Some("idle" | "restored" | "reconciled") => "idle",
+        Some("cancelled" | "interrupted") => "interrupted",
+        Some("completed") => "completed",
+        _ => "recovery",
     };
+    let mut view = json!({"phase": phase, "restriction": if phase == "recovery" { "unknown" } else { "inactive" },
+        "levelOverrides": true, "shortcutRunOverrides": true, "shortcutSweepRoute": true});
+    for field in ["floor", "plan", "progress"] {
+        if let Some(value) = receipt.get(field) {
+            view[field] = value.clone();
+        }
+    }
+    view
+}
+
+pub(super) fn record_view(record: &Recovery, restriction: &str) -> Value {
+    let phase = reported(&record.phase);
     let mut view = json!({"phase": phase, "floor": record.floor.to_string(), "plan": record.plan, "restriction": restriction, "levelOverrides": true, "shortcutRunOverrides": true, "shortcutSweepRoute": true});
     if let Some(progress) = &record.progress {
         view["progress"] = progress.view();

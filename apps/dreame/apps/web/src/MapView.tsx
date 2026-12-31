@@ -76,8 +76,8 @@ type Props = {
   refresh?: { run: () => void; busy: boolean };
   csrf?: string;
   canEdit: boolean;
-  furnitureOnly?: boolean;
-  editHold?: string;
+  /** A temporary area holds the map: only the furniture can be edited, and a draft belongs to that hold. */
+  manualHold?: string;
   canSave: boolean;
   saveEdit: (edit: MapEdit) => Promise<Receipt | undefined>;
   t: (key: TextKey) => string;
@@ -105,7 +105,7 @@ function useMapScene(props: Props) {
   const size = measuredSize ?? unmeasuredSize;
   const editor = useMapEditor({
     map,
-    mapKey: JSON.stringify([mapKey, props.canEdit, props.furnitureOnly, props.editHold]),
+    mapKey: JSON.stringify([mapKey, props.manualHold]),
     demo,
     canSave: props.canSave,
     saveEdit: props.saveEdit,
@@ -271,7 +271,7 @@ export function MapView(props: Props) {
       )}
       {editing && map && (
         <MapEditor
-          furnitureOnly={props.furnitureOnly}
+          furnitureOnly={props.manualHold !== undefined}
           editor={editor}
           map={map}
           demo={demo}
@@ -337,7 +337,7 @@ export function MapView(props: Props) {
           mapId={props.mapId}
           setMapId={props.setMapId}
           driveAction={props.driveAction}
-          edit={props.canEdit ? () => editor.selectTool(props.furnitureOnly ? 'furniture' : 'renameRoom') : undefined}
+          edit={props.canEdit ? () => editor.selectTool(props.manualHold ? 'furniture' : 'renameRoom') : undefined}
           t={t}
         >
           {map && <CoverageLegend coverage={cleaned} t={t} />}

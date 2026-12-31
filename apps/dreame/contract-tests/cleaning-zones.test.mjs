@@ -11,6 +11,7 @@ import {
 import { mapTransform } from '../packages/map-renderer/transform.ts';
 import { spotAtRobot } from '../apps/web/src/robot/spotAtRobot.ts';
 import { livingKitchenCalibration } from '../apps/web/src/livingKitchenPlan.ts';
+import { zoneBlocked } from '../apps/web/src/zones/zoneBlocked.ts';
 import {
   decodeLivingKitchenPreview,
   decodeExclusionRun,
@@ -127,11 +128,39 @@ test('saved sequences preserve independent vacuum and mop passes and reject malf
     assert.deepEqual(decodeExclusionRun({ phase }), { phase });
   }
   assert.throws(() => decodeExclusionRun({ phase: 'finished' }));
-  const closed = { phase: 'reconciled', floor: '5', restriction: 'inactive' };
-  assert.equal(decodeExclusionRun(closed).phase, 'idle');
-  for (const restriction of [undefined, 'active', 'unknown']) {
-    assert.throws(() => decodeExclusionRun({ ...closed, restriction }));
-  }
+});
+
+test('a locked zone button always tells one reason, and the most basic one first', () => {
+  const free = {
+    snapshot: {},
+    readOnly: false,
+    mapReady: true,
+    active: false,
+    local: false,
+    known: true,
+    runReadFailed: false,
+    fits: true,
+    covered: false,
+    coordinated: true,
+    coordinationKnown: true,
+    canHold: true,
+  };
+  const reason = change => zoneBlocked({ ...free, ...change });
+  const failed = { known: false, runReadFailed: true };
+  assert.equal(reason({ readOnly: true, mapReady: false }), 'viewOnlyAccount');
+  assert.equal(reason({ mapReady: false, ...failed }), 'planActiveMap');
+  assert.equal(reason({ active: true, snapshot: { sharedRun: {} } }), 'activeRunConflict');
+  assert.equal(reason({ active: true }), 'zoneAwaitingRecovery');
+  assert.equal(reason(failed), 'zoneReadFailed');
+  assert.equal(reason({ fits: false }), 'zoneInvalidGeometry');
+  assert.equal(reason({ covered: true }), 'planRestrictionPermanent');
+  assert.equal(reason({ snapshot: { workActive: true }, canHold: false }), 'zoneRobotBusy');
+  assert.equal(reason({ canHold: false }), 'mapHoldUnavailable');
+  assert.equal(reason({ canHold: false, coordinationKnown: false }), 'mapHoldCoordinationReconnect');
+  assert.equal(reason({}), 'zoneWaitingIdle');
+  // Told elsewhere, or not known yet.
+  assert.equal(reason({ active: true, local: true }), undefined);
+  assert.equal(reason({ known: false }), undefined);
 });
 
 test('exclusion settings preserve explicit levels, default legacy fields and verified manual state', () => {

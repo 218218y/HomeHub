@@ -74,26 +74,8 @@ pub(crate) async fn status(
             let last = fs::read(dir(&app.data_dir).join(format!("{device}.last.json")))
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-            // A peer records reconciliation after checking the original map and
-            // clearing its local recovery. Keep ledger-only phases and proofs
-            // out of the public status, even for receipts from older builds.
             let receipt = last.unwrap_or_else(|| json!({"phase":"idle"}));
-            let phase = match receipt["phase"].as_str() {
-                Some("idle" | "restored" | "reconciled") => "idle",
-                Some("cancelled" | "interrupted") => "interrupted",
-                Some("completed") => "completed",
-                _ => "recovery",
-            };
-            let mut value = json!({"phase":phase, "restriction": if phase == "recovery" {"unknown"} else {"inactive"}});
-            for field in ["floor", "plan", "progress"] {
-                if let Some(v) = receipt.get(field) {
-                    value[field] = v.clone();
-                }
-            }
-            value["levelOverrides"] = json!(true);
-            value["shortcutRunOverrides"] = json!(true);
-            value["shortcutSweepRoute"] = json!(true);
-            Ok(Json(value))
+            Ok(Json(receipt_view(&receipt)))
         }
         Err(_) => Ok(Json(
             json!({"phase":"recovery", "restriction":"unknown", "levelOverrides":true, "shortcutRunOverrides":true, "shortcutSweepRoute":true}),

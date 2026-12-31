@@ -272,3 +272,13 @@ async fn the_page_is_tested_on_the_snapshot_this_engine_publishes() {
         "the published snapshot changed: run this test with HOMEHUB_UPDATE_CONTRACT=1, then npm run test:contracts"
     );
 }
+
+#[test]
+fn the_page_is_tested_on_every_state_of_a_temporary_zone() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/contract-tests/shared/zone-phases.json"
+    );
+    let saved: Vec<String> = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(saved, crate::exclusion_run::REPORTED_PHASES);
+}
