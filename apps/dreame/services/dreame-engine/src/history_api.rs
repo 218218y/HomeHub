@@ -319,6 +319,7 @@ pub(super) async fn get_history_map(State(app): State<App>, Path(id): Path<Uuid>
         let path = maps::path_svg(&map.path);
         let coverage = maps::coverage(&map.path);
         let floor = maps::Floor {
+            furniture_layer: false,
             id: i64::from(map.map_id),
             name,
             map,

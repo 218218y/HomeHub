@@ -4,7 +4,7 @@ import type { TextKey } from '../../../../packages/i18n';
 /** A rectangle on the map that can be moved, resized and removed: the protected area, or a chosen zone. */
 export type EditableArea = {
   id: string;
-  kind: 'exclusion' | 'zone';
+  kind: 'exclusion' | 'zone' | 'furniture';
   bounds: Bounds;
   limits: Bounds;
   minimumSize: number;

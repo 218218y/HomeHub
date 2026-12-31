@@ -2,6 +2,8 @@ import type { MapData } from '../../../../packages/api-contracts';
 import type { TextKey } from '../../../../packages/i18n';
 import { Hint } from '../../../../../../shared/ui/react/Hint';
 import { Modal } from '../Modal';
+import { FurnitureFields } from './FurnitureFields';
+import { itemName } from './useFurnitureEditor';
 import { localizedRoom } from './roomNames';
 import type { MapEditorState } from './useMapEditor';
 
@@ -17,6 +19,7 @@ type Props = {
 export function MapEditor({ editor, map, demo, canSave, t }: Props) {
   const tools = [
     'renameRoom',
+    ...(editor.furniture.revision ? (['furniture'] as const) : []),
     'noGo',
     'noMop',
     'wall',
@@ -65,6 +68,7 @@ export function MapEditor({ editor, map, demo, canSave, t }: Props) {
 
 function EditorFields({ editor, map, demo, t }: Omit<Props, 'canSave'>) {
   const { tool, room, neighbours, restrictions } = editor;
+  if (tool === 'furniture') return <FurnitureFields state={editor.furniture} t={t} />;
   if (tool === 'removeRestriction')
     return (
       <select
@@ -138,11 +142,37 @@ export function EditConfirmation({ editor, demo, canSave, t }: Omit<Props, 'map'
         <p>{t(demo ? 'demoEditCopy' : 'liveEditCopy')}</p>
         {(confirm.kind === 'mergeRooms' || confirm.kind === 'splitRoom') && <p>{t('topologyConfirmation')}</p>}
         <strong>
-          {confirm.kind === 'renameRoom'
-            ? confirm.name
-            : confirm.kind === 'removeRestriction'
-              ? `${t(confirm.kind)} · ${t(confirm.restriction)} ${confirm.index + 1}`
-              : t(confirm.kind)}
+          {confirm.kind === 'furniture'
+            ? [
+                t(
+                  confirm.change.action === 'remove'
+                    ? 'deleteItem'
+                    : confirm.change.action === 'add'
+                      ? 'addItem'
+                      : 'updateItem',
+                ),
+                itemName(
+                  confirm.change.action === 'remove'
+                    ? (editor.furniture.original?.kind ?? 0)
+                    : confirm.change.item.kind,
+                  t,
+                ),
+                confirm.change.action === 'remove'
+                  ? ''
+                  : confirm.change.item.width / editor.furniture.unit +
+                    ' × ' +
+                    confirm.change.item.height / editor.furniture.unit +
+                    ' · ' +
+                    confirm.change.item.angle +
+                    '°',
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            : confirm.kind === 'renameRoom'
+              ? confirm.name
+              : confirm.kind === 'removeRestriction'
+                ? `${t(confirm.kind)} · ${t(confirm.restriction)} ${confirm.index + 1}`
+                : t(confirm.kind)}
         </strong>
         <div className="edit-confirm-actions">
           <button

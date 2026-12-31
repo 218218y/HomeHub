@@ -44,6 +44,10 @@ pub enum MapEdit {
         room_id: u32,
         points: [f64; 4],
     },
+    Furniture {
+        furniture_revision: String,
+        change: FurnitureChange,
+    },
     RoomProfile {
         room_id: u32,
         profile_revision: String,
@@ -85,6 +89,7 @@ impl RestrictionKind {
 
 pub enum VerifyEdit {
     Applied(Edit),
+    Furniture(String),
     Removed(RestrictionKind, Vec<[i64; 4]>),
     Topology {
         count: usize,
@@ -97,6 +102,7 @@ pub enum VerifyEdit {
 #[derive(Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CheckEdit {
+    Furniture { revision: String },
     Profiles { revision: String },
     RoomName { room: u32, hash: uuid::Uuid },
 }
@@ -119,6 +125,9 @@ fn profile_check_revision(mut profiles: Vec<(u32, Vec<i64>)>) -> String {
 impl VerifyEdit {
     pub fn check(&self) -> Option<CheckEdit> {
         match self {
+            Self::Furniture(revision) => Some(CheckEdit::Furniture {
+                revision: revision.clone(),
+            }),
             Self::Profiles(profiles) => Some(CheckEdit::Profiles {
                 revision: profile_check_revision(profiles.clone()),
             }),
@@ -134,6 +143,19 @@ impl VerifyEdit {
 impl CheckEdit {
     pub async fn observe(&self, robot: &Robot, map_id: i64) -> anyhow::Result<Option<bool>> {
         match self {
+            Self::Furniture { revision } => {
+                let floors = robot.saved_maps().await?;
+                let Some(floor) = floors.by_id(map_id) else {
+                    return Ok(None);
+                };
+                let frame = Frame::decode(&floor.envelope, None, None)?;
+                let map = Map::from_frame(&frame, map_version(robot), true)?;
+                Ok(frame
+                    .trailer
+                    .funiture_info
+                    .as_ref()
+                    .map(|_| furniture_revision(&map) == *revision))
+            }
             Self::Profiles { revision } => {
                 let (_, frame) = super::read_active_current(robot, map_id).await?;
                 let Some(frame) = frame else {
@@ -163,6 +185,114 @@ impl CheckEdit {
     }
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+pub enum FurnitureChange {
+    Add { item: Placement },
+    Update { index: usize, item: Placement },
+    Remove { index: usize },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+    kind: i64,
+    center: [f64; 2],
+    width: u32,
+    height: u32,
+    angle: u16,
+}
+
+// Index is scoped to the complete ordered wire list. Furniture IDs can all be zero.
+pub(super) fn furniture_revision(map: &Map) -> String {
+    let entries: Vec<_> = map
+        .furniture
+        .iter()
+        .map(|item| item.to_entry().to_values())
+        .collect();
+    uuid::Uuid::new_v5(
+        &uuid::Uuid::NAMESPACE_OID,
+        json!(entries).to_string().as_bytes(),
+    )
+    .to_string()
+}
+
+impl FurnitureChange {
+    fn prepare(&self, map: &Map, revision: &str) -> anyhow::Result<(Edit, String)> {
+        anyhow::ensure!(
+            revision == furniture_revision(map),
+            "saved furniture changed"
+        );
+        let mut expected = map.clone();
+        let edit = match self {
+            Self::Remove { index } => {
+                anyhow::ensure!(*index < map.furniture.len(), "unknown furniture");
+                expected.furniture.remove(*index);
+                Edit::RemoveFurniture(*index)
+            }
+            Self::Add { item } | Self::Update { item, .. } => {
+                let [x, y] = item.center;
+                let (w, h) = (f64::from(item.width), f64::from(item.height));
+                let center = Point::new(x, y);
+                anyhow::ensure!(
+                    x.is_finite()
+                        && y.is_finite()
+                        && (100..=5000).contains(&item.width)
+                        && (100..=5000).contains(&item.height)
+                        && matches!(item.angle, 0 | 90 | 180 | 270)
+                        && map.bounds().contains_rect(&Rect::new(
+                            x - w / 2.,
+                            y - h / 2.,
+                            x + w / 2.,
+                            y + h / 2.
+                        )),
+                    "invalid furniture placement"
+                );
+                let room = map
+                    .room_at(center)
+                    .filter(|id| map.rooms.get(id).is_some_and(|room| !room.hidden))
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("place the furniture centre in a visible room")
+                    })?;
+                let mut next = match self {
+                    Self::Update { index, .. } => {
+                        let old = map
+                            .furniture
+                            .get(*index)
+                            .ok_or_else(|| anyhow::anyhow!("unknown furniture"))?;
+                        anyhow::ensure!(
+                            old.kind == item.kind && old.scale == 1.0 && old.angle % 90. == 0.,
+                            "unsupported furniture"
+                        );
+                        old.clone()
+                    }
+                    _ => {
+                        anyhow::ensure!(
+                            matches!(item.kind, 1..=7 | 9 | 18) && map.furniture.len() < 128,
+                            "unsupported furniture"
+                        );
+                        mapedit::new_furniture(item.kind, center, w, h)
+                    }
+                };
+                next.segment = i64::from(room);
+                next.center = center;
+                next.width = w;
+                next.height = h;
+                next.angle = f64::from(item.angle);
+                if let Self::Update { index, .. } = self {
+                    expected.furniture[*index] = next.clone();
+                    Edit::SetFurniture(*index, Box::new(next))
+                } else {
+                    expected.furniture.push(next.clone());
+                    Edit::AddFurniture(Box::new(next))
+                }
+            }
+        };
+        let after = furniture_revision(&expected);
+        anyhow::ensure!(after != revision, "unchanged furniture");
+        Ok((edit, after))
+    }
+}
 impl MapEdit {
     fn normalized(&self, map: &Map) -> anyhow::Result<Edit> {
         let rect = |[x0, y0, x1, y1]: [f64; 4]| -> anyhow::Result<Rect> {
@@ -237,6 +367,7 @@ impl MapEdit {
                 );
                 Edit::SplitRoom { id: *room_id, line }
             }
+            Self::Furniture { .. } => anyhow::bail!("furniture requires a complete layer"),
             Self::RoomProfile { .. } => {
                 anyhow::bail!("room profiles require a live settings frame")
             }
@@ -433,6 +564,27 @@ pub async fn prepare_edit(
     revision: &str,
     change: &MapEdit,
 ) -> anyhow::Result<(Command, VerifyEdit)> {
+    if let MapEdit::Furniture {
+        furniture_revision,
+        change,
+    } = change
+    {
+        let (map, _) = super::read_active_current_impl(robot, id, true, true).await?;
+        anyhow::ensure!(super::map_revision(&map) == revision, "map changed");
+        let (edit, expected) = change.prepare(&map, furniture_revision)?;
+        let payload = mapedit::build(&map, &edit)?;
+        anyhow::ensure!(
+            robot.cloud_link().busy().await?.is_none(),
+            "robot task is active"
+        );
+        return Ok((
+            Command::Action {
+                id: ActionId::new(6, 2),
+                input: vec![payload.action_in()],
+            },
+            VerifyEdit::Furniture(expected),
+        ));
+    }
     let (mut map, live) = read_active(robot, id, revision).await?;
     if matches!(
         change,
@@ -646,6 +798,9 @@ pub async fn verify_edit(robot: &Robot, id: i64, edit: &VerifyEdit) -> anyhow::R
     let frame = Frame::decode(&map.envelope, None, None)?;
     let map = Map::from_frame(&frame, map_version(robot), true)?;
     Ok(match edit {
+        VerifyEdit::Furniture(expected) => {
+            frame.trailer.funiture_info.is_some() && furniture_revision(&map) == *expected
+        }
         VerifyEdit::Applied(edit) => edit_is_present(&map, edit),
         VerifyEdit::Removed(kind, expected) => kind.shapes(&map) == *expected,
         VerifyEdit::Topology {
@@ -701,6 +856,108 @@ mod tests {
             true,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn furniture_writes_preserve_unrelated_entries_and_reject_stale_or_outside_placements() {
+        let mut map = Map::from_frame(
+            &Frame {
+                header: Header {
+                    map_id: 1,
+                    frame_id: 0,
+                    frame_type: FrameType::I,
+                    robot: Pose::new(0, 0, 0),
+                    charger: Pose::new(0, 0, 0),
+                    grid_size: 50,
+                    width: 20,
+                    height: 20,
+                    left: 25,
+                    top: 25,
+                },
+                pixels: vec![1; 400],
+                aes: None,
+                trailer: Trailer::from_value(
+                    json!({"seg_inf":{"1":{"type":0}},"vw":{"rect":[[50,50,200,200,0]],"vendorSetting":9}}),
+                )
+                .unwrap(),
+            },
+            2,
+            true,
+        )
+        .unwrap();
+
+        let mut existing = mapedit::new_furniture(7, Point::new(200., 200.), 200., 200.);
+        existing.stored.fields[5] = 42.;
+        map.furniture.push(existing);
+        let before = furniture_revision(&map);
+        let item = Placement {
+            kind: 9,
+            center: [500., 500.],
+            width: 400,
+            height: 600,
+            angle: 180,
+        };
+        let (add, expected) = FurnitureChange::Add { item: item.clone() }
+            .prepare(&map, &before)
+            .unwrap();
+        let payload = mapedit::build(&map, &add).unwrap().to_json();
+        let rows: Value = serde_json::from_str(&payload).unwrap();
+        let entries = &rows["mapfurniture_v2"];
+        assert_eq!(entries[0][5], 42);
+        assert_eq!(entries[1][1], 9);
+        assert_eq!(entries[1][2], 1);
+        assert_eq!(entries[1][9], 180.0);
+        let Edit::AddFurniture(new) = add else {
+            panic!()
+        };
+        map.furniture.push(*new);
+        assert_eq!(furniture_revision(&map), expected);
+        let change = FurnitureChange::Update {
+            index: 1,
+            item: Placement {
+                angle: 270,
+                width: 600,
+                height: 400,
+                ..item.clone()
+            },
+        };
+        assert!(change.prepare(&map, &before).is_err());
+        let (update, _) = change.prepare(&map, &expected).unwrap();
+        let updated: Value =
+            serde_json::from_str(&mapedit::build(&map, &update).unwrap().to_json()).unwrap();
+        assert_eq!(updated["mapfurniture_v2"][0], entries[0]);
+        assert_eq!(updated["mapfurniture_v2"][1][9], 270.0);
+        assert!(
+            FurnitureChange::Add {
+                item: Placement {
+                    center: [0., 0.],
+                    ..item
+                }
+            }
+            .prepare(&map, &expected)
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn furniture_is_indexed_against_the_entire_saved_list() {
+        let mut map = map_with_order(&json!([]), &[]);
+        let item = mapedit::new_furniture(9, Point::new(50., 30.), 20., 20.);
+        map.furniture = vec![item.clone(), item];
+        let revision = furniture_revision(&map);
+        let remove = FurnitureChange::Remove { index: 1 };
+        let (action, expected) = remove.prepare(&map, &revision).unwrap();
+        assert!(matches!(action, Edit::RemoveFurniture(1)));
+        assert!(
+            FurnitureChange::Remove { index: 2 }
+                .prepare(&map, &revision)
+                .is_err()
+        );
+        map.furniture.pop();
+        assert_eq!(expected, furniture_revision(&map));
+        assert!(remove.prepare(&map, &revision).is_err());
+        map.furniture[0].angle = 90.;
+        assert_ne!(expected, furniture_revision(&map));
     }
 
     #[test]

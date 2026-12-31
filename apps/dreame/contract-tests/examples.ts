@@ -150,6 +150,7 @@ const edits: Examples<MapEdit, MapEdit['kind']> = {
   ],
   mergeRooms: [{ kind: 'mergeRooms', roomId: 1, otherRoomId: 2 }],
   splitRoom: [{ kind: 'splitRoom', roomId: 1, points: bounds }],
+  furniture: [{ kind: 'furniture', furnitureRevision: 'layer-1', change: { action: 'remove', index: 0 } }],
 };
 const changes: Examples<ScheduleChange, ScheduleChange['kind']> = {
   add: [

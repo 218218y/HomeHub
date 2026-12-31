@@ -29,7 +29,7 @@ function Sofa({ seats }: { seats: number }) {
   );
 }
 
-function SymbolFor({ kind }: { kind: number }) {
+export function SymbolFor({ kind }: { kind: number }) {
   switch (kind) {
     case 1:
     case 2:
@@ -61,6 +61,25 @@ function SymbolFor({ kind }: { kind: number }) {
       );
     case 8:
       return <ellipse cx="50" cy="50" rx="47" ry="47" fill="#dfc4a3" />;
+    case 9:
+      return (
+        <g stroke="#526e79" fill="#f9fcff" data-symbol="toilet">
+          <path d="M19 20H81L86 53C92 83 72 98 50 98S8 83 14 53Z" fill="#c2d5df" />
+          <rect x="6" y="2" width="88" height="23" rx="7" />
+          <rect x="43" y="10" width="14" height="6" rx="3" fill="#97b4c4" />
+          <path d="M22 31Q50 25 78 31C97 70 78 94 50 94S3 70 22 31Z" />
+          <ellipse cx="50" cy="59" rx="23" ry="25" fill="#b7dcea" />
+          <path d="M35 59Q35 43 50 42" stroke="white" fill="none" />
+        </g>
+      );
+    case 18:
+      return (
+        <>
+          <rect x="2" y="8" width="96" height="85" rx="8" fill="#e1cab0" />
+          <rect x="11" y="22" width="78" height="21" rx="4" fill="#5b6872" />
+          <path d="M3 71H97M35 71V93M65 71V93M43 54H57" />
+        </>
+      );
     case 22:
       return (
         <path

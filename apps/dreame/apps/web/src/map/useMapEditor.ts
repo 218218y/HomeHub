@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Bounds, MapData, MapEdit, Receipt, RestrictionKind } from '../../../../packages/api-contracts';
 import type { TextKey } from '../../../../packages/i18n';
+import { useFurnitureEditor } from './useFurnitureEditor';
 import { localizedRoom } from './roomNames';
 
 export type CanvasEdit = Exclude<MapEdit, { kind: 'roomProfile' }>;
@@ -27,6 +28,8 @@ function restrictionsOf(map: MapData) {
 
 /** One edit of the saved map: chosen, drawn, confirmed, and then sent. */
 export function useMapEditor({ map, mapKey, demo, canSave, saveEdit, t }: Input) {
+  const furniture = useFurnitureEditor(map, demo, t);
+  const resetFurniture = furniture.reset;
   const [tool, setTool] = useState<EditTool>();
   const [room, setRoom] = useState(0);
   const [otherRoom, setOtherRoom] = useState(0);
@@ -36,13 +39,14 @@ export function useMapEditor({ map, mapKey, demo, canSave, saveEdit, t }: Input)
   const [confirm, setConfirm] = useState<CanvasEdit>();
   const [saving, setSaving] = useState(false);
   useEffect(() => {
+    resetFurniture();
     setTool(undefined);
     setConfirm(undefined);
     setMark(undefined);
     setRoom(0);
     setOtherRoom(0);
     setName('');
-  }, [mapKey, map?.revision]);
+  }, [mapKey, map?.revision, map?.furnitureRevision, resetFurniture]);
 
   const neighbours =
     map?.rooms.filter(
@@ -53,6 +57,10 @@ export function useMapEditor({ map, mapKey, demo, canSave, saveEdit, t }: Input)
 
   function draftEdit(): CanvasEdit | undefined {
     switch (tool) {
+      case 'furniture':
+        return furniture.revision && furniture.change
+          ? { kind: tool, furnitureRevision: furniture.revision, change: furniture.change }
+          : undefined;
       case 'renameRoom':
         return room && name.trim() ? { kind: tool, roomId: room, name: name.trim() } : undefined;
       case 'removeRestriction':
@@ -78,6 +86,7 @@ export function useMapEditor({ map, mapKey, demo, canSave, saveEdit, t }: Input)
     setName(chosen ? localizedRoom(chosen, demo, t) : '');
   }
   function selectTool(next?: EditTool) {
+    furniture.reset();
     setTool(next);
     setMark(undefined);
     setRoom(0);
@@ -87,6 +96,7 @@ export function useMapEditor({ map, mapKey, demo, canSave, saveEdit, t }: Input)
     setConfirm(undefined);
   }
   return {
+    furniture,
     tool,
     room,
     otherRoom,

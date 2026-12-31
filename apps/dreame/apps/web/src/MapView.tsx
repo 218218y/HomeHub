@@ -121,6 +121,7 @@ function useMapScene(props: Props) {
     Boolean(markArea),
     Boolean(resize),
     editor.tool,
+    editor.tool === 'furniture' ? map?.furnitureRevision : undefined,
   ].join('|');
   const [selectedId, selectArea] = useState<string>();
   useLayoutEffect(() => selectArea(undefined), [context]);
@@ -173,14 +174,18 @@ function useMapScene(props: Props) {
         selectArea(zoneAreaId(zones.length));
       }
     },
-    picking: props.driveTarget?.selecting === true,
-    onPick: (point, room) => props.driveTarget?.onPick(room && room > 0 && !restricted(map, point) ? point : undefined),
+    picking: editor.tool === 'furniture' || props.driveTarget?.selecting === true,
+    onPick: (point, room) =>
+      editor.tool === 'furniture'
+        ? editor.furniture.pick(point)
+        : props.driveTarget?.onPick(room && room > 0 && !restricted(map, point) ? point : undefined),
     onTap(room) {
       if (!editor.tapRoom(room) && roomNames?.has(room)) props.toggleRoom(room);
     },
   });
 
   function editableAreas(): EditableArea[] {
+    if (editor.tool === 'furniture' && editor.furniture.area) return [editor.furniture.area];
     if (editing || !map) return [];
     if (resize) return [exclusionArea(resize, t)];
     if (!props.updateZone || !props.removeZone) return [];
@@ -378,8 +383,12 @@ function MapCanvas({
     >
       <g transform={transform.svg}>
         <BaseMap
-          showFurniture={showFurniture}
-          map={map}
+          showFurniture={showFurniture || editor.tool === 'furniture'}
+          map={
+            editor.tool === 'furniture'
+              ? { ...map, furnitureItems: editor.furniture.preview(pointer.rectangleDraft?.bounds) }
+              : map
+          }
           selected={selected}
           focused={focused}
           demo={demo}

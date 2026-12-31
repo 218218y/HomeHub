@@ -340,6 +340,7 @@ const mapFields = {
   thresholds: optional(list(tuple4)),
   impassableThresholds: optional(list(tuple4)),
   ramps: optional(list(shape({ bounds: rectangle, angle: number }))),
+  furnitureRevision: optional(nonempty),
   furnitureItems: optional(
     list(
       shape({

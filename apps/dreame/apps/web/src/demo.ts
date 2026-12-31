@@ -323,6 +323,14 @@ export function runDemo(snapshot: Snapshot, command: Command): Snapshot {
 
 export function editDemoMap(map: MapData, edit: MapEdit): MapData {
   switch (edit.kind) {
+    case 'furniture': {
+      const items = [...(map.furnitureItems ?? [])];
+      const c = edit.change;
+      if (c.action === 'add') items.push(c.item);
+      else if (c.action === 'remove') items.splice(c.index, 1);
+      else items[c.index] = c.item;
+      return { ...map, furnitureItems: items, furnitureRevision: crypto.randomUUID() };
+    }
     case 'renameRoom':
       return {
         ...map,

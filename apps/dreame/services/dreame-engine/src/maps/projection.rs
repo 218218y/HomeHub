@@ -154,7 +154,7 @@ pub fn geometry(floor: Floor) -> Value {
         .copied()
         .map(coordinates)
         .collect();
-    json!({
+    let mut output = json!({
         "id": floor.id.to_string(), "name": name, "rotation": map.rotation,
         "revision": map_revision(&map), "overlayRevision": overlay_revision(&map), "bounds": tf.bounds(), "rooms": rooms,
         "gridSize": tf.grid_size,
@@ -171,7 +171,16 @@ pub fn geometry(floor: Floor) -> Value {
         }).collect::<Vec<_>>(),
         "furnitureItems": map.furniture.iter().filter_map(furniture_pose).collect::<Vec<_>>(),
         "dock": map.dock.map(pose), "savedRobot": map.robot.map(pose),
-    })
+    });
+    if floor.furniture_layer
+        && map
+            .furniture
+            .iter()
+            .all(|item| furniture_pose(item).is_some())
+    {
+        output["furnitureRevision"] = json!(super::edits::furniture_revision(&map));
+    }
+    output
 }
 
 #[derive(Default, serde::Serialize)]

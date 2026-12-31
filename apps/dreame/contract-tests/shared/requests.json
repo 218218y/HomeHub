@@ -1140,6 +1140,19 @@
       }
     },
     {
+      "kind": "editMap",
+      "mapId": "7",
+      "revision": "map-revision",
+      "edit": {
+        "kind": "furniture",
+        "furnitureRevision": "layer-1",
+        "change": {
+          "action": "remove",
+          "index": 0
+        }
+      }
+    },
+    {
       "kind": "schedule",
       "revision": "22222222-2222-4222-8222-222222222222",
       "change": {

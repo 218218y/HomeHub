@@ -49,6 +49,7 @@ export function refusalNotice(data: Command, refusal: Pick<ApiError, 'status' | 
   if (data.kind === 'wetness') return 'wetnessRejected';
   if (data.kind === 'resume') return 'resumeRejected';
   if (data.kind !== 'editMap') return 'commandError';
+  if (data.edit.kind === 'furniture') return 'furnitureRejected';
   if (data.edit.kind === 'splitRoom') return 'splitRoomRejected';
   return data.edit.kind === 'mergeRooms' ? 'mergeRoomsRejected' : 'editError';
 }

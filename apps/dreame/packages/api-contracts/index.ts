@@ -69,7 +69,8 @@ export type MapData = {
   thresholds?: [number, number, number, number][];
   impassableThresholds?: [number, number, number, number][];
   ramps?: { bounds: Bounds; angle: number }[];
-  furnitureItems?: { kind: number; center: Point; width: number; height: number; angle: number }[];
+  furnitureRevision?: string;
+  furnitureItems?: FurnitureItem[];
   dock?: Pose;
   savedRobot?: Pose;
 };
@@ -390,7 +391,13 @@ export type Consumable = {
   canReset: boolean;
 };
 export type RestrictionKind = 'noGo' | 'noMop' | 'wall';
+export type FurnitureItem = { kind: number; center: Point; width: number; height: number; angle: number };
+export type FurnitureChange =
+  | { action: 'add'; item: FurnitureItem }
+  | { action: 'update'; index: number; item: FurnitureItem }
+  | { action: 'remove'; index: number };
 export type MapEdit =
+  | { kind: 'furniture'; furnitureRevision: string; change: FurnitureChange }
   | { kind: 'renameRoom'; roomId: number; name: string }
   | { kind: 'noGo' | 'noMop'; bounds: Bounds }
   | { kind: 'wall'; points: Bounds }

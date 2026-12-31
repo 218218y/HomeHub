@@ -163,3 +163,47 @@ test('live room profiles and topology edits preserve device and map identity', a
       points: [expect.any(Number), expect.any(Number), expect.any(Number), expect.any(Number)],
     });
 });
+
+test('furniture can be placed, rotated, dragged, resized and removed only on confirmation', async ({ page }) => {
+  await page.goto('/');
+  const open = async () => {
+    await page.getByRole('button', { name: 'עריכת מפה' }).click();
+    await page.getByRole('button', { name: 'עריכת רהיטים', exact: true }).click();
+  };
+  const save = async () => {
+    await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+    await expect(page.locator('.furniture-fields')).toHaveCount(0);
+  };
+  const symbol = page.locator('.map-canvas [data-symbol="toilet"]');
+  await open();
+  await page.getByRole('button', { name: 'אסלה', exact: true }).click();
+  const box = (await page.locator('.map-canvas').boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.47, box.y + box.height * 0.52);
+  await expect(symbol).toHaveCount(1);
+  await page.getByRole('button', { name: 'סיבוב ב־90 מעלות' }).click();
+  await expect(page.getByLabel('רוחב בס״מ')).toHaveValue('70');
+  await page.getByLabel('עומק בס״מ').fill('50');
+  await save();
+  await open();
+  await symbol.click({ force: true });
+  const body = page.locator('[data-area-body^="furniture-"]');
+  await expect(body).toHaveCount(1);
+  const p = (await body.boundingBox())!;
+  await page.mouse.move(p.x + p.width / 2, p.y + p.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(p.x + p.width / 2 + 35, p.y + p.height / 2 + 8, { steps: 4 });
+  await page.mouse.up();
+  expect((await body.boundingBox())!.x).toBeGreaterThan(p.x + 25);
+  await save();
+  await open();
+  await symbol.click({ force: true });
+  await page.locator('.furniture-remove').click();
+  await expect(symbol).toHaveCount(0);
+  await page.getByRole('button', { name: 'איפוס העריכה' }).click();
+  await expect(symbol).toHaveCount(1);
+  await symbol.click({ force: true });
+  await page.locator('.furniture-remove').click();
+  await save();
+  await expect(symbol).toHaveCount(0);
+});

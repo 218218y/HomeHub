@@ -347,3 +347,9 @@ plumbing; confirm the X40 leaves the station and that water is dispensed and
 pumped out as intended. Check state reporting during and after the cycle,
 normal controls inhibited while active, and no action on the other model.
 Do not repeat an uncertain command until the device has been inspected.
+
+### Saved furniture
+
+A saved floor exposes `furnitureRevision` only when its V2 furniture list was decoded completely. Use `editMap` with the active map ID and revision, and an edit of kind `furniture` containing `furnitureRevision` and one `change`. Actions are `add` (item), `update` (index and item) and `remove` (index). An item contains the wire kind, centre pair (`center`), width and height along the map axes in millimetres and a heading in quarter turns expressed in degrees. A quarter turn swaps the extents. Updates preserve the kind and require unit scale.
+
+The index addresses the ordered list at the supplied revision. IDs may repeat. Before sending the vendor's full replacement list the engine checks the active floor, both revisions, placement and idle state. The saved list must match on readback to verify success. A missing result does not authorize automatic resubmission. Refresh before editing again. Avoid simultaneous editing in Dreamehome because the vendor write itself has no conditional revision. Furniture is a display layer and does not define no-go areas.

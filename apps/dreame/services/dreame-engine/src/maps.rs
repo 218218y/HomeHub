@@ -29,6 +29,7 @@ pub struct Floor {
     pub id: i64,
     pub name: String,
     pub map: Map,
+    pub furniture_layer: bool,
 }
 
 pub struct Floors {
@@ -380,6 +381,7 @@ pub(super) async fn read_floors_with_refresh(
             let mut map = Map::from_frame(&frame, version, true).ok()?;
             map.rotation = entry.angle;
             Some(Floor {
+                furniture_layer: frame.trailer.funiture_info.is_some(),
                 id: entry.map_id,
                 name: entry.name,
                 map,
@@ -419,7 +421,7 @@ pub(crate) async fn read_exclusion_target(
     id: i64,
     revision: &str,
 ) -> anyhow::Result<(Map, bool)> {
-    let (mut map, live) = read_active_current_impl(robot, id, true).await?;
+    let (mut map, live) = read_active_current_impl(robot, id, true, false).await?;
     anyhow::ensure!(map_revision(&map) == revision, "map changed");
     let restrictions_verified = map.stored_vw.is_some()
         && live
@@ -483,7 +485,7 @@ async fn read_active(
     id: i64,
     revision: &str,
 ) -> anyhow::Result<(Map, Option<Frame>)> {
-    let (map, live) = read_active_current_impl(robot, id, false).await?;
+    let (map, live) = read_active_current_impl(robot, id, false, false).await?;
     anyhow::ensure!(map_revision(&map) == revision, "map changed");
     Ok((map, live))
 }
@@ -492,13 +494,14 @@ pub(crate) async fn read_active_current(
     robot: &Robot,
     id: i64,
 ) -> anyhow::Result<(Map, Option<Frame>)> {
-    read_active_current_impl(robot, id, true).await
+    read_active_current_impl(robot, id, true, false).await
 }
 
 async fn read_active_current_impl(
     robot: &Robot,
     id: i64,
     strict: bool,
+    furniture: bool,
 ) -> anyhow::Result<(Map, Option<Frame>)> {
     let FloorRead {
         saved,
@@ -514,6 +517,12 @@ async fn read_active_current_impl(
         .by_id(id)
         .ok_or_else(|| anyhow::anyhow!("map missing"))?;
     let frame = Frame::decode(&entry.envelope, None, None)?;
+    if furniture {
+        anyhow::ensure!(
+            frame.trailer.funiture_info.is_some(),
+            "missing saved furniture layer"
+        );
+    }
     if strict {
         anyhow::ensure!(
             !frame
@@ -613,19 +622,7 @@ fn overlay_revision(map: &Map) -> String {
     }
     if !map.furniture.is_empty() {
         "furnitureItems".hash(&mut hash);
-        for item in &map.furniture {
-            item.kind.hash(&mut hash);
-            [
-                item.center.x,
-                item.center.y,
-                item.width,
-                item.height,
-                item.angle,
-                item.scale,
-            ]
-            .map(f64::to_bits)
-            .hash(&mut hash);
-        }
+        edits::furniture_revision(map).hash(&mut hash);
     }
     format!("{:016x}", hash.finish())
 }
@@ -654,6 +651,7 @@ mod tests {
             let map = Map::from_frame(&frame, map_version(&robot), true)?;
             let count = map.furniture.len();
             let output = geometry(Floor {
+                furniture_layer: frame.trailer.funiture_info.is_some(),
                 id: floor.map_id,
                 name: String::new(),
                 map,
