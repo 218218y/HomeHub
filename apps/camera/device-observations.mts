@@ -30,7 +30,24 @@ export const clockWithSeconds = (value: string) => (value.length === 5 ? value +
 export const isWholeDay = ({ start, end }: SurveillanceWindow) =>
   clockWithSeconds(start) === '00:00:00' && end.startsWith('23:59');
 
+export type Preset = { id: number; name: string; revision: string; active: boolean };
+export function validPreset(item: unknown): item is Preset {
+  if (!item || typeof item !== 'object' || Object.keys(item).length !== 4) return false;
+  const { id, name, revision, active } = item as Preset;
+  return (
+    Number.isInteger(id) &&
+    id >= 1 &&
+    id <= 64 &&
+    typeof name === 'string' &&
+    name.length > 0 &&
+    name.length <= 128 &&
+    typeof revision === 'string' &&
+    /^[a-f0-9]{64}$/.test(revision) &&
+    typeof active === 'boolean'
+  );
+}
 export type CameraObservations = {
+  presets?: Preset[];
   positions?: string[];
   patrolWindow?: string;
   recordingMode?: RecordingMode;
@@ -68,6 +85,16 @@ export function validCameraObservations(value: unknown): value is CameraObservat
   }
   return Object.entries(value).every(([key, item]) => {
     switch (key) {
+      case 'presets':
+        return (
+          Array.isArray(item) &&
+          item.length > 0 &&
+          item.length <= 64 &&
+          item.every(validPreset) &&
+          new Set(item.map(p => p.id)).size === item.length &&
+          new Set(item.map(p => p.revision)).size === 1 &&
+          item.filter(p => p.active).length <= 1
+        );
       case 'positions':
         return (
           Array.isArray(item) &&

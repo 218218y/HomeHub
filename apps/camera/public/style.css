@@ -666,3 +666,17 @@ html[data-home-shortcut][data-presentation]:not(:has(:fullscreen)) { scrollbar-g
   background: color-mix(in srgb, currentColor 9%, transparent);
   overflow-wrap: anywhere;
 }
+
+.preset-list {display:grid;gap:.5rem}
+.preset-card,.preset-card form,.preset-card .preset-target {display:flex;align-items:center;gap:.5rem;min-width:0}
+.preset-card {padding:.4rem;border:1px solid color-mix(in srgb,currentColor 15%,transparent);border-radius:var(--radius-xl)}
+.preset-card[data-active=true] {background:color-mix(in srgb,#21986c 11%,transparent);border-color:#21986c88}
+.preset-card button {min-height:42px;padding:.5rem;border-radius:var(--radius-md);color:inherit;background:color-mix(in srgb,currentColor 6%,transparent);border:0}
+.preset-card button:enabled:hover {background:color-mix(in srgb,#21986c 20%,transparent)}
+.preset-card .preset-target {flex:1;background:transparent;text-align:start}
+.preset-target bdi {flex:1;overflow-wrap:anywhere}
+.preset-target span {font-size:var(--text-sm);font-weight:var(--weight-semibold)}
+.preset-target[aria-current=true] {opacity:1}
+.preset-card form {flex-wrap:wrap;width:100%}
+.preset-card input {flex:1;min-width:7rem;padding:.55rem;border:1px solid currentColor;border-radius:var(--radius-md);background:transparent;color:inherit}
+.preset-card small {flex-basis:100%}

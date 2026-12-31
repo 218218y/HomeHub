@@ -144,7 +144,7 @@ func cameraObservations(ctx context.Context, account powerProperties, did, model
 		}
 	}
 	if model == "mxiang.camera.c301" || model == "mxiang.camera.c500os" || model == "chuangmi.camera.061a03" {
-		props := map[string]cloud.MiotProp{"positions": {Siid: 10, Piid: 1}}
+		props := positionProps()
 		if model == "chuangmi.camera.061a03" {
 			props["start"] = cloud.MiotProp{Siid: 11, Piid: 3}
 			props["end"] = cloud.MiotProp{Siid: 11, Piid: 4}
@@ -152,6 +152,9 @@ func cameraObservations(ctx context.Context, account powerProperties, did, model
 		if found, err := readCameraProperties(ctx, account, did, props); err == nil {
 			if names := positionNames(found["positions"]); len(names) > 0 {
 				result["positions"] = names
+				if list, ok := parsePositions(did, found); ok {
+					result["presets"] = list.Views
+				}
 			}
 			start, ok := observationTime(found["start"])
 			end, valid := observationTime(found["end"])
