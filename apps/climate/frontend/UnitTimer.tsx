@@ -4,6 +4,7 @@ import { Pencil, Timer, TimerOff, X } from 'lucide-react';
 import { clock, type Device } from './api';
 import { Modal } from './Modal';
 import { lengthText } from '../../../shared/ui/react/length-text.ts';
+import { WholeNumberInput } from '../../../shared/ui/react/WholeNumberInput.tsx';
 
 const longest = 24 * 60;
 const mostShortcuts = 8;
@@ -121,6 +122,7 @@ export function TimerDialog({
             {!shortcuts.length && <p className="note">אין זמנים שמורים. בחרו זמן ולחצו ״שמירה כקיצור״.</p>}
           </div>
           <form
+            noValidate
             onSubmit={event => {
               event.preventDefault();
               start(minutes);
@@ -155,6 +157,7 @@ function AutoOff({ device, save }: { device: Device; save: (minutes: number) => 
   return (
     <form
       className="unit-timer-always"
+      noValidate
       onSubmit={event => {
         event.preventDefault();
         save(wanted);
@@ -181,34 +184,29 @@ function AutoOff({ device, save }: { device: Device; save: (minutes: number) => 
   );
 }
 
-/** Hours and minutes of one length of time. */
+/** Hours and minutes of one length of time. 90 minutes may be typed too, and become an hour and a half on leaving. */
 function Length({ name, minutes, change }: { name: string; minutes: number; change: (minutes: number) => void }) {
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
+  const [typed, setTyped] = useState<{ hours: number; rest: number }>();
+  const shown = typed ?? { hours: Math.floor(minutes / 60), rest: minutes % 60 };
+  const type = (part: Partial<typeof shown>) => {
+    const next = { ...shown, ...part };
+    setTyped(next);
+    change(next.hours * 60 + next.rest);
+  };
+  const leave = () => {
+    setTyped(undefined);
+    change(Math.min(longest, minutes));
+  };
   return (
     <fieldset className="unit-timer-length">
       <legend>{name}</legend>
       <label>
         שעות
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={24}
-          value={hours}
-          onChange={event => change(Math.min(24, Math.max(0, Math.trunc(Number(event.target.value)))) * 60 + rest)}
-        />
+        <WholeNumberInput min={0} max={24} value={shown.hours} change={hours => type({ hours })} leave={leave} />
       </label>
       <label>
         דקות
-        <input
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={59}
-          value={rest}
-          onChange={event => change(hours * 60 + Math.min(59, Math.max(0, Math.trunc(Number(event.target.value)))))}
-        />
+        <WholeNumberInput min={0} max={59} value={shown.rest} change={rest => type({ rest })} leave={leave} />
       </label>
     </fieldset>
   );

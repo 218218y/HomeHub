@@ -18,6 +18,7 @@ import {
 } from './api';
 import { Hint } from '../../../shared/ui/react/Hint';
 import { WeekdayPicker } from '../../../shared/ui/react/WeekdayPicker';
+import { WholeNumberInput } from '../../../shared/ui/react/WholeNumberInput.tsx';
 import { weekOrder, weekdayNames } from '../../../shared/ui/react/week';
 import { Modal } from './Modal';
 
@@ -258,14 +259,7 @@ export function ScheduleEditor({
           {kind === 'countdown' && (
             <label>
               בעוד כמה דקות
-              <input
-                type="number"
-                min="1"
-                max="1440"
-                required
-                value={minutes}
-                onChange={e => setMinutes(Number(e.target.value))}
-              />
+              <WholeNumberInput min="1" max="1440" required value={minutes || ''} change={setMinutes} />
             </label>
           )}
         </div>

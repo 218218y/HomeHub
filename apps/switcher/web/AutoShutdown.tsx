@@ -4,6 +4,7 @@ import type { Ask } from '../../../shared/ui/react/useConfirmation.tsx';
 import { api, setting, type Device } from './contracts.ts';
 import { endpoint, resultText } from './format.ts';
 import { lengthText } from '../../../shared/ui/react/length-text.ts';
+import { WholeNumberInput } from '../../../shared/ui/react/WholeNumberInput.tsx';
 
 const said = (seconds: number | null) =>
   seconds === null
@@ -139,15 +140,7 @@ export function RunTime({
       </div>
       <label>
         {name}
-        <input
-          type="number"
-          min="1"
-          max={max}
-          required
-          disabled={disabled}
-          value={minutes || ''}
-          onChange={event => setMinutes(Number(event.target.value))}
-        />
+        <WholeNumberInput min="1" max={max} required disabled={disabled} value={minutes || ''} change={setMinutes} />
       </label>
     </>
   );

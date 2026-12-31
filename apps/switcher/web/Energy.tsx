@@ -8,6 +8,7 @@ import { wattsText } from './words.ts';
 
 const periods = { day: '24 שעות', week: '7 ימים', month: '30 יום', custom: 'תאריכים' } as const;
 type Period = keyof typeof periods;
+const first: Period = 'month';
 type Bar = { at: number; end?: number; kwh: number | null; seconds: number; peak: number | null };
 type Report = {
   until: number;
@@ -70,10 +71,10 @@ function duration(seconds: number) {
 }
 
 export function Energy({ device, close }: { device: Device; close: () => void }) {
-  const [period, setPeriod] = useState<Period>('day');
+  const [period, setPeriod] = useState<Period>(first);
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
-  const [request, setRequest] = useState({ period: 'day' as Period, query: 'day' });
+  const [request, setRequest] = useState<{ period: Period; query: string }>({ period: first, query: first });
   const [data, setData] = useState<Report>();
   const [error, setError] = useState(false);
   const [pending, setPending] = useState(true);
@@ -111,7 +112,7 @@ export function Energy({ device, close }: { device: Device; close: () => void })
   return (
     <DeviceDialog title={'צריכת חשמל · ' + heading(device)} close={close}>
       <div className="energy-panel">
-        <div className="energy-period" role="group" aria-label="טווח מדידה">
+        <div className="choice energy-period" role="group" aria-label="טווח מדידה">
           {(Object.keys(periods) as Period[]).map(p => (
             <button
               key={p}

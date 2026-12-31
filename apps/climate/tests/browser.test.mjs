@@ -1258,9 +1258,26 @@ test('A unit gets its timer in one press, keeps shortcuts, and can end every run
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('heading', { name: 'הפעלה, וכיבוי אחרי' }).waitFor();
 
+  // Digits replace what is in the field, and stay as they are typed until it is left.
+  const [hours, minutes] = ['שעות', 'דקות'].map(name => dialog.getByLabel(name, { exact: true }).first());
+  const shown = async () => [await hours.inputValue(), await minutes.inputValue()];
+  await minutes.click();
+  await page.keyboard.type('2');
+  assert.deepEqual(await shown(), ['0', '2']);
+  await page.keyboard.type('0');
+  assert.deepEqual(await shown(), ['0', '20']);
+  await minutes.click();
+  await page.keyboard.type('90');
+  assert.deepEqual(await shown(), ['0', '90']);
+  await page.keyboard.press('Tab');
+  assert.deepEqual(await shown(), ['1', '30']);
+  await minutes.click();
+  await page.keyboard.press('ArrowUp');
+  assert.deepEqual(await shown(), ['1', '31']);
+
   // A length of its own is started, and can be kept for the next time.
-  await dialog.getByLabel('שעות', { exact: true }).first().fill('1');
-  await dialog.getByLabel('דקות', { exact: true }).first().fill('15');
+  await hours.fill('1');
+  await minutes.fill('15');
   await dialog.getByRole('button', { name: 'שמירה כקיצור' }).click();
   await dialog.getByRole('button', { name: 'שעה ו־15 דק׳' }).waitFor();
   assert.deepEqual(writes, [['PUT', '/api/timers', { minutes: [30, 45, 75] }]]);

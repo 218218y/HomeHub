@@ -783,6 +783,20 @@ async function scheduleSwitcher(page, actions, agree) {
   await page.getByRole('status').filter({ hasText: 'אומת' }).waitFor();
   assert.equal(actions.at(-1).method, 'DELETE');
 }
+async function photographEnergy(page) {
+  const size = page.viewportSize();
+  for (const [width, height] of [
+    [1200, 900],
+    [390, 844],
+  ])
+    for (const theme of ['light', 'dark']) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(theme => (document.documentElement.dataset.theme = theme), theme);
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: `${process.env.HOMEHUB_ENERGY_SCREENSHOTS}/${width}-${theme}.png` });
+    }
+  await page.setViewportSize(size);
+}
 async function exerciseSwitcher(page, clients, actions) {
   const button = name => page.getByRole('button', { name, exact: true });
   // The notice of the action before stays on the page, so the new request itself is waited for.
@@ -830,6 +844,18 @@ async function exerciseSwitcher(page, clients, actions) {
   await page.getByRole('button', { name: /^צריכת חשמל/ }).click();
   const energy = page.getByRole('dialog');
   await energy.getByText('1.25 קוט״ש', { exact: true }).waitFor();
+  assert.equal(await energy.getByRole('button', { name: '30 יום' }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await energy.locator('tbody tr').count(), 30);
+  // The four periods share the whole width of the window.
+  const spans = await energy.locator('.energy-period').evaluate(row => ({
+    row: row.clientWidth,
+    panel: row.parentElement.clientWidth,
+    buttons: [...row.children].map(button => button.offsetWidth),
+  }));
+  assert.ok(spans.panel - spans.row <= 2, JSON.stringify(spans));
+  assert.ok(Math.max(...spans.buttons) - Math.min(...spans.buttons) <= 2, JSON.stringify(spans));
+  assert.ok(spans.buttons.reduce((sum, width) => sum + width, 0) > spans.row * 0.9, JSON.stringify(spans));
+  if (process.env.HOMEHUB_ENERGY_SCREENSHOTS) await photographEnergy(page);
   const chart = energy.locator('.energy-chart');
   const beforeHeight = (await energy.boundingBox()).height;
   await energy.getByRole('button', { name: '7 ימים' }).click();
@@ -839,6 +865,8 @@ async function exerciseSwitcher(page, clients, actions) {
   await energy.locator('summary').click();
   assert.equal(await energy.locator('tbody tr').count(), 7);
   assert.equal(await energy.getByText('אין נתונים', { exact: true }).count(), 6);
+  await energy.getByRole('button', { name: '24 שעות' }).click();
+  await energy.locator('tbody tr').nth(23).waitFor({ state: 'attached' });
   await energy.getByRole('button', { name: '30 יום' }).click();
   await energy.locator('tbody tr').nth(29).waitFor({ state: 'attached' });
   await energy.getByRole('button', { name: 'תאריכים' }).click();

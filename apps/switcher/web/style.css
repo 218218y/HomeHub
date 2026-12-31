@@ -246,7 +246,6 @@ input[type="checkbox"].switch { appearance: none; width: 50px; height: 30px; min
 .energy-panel { grid-template-columns:minmax(0,1fr); display: grid; gap: 14px; min-inline-size: 0; }
 .energy-panel p { margin: 0; color: var(--muted); font-size: var(--text-sm); }
 .energy-summary { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
-.energy-period [aria-pressed="true"] { color: var(--accent); background: var(--raised); border-color: currentColor; }
 .energy-summary > div { background: var(--raised); border-radius: var(--radius-3xl); padding: 12px; font-size: var(--text-sm); }
 .energy-summary strong { display: block; font-size: var(--text-lg); margin-block-start: 5px; font-variant-numeric: tabular-nums; }
 .energy-chart { display: flex; gap: 3px; height: 96px; }
@@ -259,17 +258,16 @@ input[type="checkbox"].switch { appearance: none; width: 50px; height: 30px; min
 .energy-panel th { text-align: start; }
 
 
-.energy-period {grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;background:var(--raised);padding:4px;border-radius:var(--radius-xl)}
-.energy-period button {padding:6px 2px;font-size:var(--text-sm);white-space:nowrap;min-width:0;background:transparent;border-color:transparent}
-.energy-period button[aria-pressed=true] {background:var(--surface);box-shadow:0 1px 4px #0001}
+.energy-period button { min-height: 46px; padding-inline: 2px; font-size: var(--text-md); white-space: nowrap; }
+.energy-period button[aria-pressed="true"] { font-weight: var(--weight-bold); }
 .energy-results {grid-template-columns:minmax(0,1fr);display:grid;gap:12px;min-width:0;min-height:min(390px,58dvh);align-content:start;transition:opacity .16s}
 .energy-results[aria-busy=true] {opacity:.55}
 .energy-loading {min-height:22px;display:flex;align-items:center;justify-content:center;font-size:var(--text-sm);color:var(--muted);font-variant-numeric:tabular-nums}
 .energy-dates,.energy-cost {display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;align-items:end;gap:8px}
 .energy-dates label,.energy-cost>div,.energy-cost output {display:grid;gap:5px;font-size:var(--text-sm);min-width:0}
 .energy-dates input,.energy-cost input {min-width:0;width:100%;padding:7px 3px;font-size:var(--text-sm)}
-.energy-cost {background:color-mix(in srgb,var(--accent) 8%,transparent);border-radius:var(--radius-xl);padding:12px;align-items:center;grid-template-columns:1.4fr 1fr auto}
-.energy-cost button,.energy-dates button {font-size:var(--text-sm);padding:6px}
+.energy-cost {background:color-mix(in srgb,var(--accent) 8%,transparent);border-radius:var(--radius-3xl);padding:12px;align-items:center;grid-template-columns:1.4fr 1fr auto}
+.energy-cost button,.energy-dates button {font-size:var(--text-sm);padding:6px 14px;white-space:nowrap}
 .energy-cost strong {font-weight:var(--weight-semibold)}
 .energy-cost output strong {font-size:var(--text-xl);color:var(--accent)}
 .energy-cost small,.energy-dates small {grid-column:1/-1;color:var(--muted)}
