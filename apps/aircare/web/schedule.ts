@@ -14,6 +14,8 @@ export type ScheduleValue = {
   name: string;
   minute: number;
   date?: string | undefined;
+  sensor?: string | undefined;
+  threshold?: number | undefined;
   days: number;
   power: boolean;
   enabled: boolean;
@@ -62,6 +64,13 @@ const scheduleValue = (v: unknown): v is ScheduleValue =>
   Number.isInteger(v.days) &&
   v.days >= 1 &&
   v.days <= 127 &&
+  ((v.sensor === undefined && v.threshold === undefined) ||
+    (str(v.sensor) &&
+      /^[a-f0-9]{8}$/.test(v.sensor) &&
+      num(v.threshold) &&
+      Number.isInteger(v.threshold) &&
+      v.threshold >= 1 &&
+      v.threshold <= 1000)) &&
   (v.date === undefined || (str(v.date) && /^\d{4}-\d{2}-\d{2}$/.test(v.date))) &&
   bool(v.power) &&
   bool(v.enabled) &&

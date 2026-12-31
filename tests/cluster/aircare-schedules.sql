@@ -37,7 +37,7 @@ begin
     perform test.check(homehub_private.aircare_claim_at_v2(h,actor_a,extended_id,1,'88888888','zhimi.airp.mb5','2031-01-12 06:00:01+00') is null,'not repeated next week');
     update homehub_private.aircare_schedule set updated_at='2031-01-01' where id=extended_id;
     perform test.check(homehub_private.aircare_claim_at_v2(h,actor_a,extended_id,1,'88888888','zhimi.airp.mb5','2031-01-05 06:00:01+00') is not null,'dated occurrence');
-    delete from homehub_private.aircare_occurrence where home_id=h and schedule=extended_id;
+    delete from homehub_private.aircare_occurrence where home_id=h and aircare_occurrence.schedule=extended_id;
     delete from homehub_private.aircare_schedule where home_id=h and id=extended_id;
     extended_id:=gen_random_uuid();
     set local role authenticated;

@@ -295,10 +295,10 @@ export class ControlPlane {
     );
   }
 
-  claimAircareSchedule(id: string, revision: number, device: string, model: string) {
+  claimAircareSchedule(id: string, revision: number, device: string, model: string, sample?: unknown) {
     return this.#rpc(
-      'aircare_schedule_claim_v2',
-      { p_id: id, p_revision: revision, p_device: device, p_model: model },
+      sample ? 'aircare_schedule_claim_v3' : 'aircare_schedule_claim_v2',
+      { p_id: id, p_revision: revision, p_device: device, p_model: model, ...(sample ? { p_sample: sample } : {}) },
       true,
       4096,
     );

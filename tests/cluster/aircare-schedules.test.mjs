@@ -156,3 +156,56 @@ test('only a compatible local executor consumes an extended schedule, using the 
   assert.equal(executed, 1);
   assert.deepEqual(outcomes, ['partial']);
 });
+test('a dated condition uses only fresh measurements and is not repeated weekly', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'hh-condition-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const id = randomUUID(),
+    now = Date.parse('2026-12-20T06:00:01Z');
+  const value = {
+    device: '12345678',
+    model: 'zhimi.airp.mb5',
+    name: 'Morning',
+    days: 1,
+    minute: 480,
+    date: '2026-12-20',
+    sensor: '87654321',
+    threshold: 40,
+    power: true,
+    enabled: true,
+  };
+  let writes = 0,
+    claims = 0;
+  const api = {
+    origin: 'https://project.supabase.co',
+    home: randomUUID(),
+    aircareSchedules: async () => ({ serverNow: now, dated: true, items: { [id]: { value, revision: 1 } } }),
+    claimAircareSchedule: async (a, b, c, d, sample) => {
+      claims++;
+      assert.equal(sample.pm25, 40);
+      return { permit: randomUUID(), device: value.device, power: true, remainingMs: 9000 };
+    },
+    finishAircareSchedule: async () => {},
+  };
+  const sensor = { id: value.sensor, availability: 'online', checkedAt: now / 1000 - 80, values: { pm25: 40 } };
+  const local = {
+    devices: async () => ({
+      dated: true,
+      scheduleProtocol: 2,
+      devices: [sensor, { id: value.device, model: value.model, controls: ['power'], availability: 'online' }],
+    }),
+    power: async () => {
+      writes++;
+      return { outcome: { state: 'verified' } };
+    },
+  };
+  const run = () => syncAircareSchedules(dir, api, local);
+  await run();
+  sensor.checkedAt = now / 1000;
+  sensor.values.pm25 = 39;
+  await run();
+  sensor.values.pm25 = 40;
+  await run();
+  value.date = '2026-12-27';
+  await run();
+  assert.deepEqual([claims, writes], [1, 1]);
+});

@@ -36,6 +36,8 @@ class Schedule(BaseModel):
     model: str = Field(pattern=r"^zhimi\.airp\.mb5a?$")
     name: str = Field(min_length=1, max_length=64, pattern=r"^[^\x00-\x1f\x7f]+$")
     minute: StrictInt = Field(ge=0, le=1439)
+    sensor: str | None = Field(default=None, pattern=r"^[a-f0-9]{8}$")
+    threshold: StrictInt | None = Field(default=None, ge=1, le=1000)
     date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     days: StrictInt = Field(ge=1, le=127)
     power: StrictBool
@@ -44,6 +46,8 @@ class Schedule(BaseModel):
 
     @model_validator(mode="after")
     def validate_power(self) -> Self:
+        if (self.sensor is None) != (self.threshold is None):
+            raise ValueError("Incomplete condition")
         if self.date and self.days != 1 << (CalendarDate.fromisoformat(self.date).isoweekday() % 7):
             raise ValueError("Wrong weekday for date")
         if not self.power and self.settings is not None:
@@ -138,8 +142,9 @@ class ScheduleLibrary:
             raise DeviceError("scheduleConflict")
         dated = bool(
             change.value
-            and change.value.date
+            and (change.value.date or change.value.sensor)
             or (current.get("value") or {}).get("date")
+            or (current.get("value") or {}).get("sensor")
             or edits.get(identity, {}).get("editScope") == cloud["scope"] + "|aircare-date-v3"
         )
         if dated and cloud.get("dated") is not True:
@@ -152,6 +157,8 @@ class ScheduleLibrary:
         if rich and cloud.get("scheduleProtocol") != 2:
             raise DeviceError("scheduleNotConfigured")
         if change.value is not None:
+            if change.value.sensor:
+                self.registry.entry(change.value.sensor)
             device = self.registry.entry(change.value.device)
             if device["model"] != change.value.model:
                 raise DeviceError("identityMismatch")
