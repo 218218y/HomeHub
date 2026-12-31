@@ -12,6 +12,7 @@ import {
   type Step,
   type Value,
 } from '../home-rules-contract.mts';
+import { isWorkday } from '../rest-days.mts';
 import { isUuid, jsonObject, type ControlPlane } from './control-plane.mts';
 import { isRevision } from './settings-replica.mts';
 import type { SyncGate } from './sync-gate.mts';
@@ -51,10 +52,13 @@ const outcomes = ['verified', 'sent', 'unconfirmed', 'rejected', 'unreachable', 
 const turn = 4_000;
 /** From here on a rule acts on the devices that this computer reaches, even if some are missing. */
 const patience = 30_000;
-/** From here on it is told that nobody reached them. */
-const surrender = 90_000;
-/** The cloud gives an occurrence for this long. */
-const window = 150_000;
+/**
+ * How long after its moment a rule may still act; the cloud keeps to the same. Before Shabbat and holidays nobody can
+ * make up for a network that was down, and the moment itself is at least half an hour before the sunset.
+ */
+const windowOf = ({ when }: HomeRule) => (when.kind === 'rest' ? 20 * 60_000 : 150_000);
+/** This long before the end of the window it is told that nobody reached the devices. */
+const farewell = 60_000;
 /** How often the devices of the rules that watch are read, always from the memory of the application. */
 const watchEvery = 10_000;
 /** Readings that are further apart than this do not tell what happened between them. */
@@ -93,8 +97,8 @@ export class HomeRules {
     const now = this.#now();
     for (const rule of this.#rules ?? []) {
       const { when } = rule.value;
-      if (!rule.value.enabled || when.kind !== 'time') continue;
-      const at = nextTime(when, now - window);
+      if (!rule.value.enabled || when.kind === 'state') continue;
+      const at = nextTime(when, now - windowOf(rule.value));
       if (at === null || at > now || this.#settled.get(rule.id) === at || this.#waiting.has(rule.id)) continue;
       this.#waiting.set(rule.id, { rule, at, permit: randomUUID() });
     }
@@ -193,7 +197,9 @@ export class HomeRules {
       const answer =
         condition.kind === 'hours'
           ? inHours(condition, civil(now).time)
-          : holds(condition, await this.#value(condition, known));
+          : condition.kind === 'workdays'
+            ? isWorkday(condition, now)
+            : holds(condition, await this.#value(condition, known));
       if (answer === false) return false;
       if (answer === null) allowed = null;
     }
@@ -212,7 +218,7 @@ export class HomeRules {
       const reached = checks.filter(check => check === 'verified').length;
       if (reached === steps.length || (reached && waited > patience)) return 'running';
     }
-    return waited > surrender ? 'unreachable' : null;
+    return waited > windowOf(rule.value) - farewell ? 'unreachable' : null;
   }
 
   async #act(api: Api, occurrence: Occurrence) {
@@ -237,7 +243,7 @@ export class HomeRules {
         await this.#finish(api, permit, await this.perform(rule.value.do));
     } catch (error) {
       // The same permit is shown again, so an answer that was lost gives the occurrence to this computer after all.
-      if (this.#now() - at > window) {
+      if (this.#now() - at > windowOf(rule.value)) {
         settle();
         this.#services.failed('home-rule', error);
       }

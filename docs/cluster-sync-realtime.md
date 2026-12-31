@@ -90,10 +90,15 @@ several devices, a condition, a camera, a robot, or something that a device repo
 - Only when a rule is about to act does each computer that reaches the devices ask
   `homehub_rules_claim`, and one gets the permit. The outcome is written once. An occurrence therefore costs one
   request from each computer and one more from the computer that acted, however many devices the rule has.
-- An occurrence whose devices nobody reached within 90 seconds is written in the log as such and is not
-  carried out later. A step whose answer was lost is not sent again.
+- An occurrence whose devices nobody reached within 90 seconds (19 minutes for a rule of Shabbat and
+  holidays) is written in the log as such and is not carried out later. A step whose answer was lost is not sent again.
 - A rule that waits for a device acts when the state begins, not on how things stood when the watching began, and
   at most once in ten minutes.
+- A rule may act before Shabbat and holidays begin or after they are over, and any other rule may leave them out.
+  `shared/contracts/rest-days.mts` counts the Hebrew calendar (holidays as kept in Israel) and the sunset of a chosen
+  city, on every computer alike and without a network; the page shows the coming moments from the same file. Days of
+  rest that touch each other are one, so nothing happens between them. The cloud only checks that the moment is now.
+  Such a rule may act up to twenty minutes late, because nobody can make up for a network that was down.
 - The log is read from the cloud only while somebody has it open.
 
 ## Who acts first

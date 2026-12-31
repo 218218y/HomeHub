@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
-import type { RuleApp } from '../../shared/contracts/home-rules.mts';
-import { appIcons, appNames, conditionWords, momentWords, stateWords } from './rule-words.ts';
+import { civil, type RuleApp } from '../../shared/contracts/home-rules.mts';
+import { appIcons, appNames, conditionWords, dateWords, momentWords, restWords, stateWords } from './rule-words.ts';
 import type { Item, Upcoming } from './schedule-list.ts';
 
 const Mark = ({ app }: { app: RuleApp }) => (
@@ -49,7 +49,9 @@ export function ScheduleCard({
   run?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const { title, enabled, over, when, end, only, steps, note, native } = item;
+  const { title, enabled, over, when, end, only, steps, note, native, next, occasion } = item;
+  const rest = when && 'edge' in when ? when : undefined;
+  const coming = rest && next !== null ? civil(next) : undefined;
   const switchable = control && !over && native?.manage !== 'none';
   return (
     <article className="plan-card" data-off={!enabled || over || undefined}>
@@ -75,9 +77,22 @@ export function ScheduleCard({
           <bdi>{end ? `${when.time}–${end}` : when.time}</bdi>
           <span>{momentWords(when)}</span>
         </p>
+      ) : coming ? (
+        <p className="plan-time">
+          <bdi>{coming.time}</bdi>
+          <span>
+            {dateWords(coming.date)} · {occasion}
+          </span>
+        </p>
       ) : (
         <p className="plan-time">
-          <span>{when && 'kind' in when ? stateWords(when) : 'המועד מוצג ביישום עצמו'}</span>
+          <span>
+            {rest
+              ? restWords(rest)
+              : when && 'minutes' in when && 'field' in when
+                ? stateWords(when)
+                : 'המועד מוצג ביישום עצמו'}
+          </span>
         </p>
       )}
       <ul>
@@ -88,6 +103,7 @@ export function ScheduleCard({
             {index > 0 && app !== steps[0]!.app && <small>{appNames[app]}</small>}
           </li>
         ))}
+        {rest && coming && <li data-condition="">{restWords(rest)}</li>}
         {only.map((condition, index) => (
           <li key={'only' + index} data-condition="">
             רק אם {conditionWords(condition)}

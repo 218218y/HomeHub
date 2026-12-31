@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { civil, dateAfter, homeRule, inHours, moment, nextTime } from '../../shared/contracts/home-rules.mts';
+import { dateOf, dayOf, isWorkday, restDay, restMoments, sunset } from '../../shared/contracts/rest-days.mts';
 import { HomeRules } from '../../platform/cluster/home-rules.mts';
 
 const id = 'aaaaaaaa-1111-4111-8111-111111111111';
@@ -16,10 +17,12 @@ const rule = (change = {}) => ({
   do: [cool],
   ...change,
 });
+const shabbat = { kind: 'rest', edge: 'before', minutes: 120, of: 'all', whole: true, place: 'jerusalem' };
 const reading = { app: 'climate', device: unit, name: 'Room', field: 'room', op: 'above', value: 27 };
 
 test('a rule is exact: unknown fields, values out of range and two orders to one device are refused', () => {
   assert.deepEqual(homeRule(rule()), rule());
+  assert.deepEqual(homeRule(rule({ when: shabbat })), rule({ when: shabbat }));
   const refused = [
     { extra: 1 },
     { name: '' },
@@ -35,6 +38,11 @@ test('a rule is exact: unknown fields, values out of range and two orders to one
     { when: { kind: 'time', time: '08:00', days: 0 } },
     { when: { kind: 'time', time: '08:00', days: 1, date: '2026-12-31' } },
     { when: { kind: 'time', time: '08:00', date: '2026-02-30' } },
+    { when: { ...shabbat, minutes: 20 } },
+    { when: { ...shabbat, place: 'toString' } },
+    { when: { ...shabbat, edge: 'during' } },
+    { when: { ...shabbat, of: 'shabbat' } },
+    { when: { ...shabbat, days: 1 } },
     { when: { kind: 'state', minutes: 121, ...reading } },
     { when: { kind: 'state', minutes: 0, ...reading, op: 'is' } },
     { only: [{ kind: 'hours', from: '08:00', to: '08:00' }] },
@@ -58,6 +66,97 @@ test('hours are those of the wall in Israel, also when the clock is moved', () =
   assert.equal(nextTime({ kind: 'time', time: '08:00', date: '2026-12-05' }, at + 1), null);
   assert.equal(inHours({ from: '22:00', to: '06:00' }, '23:10'), true);
   assert.equal(inHours({ from: '22:00', to: '06:00' }, '06:00'), false);
+});
+
+test('the holidays are those of the Hebrew calendar, for two hundred years', () => {
+  const calendar = new Intl.DateTimeFormat('en-u-ca-hebrew', { timeZone: 'UTC', day: 'numeric', month: 'long' });
+  const names = {
+    ...{ '1 Tishri': 'new-year', '2 Tishri': 'new-year', '10 Tishri': 'atonement', '15 Tishri': 'sukkot' },
+    ...{ '22 Tishri': 'simchat-torah', '15 Nisan': 'passover', '21 Nisan': 'passover-end', '6 Sivan': 'shavuot' },
+  };
+  const between = /^(?:(?:1[6-9]|2[01]) Tishri|(?:1[6-9]|20) Nisan)$/;
+  for (let day = dayOf('1950-01-01'); day < dayOf('2150-01-01'); day++) {
+    const parts = Object.fromEntries(calendar.formatToParts(day * 86_400_000).map(({ type, value }) => [type, value]));
+    const hebrew = parts.day + ' ' + parts.month;
+    const saturday = new Date(day * 86_400_000).getUTCDay() === 6 ? 'shabbat' : undefined;
+    const expected = names[hebrew] ?? saturday ?? (between.test(hebrew) ? 'between' : undefined);
+    if (restDay(day) !== expected) assert.fail(`${dateOf(day)} is ${hebrew}: ${restDay(day)} instead of ${expected}`);
+  }
+});
+
+test('the sunset is that of the published tables, to half a minute', () => {
+  // Hebcal, for a level horizon.
+  for (const [date, place, expected] of [
+    ['2027-01-01', 'jerusalem', '14:46:14'],
+    ['2027-06-21', 'jerusalem', '16:47:43'],
+    ['2027-06-21', 'haifa', '16:51:07'],
+    ['2027-12-21', 'eilat', '14:45:12'],
+  ])
+    assert.ok(Math.abs(sunset(dayOf(date), place) - Date.parse(`${date}T${expected}Z`)) < 30_000, date + place);
+});
+
+test('a rule acts before a run of days of rest and after it, never inside', () => {
+  const coming = (change, from, count = 1) => {
+    const moments = restMoments({ ...shabbat, ...change }, Date.parse(from + 'T00:00:00Z'));
+    return Array.from({ length: count }, () => moments.next().value).map(({ at, day }) => {
+      const { date, time } = civil(at);
+      return [date, time, day].join(' ');
+    });
+  };
+  const after = { edge: 'after', minutes: 180 };
+  assert.deepEqual(coming({}, '2027-01-01'), ['2027-01-01 14:46 shabbat']);
+  assert.deepEqual(coming(after, '2027-01-01'), ['2027-01-02 19:47 shabbat']);
+  // Passover of 2027 begins on Thursday, and its last day is Wednesday.
+  assert.deepEqual(coming({}, '2027-04-18'), ['2027-04-21 17:11 passover']);
+  assert.deepEqual(coming(after, '2027-04-18'), ['2027-04-28 22:17 passover-end']);
+  // With the days between as days of work, the Shabbat inside is one of its own.
+  assert.deepEqual(
+    coming({ whole: false }, '2027-04-18', 3).map(row => row.slice(0, 10)),
+    ['2027-04-21', '2027-04-23', '2027-04-27'],
+  );
+  assert.deepEqual(
+    coming({ whole: false, of: 'holidays' }, '2027-04-18', 2).map(row => row.slice(0, 10)),
+    ['2027-04-21', '2027-04-27'],
+  );
+  // The new year of 2027 is on Shabbat and Sunday: whoever chose only one of the two still gets the whole of it.
+  assert.deepEqual(coming({ of: 'shabbat', whole: false, ...after }, '2027-09-29'), ['2027-10-03 21:23 new-year']);
+  assert.deepEqual(coming({ of: 'holidays' }, '2027-09-29'), ['2027-10-01 16:24 new-year']);
+  // Half a day after the sunset is the next date, and it is still found from there.
+  assert.deepEqual(coming({ edge: 'after', minutes: 720 }, '2027-01-03'), ['2027-01-03 04:47 shabbat']);
+  assert.equal(nextTime(shabbat, Date.parse('2027-01-01T12:46:00Z')), Date.parse('2027-01-01T12:46:00Z'));
+});
+
+test('a rule of chosen days is carried out on Shabbat and holidays like on any other day', async () => {
+  // A Shabbat, the first day of Passover, and the Day of Atonement.
+  for (const date of ['2027-01-02', '2027-04-22', '2027-10-11']) {
+    const { computer, pass, claims } = home(rule(), { from: moment(date, '07:59') });
+    const alone = computer();
+    await pass(90, alone);
+    assert.deepEqual([alone.steps, claims], [[unit], [{ at: date + 'T08:00:00', state: 'running' }]]);
+  }
+});
+
+test('a daily rule can leave out Shabbat and holidays, with some time around them', async () => {
+  const workdays = { kind: 'workdays', before: 120, after: 120, of: 'all', whole: true, place: 'jerusalem' };
+  assert.deepEqual(homeRule(rule({ only: [workdays] })), rule({ only: [workdays] }));
+  for (const change of [{ before: 0 }, { of: 'none' }, { edge: 'before' }])
+    assert.throws(() => homeRule(rule({ only: [{ ...workdays, ...change }] })));
+  const works = (date, time, change) => isWorkday({ ...workdays, ...change }, moment(date, time));
+  // The sunset of Friday is at 16:46, and of Shabbat a minute later.
+  assert.deepEqual(
+    ['14:45', '14:47', '22:30'].map(time => works('2027-01-01', time)),
+    [true, false, false],
+  );
+  assert.deepEqual(
+    ['12:00', '18:45', '18:48'].map(time => works('2027-01-02', time)),
+    [false, false, true],
+  );
+  assert.deepEqual([works('2027-04-26', '12:00'), works('2027-04-26', '12:00', { whole: false })], [false, true]);
+  const night = rule({ when: { kind: 'time', time: '22:30', days: 127 }, only: [workdays] });
+  const { computer, pass, claims } = home(night, { from: Date.parse('2027-01-01T20:29:30Z') });
+  const alone = computer();
+  await pass(60, alone);
+  assert.deepEqual([alone.steps, claims.map(({ state }) => state)], [[], ['skipped']]);
 });
 
 /** One home with a cloud, and as many computers as a test needs, all on one clock. */
@@ -255,6 +354,19 @@ test('writing tells apart a saved rule, one that was changed elsewhere and a mis
     throw new Error('offline');
   };
   assert.deepEqual(await engine.change(id, 0, rule()), { result: 'unavailable' });
+});
+
+test('before Shabbat a network that was down has twenty minutes to come back', async () => {
+  const from = Date.parse('2027-01-01T12:40:00Z');
+  const { computer, pass, claims } = home(rule({ when: shabbat }), { from });
+  let up = false;
+  const [first, second] = [computer({ reach: () => up }), computer({ rank: 1, reach: () => up })];
+  await pass(15 * 60, first, second);
+  assert.deepEqual(claims, []);
+  up = true;
+  await pass(120, first, second);
+  assert.deepEqual([first.steps, second.steps], [[unit], []]);
+  assert.deepEqual(claims[0], { at: '2027-01-01T14:46:00', state: 'running' });
 });
 
 test('a rule of a newer version is left to the computers that know it', async () => {

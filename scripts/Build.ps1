@@ -96,6 +96,7 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/shared/node/atomic-json.mts","$root/shared/node/request-log.mts","$root/config/home.json" -Destination $bundle -Force
                 Copy-Item -LiteralPath "$root/shared/node/camera-persistence.mts" -Destination "$bundle/camera-data-contract.mts" -Force
                 Copy-Item -LiteralPath "$root/shared/contracts/home-rules.mts" -Destination "$bundle/home-rules-contract.mts" -Force
+                Copy-Item -LiteralPath "$root/shared/contracts/rest-days.mts" -Destination $bundle -Force
                 # Check the mounted gateway against the flattened runtime layout before building the remaining packages.
                 & $bundledNode --input-type=module -e "import { pathToFileURL } from 'node:url'; await import(pathToFileURL(process.argv[1]));" (Join-Path $bundle 'gateway.mts')
                 CheckExit 'Packaged gateway imports'
@@ -114,6 +115,7 @@ foreach ($id in $components) {
                 Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/server.mts","$root/hub/shortcut-http.mts","$root/hub/rules-http.mts","$root/hub/rule-devices.mts","$root/hub/native-schedules.mts","$root/hub/app-requests.mts","$root/platform/rpc.mts","$root/platform/record.mts" -Destination $bundle
                 Copy-Item -LiteralPath "$root/platform/upstream-websocket.mts" -Destination "$bundle/stream-relay.mts"
                 Copy-Item -LiteralPath "$root/shared/contracts/home-rules.mts" -Destination "$bundle/home-rules-contract.mts"
+                Copy-Item -LiteralPath "$root/shared/contracts/rest-days.mts" -Destination $bundle
                 Copy-Item -LiteralPath "$root/apps/camera/public/camera-inventory.js","$root/apps/camera/public/camera-http.js","$root/shared/ui/bounded-json.js" -Destination $bundle
                 $frontend = New-Item -ItemType Directory -Path "$bundle/frontend"
                 Copy-Item -LiteralPath "$root/shared/ui/talk-capture.js" -Destination $frontend.FullName

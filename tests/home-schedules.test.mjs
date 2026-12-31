@@ -11,6 +11,8 @@ import {
   emptyDraft,
   keeper,
   missing,
+  placeOf,
+  returning,
   ruleOf,
   scheduleOf,
   tidy,
@@ -277,6 +279,49 @@ test('the editor names what is missing, and a rule comes back from it as it was'
   const value = ruleOf({ ...night, title: 'Night' }, name);
   assert.deepEqual(homeRule(value), value);
   assert.deepEqual(ruleOf(draftOfRule({ id: key, revision: 1, value }, '2026-12-31'), name), value);
+});
+
+test('what is turned off before Shabbat is offered to be turned on after it', () => {
+  const set = { humanTracking: false, nightShot: 'off' };
+  const before = draft({ repeat: 'rest', title: 'Shabbat', actions: [action('camera', set, camera)] });
+  assert.equal(keeper({ ...before, actions: [action('climate', { power: false }, unit)] }), null);
+  assert.equal(missing(before, '2026-12-31'), null);
+  const value = ruleOf(before, name);
+  assert.deepEqual(value.when, { kind: 'rest', ...before.rest });
+  assert.deepEqual(ruleOf(draftOfRule({ id: key, revision: 1, value }, '2026-12-31'), name), value);
+  assert.equal(placeOf([{ id: key, revision: 1, value }]), 'jerusalem');
+  const after = returning({ ...before, rest: { ...before.rest, minutes: 30 } });
+  assert.deepEqual([after.title, after.rest.edge, after.rest.minutes], ['', 'after', 60]);
+  assert.deepEqual(after.actions[0].set, { humanTracking: true, nightShot: 'off' });
+  const cold = returning({ ...before, actions: [action('climate', { power: true, temperature: 24 }, unit)] });
+  assert.deepEqual(cold.actions[0].set, { power: false });
+  // The card and the coming hours tell the moment and its name.
+  const now = Date.parse('2027-01-01T08:00:00Z');
+  const items = scheduleItems([], [{ id: key, revision: 1, value }], name, now);
+  assert.equal(items[0].occasion, 'ערב שבת');
+  assert.deepEqual(
+    upcoming(items, now).today.map(({ time }) => time),
+    ['14:46'],
+  );
+  assert.equal(
+    scheduleItems([], [{ id: key, revision: 1, value: { ...value, enabled: false } }], name, now)[0].next,
+    null,
+  );
+  // Turning on an air conditioner every Shabbat stays with the air conditioners, and nothing is left out unasked.
+  const weekly = draft({ days: 64, time: '08:00', actions: [action('climate', { power: true }, unit)] });
+  assert.deepEqual(
+    [weekly.only, keeper(weekly), scheduleOf(weekly, name).when],
+    [[], 'climate', { time: '08:00', days: 64 }],
+  );
+  const daily = ruleOf(draft({ time: '22:30', actions: before.actions }), name);
+  const every = upcoming(scheduleItems([], [{ id: key, revision: 1, value: daily }], name, now), now);
+  assert.deepEqual([daily.only, every.today.length, every.tomorrow.length], [[], 1, 1]);
+  // A daily rule that leaves out Shabbat is not promised for its evening.
+  const { of, whole, place } = before.rest;
+  const only = [{ kind: 'workdays', before: 120, after: 120, of, whole, place }];
+  const night = ruleOf(draft({ time: '22:30', only, actions: before.actions }), name);
+  const coming = upcoming(scheduleItems([], [{ id: key, revision: 1, value: night }], name, now), now);
+  assert.deepEqual([coming.today.length, coming.tomorrow.length], [0, 1]);
 });
 
 test('the coming hours show every occurrence of today and tomorrow, and promise nothing that was stopped', () => {

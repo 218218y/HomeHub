@@ -10,6 +10,7 @@ import {
   type Step,
   type Value,
 } from '../../shared/contracts/home-rules.mts';
+import type { Place, RestTrigger, WorkdaysCondition } from '../../shared/contracts/rest-days.mts';
 import type { HomeSchedule, Moment, ScheduleValue } from './home-schedule-contract.mts';
 import { suggestedTitle } from './rule-words.ts';
 import type { StoredRule } from './rules-client.ts';
@@ -19,23 +20,25 @@ import type { StoredRule } from './rules-client.ts';
 
 export type Action = { app: RuleApp; devices: string[]; set: Record<string, Value> };
 export type PartialReading = Partial<Omit<Extract<Condition, { kind: 'state' }>, 'kind'>>;
-export type DraftCondition = { kind: 'hours'; from: string; to: string } | ({ kind: 'state' } & PartialReading);
+export type DraftCondition =
+  { kind: 'hours'; from: string; to: string } | WorkdaysCondition | ({ kind: 'state' } & PartialReading);
 export type Draft = {
   title: string;
   enabled: boolean;
-  repeat: 'days' | 'date' | 'state';
+  repeat: 'days' | 'date' | 'rest' | 'state';
   time: string;
   days: number;
   date: string;
   /** The hour of turning off again, or nothing. */
   end: string;
+  rest: Omit<RestTrigger, 'kind'>;
   state: PartialReading & { minutes: number };
   only: DraftCondition[];
   actions: Action[];
 };
 type Named = (app: RuleApp, device: string) => string;
 
-export const emptyDraft = (date: string): Draft => ({
+export const emptyDraft = (date: string, place: Place = 'jerusalem'): Draft => ({
   title: '',
   enabled: true,
   repeat: 'days',
@@ -43,6 +46,7 @@ export const emptyDraft = (date: string): Draft => ({
   days: 127,
   date,
   end: '',
+  rest: { edge: 'before', minutes: 120, of: 'all', whole: true, place },
   state: { minutes: 0 },
   only: [],
   actions: [],
@@ -71,9 +75,16 @@ export function draftOfRule({ value }: StoredRule, date: string): Draft {
   }
   const empty = emptyDraft(date);
   if (when.kind === 'time') return { ...empty, title: name, enabled, ...timed(when), only, actions };
+  if (when.kind === 'rest') {
+    const { kind: _, ...rest } = when;
+    return { ...empty, title: name, enabled, repeat: 'rest', rest, only, actions };
+  }
   const { kind: _, ...state } = when;
   return { ...empty, title: name, enabled, repeat: 'state', state, only, actions };
 }
+/** The sunset is that of the place which the home already chose. */
+export const placeOf = (rules: readonly StoredRule[]) =>
+  rules.flatMap(({ value: { when } }) => (when.kind === 'rest' ? [when.place] : []))[0];
 
 /** Leaves out what makes no sense beside the rest: a device that is turned off is told nothing more. */
 export function tidy(app: RuleApp, set: Record<string, Value>): Record<string, Value> {
@@ -90,6 +101,21 @@ export function tidy(app: RuleApp, set: Record<string, Value>): Record<string, V
   );
 }
 
+/** What usually belongs at the other edge of Shabbat and holidays: the same devices, turned the other way. */
+export function returning(draft: Draft): Draft {
+  const { rest, actions } = draft;
+  const flipped = (set: Record<string, Value>) =>
+    Object.fromEntries(
+      Object.entries(set).map(([field, value]) => [field, value === true ? false : value === false || value]),
+    );
+  return {
+    ...draft,
+    title: '',
+    rest: { ...rest, edge: rest.edge === 'before' ? 'after' : 'before', minutes: Math.max(rest.minutes, 60) },
+    actions: actions.map(({ app, devices, set }) => ({ app, devices, set: tidy(app, flipped(set)) })),
+  };
+}
+
 const only = (set: Record<string, Value>, ...fields: string[]) =>
   Object.keys(set).every(field => fields.includes(field));
 /** Whether the application itself can turn the device off at another hour, in the same schedule. */
@@ -104,7 +130,7 @@ export function endable({ repeat, only: conditions, actions }: Draft): boolean {
 /** The application that can keep this by itself, or null when it is a rule of the home. */
 export function keeper(draft: Draft): RuleApp | null {
   const [action, ...more] = draft.actions;
-  if (!action || more.length || draft.only.length || draft.repeat === 'state') return null;
+  if (!action || more.length || draft.only.length || !['days', 'date'].includes(draft.repeat)) return null;
   const { app, set, devices } = action;
   if (app === 'climate') return typeof set.power === 'boolean' ? app : null;
   if (app === 'lighting') return app;
@@ -121,13 +147,15 @@ export function missing(draft: Draft, today: string): Problem | null {
     part.app && part.device && part.field && part.op && part.value !== undefined;
   if (repeat === 'state') {
     if (!reading(state)) return 'בחרו מכשיר ומצב שממתינים לו';
-  } else {
+  } else if (repeat !== 'rest') {
     if (!time) return 'בחרו שעה';
     if (repeat === 'days' && !days) return 'בחרו לפחות יום אחד';
     if (repeat === 'date' && (!date || date < today)) return 'בחרו תאריך מהיום והלאה';
   }
   if (
-    draft.only.some(part => (part.kind === 'hours' ? !part.from || !part.to || part.from === part.to : !reading(part)))
+    draft.only.some(part =>
+      part.kind === 'hours' ? !part.from || !part.to || part.from === part.to : part.kind === 'state' && !reading(part),
+    )
   )
     return 'השלימו את התנאים, או הסירו את מה שאינו נחוץ';
   if (!actions.length) return 'הוסיפו לפחות פעולה אחת';
@@ -166,7 +194,9 @@ export function ruleOf(draft: Draft, name: Named): HomeRule {
     when:
       draft.repeat === 'state'
         ? ({ kind: 'state', minutes, ...named(reading) } as StateTrigger)
-        : { kind: 'time', ...whenOf(draft) },
+        : draft.repeat === 'rest'
+          ? { kind: 'rest', ...draft.rest }
+          : { kind: 'time', ...whenOf(draft) },
     only: draft.only.map(part => (part.kind === 'state' ? named(part) : part)),
     do: stepsOf(draft, name),
   });

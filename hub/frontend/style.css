@@ -341,7 +341,15 @@
   font: inherit; font-size: var(--text-base); cursor: pointer;
 }
 .plan-choice button[aria-pressed="true"] { background: var(--surface); color: var(--accent); font-weight: var(--weight-strong); box-shadow: 0 1px 5px #0000001f; }
+.plan-next { padding: 12px 14px; border-radius: var(--radius-2xl); background: var(--raised); font-size: var(--text-base); }
+.plan-next ul { list-style: none; margin: 6px 0 8px; padding: 0; display: grid; gap: 4px; }
+.plan-next bdi { margin-inline-end: 6px; font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; }
+.plan-next small { color: var(--muted); }
+.plan-prepared { margin: 0; padding: 12px 14px; border-radius: var(--radius-2xl); background: var(--accent-soft); font-size: var(--text-base); }
+.plan-editor .plan-check { display: flex; align-items: center; gap: 10px; min-height: 44px; color: var(--text); font-size: var(--text-base); cursor: pointer; }
+.plan-editor .plan-check input { flex: none; width: 20px; min-height: 20px; height: 20px; margin: 0; padding: 0; accent-color: var(--accent); }
 .plan-days { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.plan-days > small { flex-basis: 100%; color: var(--muted); }
 .plan-days .weekday-picker { flex: 1; min-width: min(100%, 280px); }
 .plan-days .weekday-picker button {
   min-height: 42px; padding: 0; border: 1px solid var(--edge); border-radius: var(--radius-xl); background: none; color: var(--muted);
@@ -370,6 +378,9 @@
   .plan-editor { width: 100%; max-width: 100%; max-height: 100dvh; height: 100dvh; margin: 0; border: 0; border-radius: 0; }
   .plan-editor form { height: 100%; max-height: 100dvh; }
   .plan-form { padding-inline: 14px; }
+  .plan-choice { flex-wrap: wrap; }
+  .plan-choice button { flex-basis: 30%; }
+  .plan-choice button:nth-last-child(4):first-child, .plan-choice button:nth-last-child(4):first-child ~ button { flex-basis: 45%; }
   .plan-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) { .plan *, .plan *::before { transition: none; } }

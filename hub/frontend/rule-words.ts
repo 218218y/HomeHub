@@ -1,6 +1,7 @@
 import { settingLabels } from '../../apps/camera/web/setting-labels.ts';
 import { weekOrder, weekdayNames } from '../../shared/ui/react/week.ts';
 import type { Condition, Reading, RuleApp, StateTrigger, Step, Value } from '../../shared/contracts/home-rules.mts';
+import type { Place, RestDay, RestTrigger } from '../../shared/contracts/rest-days.mts';
 import type { Moment } from './home-schedule-contract.mts';
 
 // What the schedules and rules say, in the words of the home.
@@ -159,8 +160,6 @@ function readingWordsOf({ app, name, field, op, value }: Reading): string {
   const limit = op === 'above' ? ' ומעלה' : op === 'below' ? ' ומטה' : '';
   return `${name}: ${label}${readingValue(app, field, value)}${limit}`;
 }
-export const conditionWords = (condition: Condition) =>
-  condition.kind === 'hours' ? `בין ${condition.from} ל־${condition.to}` : readingWordsOf(condition);
 
 const dayFormat = new Intl.DateTimeFormat('he', { weekday: 'long', day: 'numeric', month: 'numeric', timeZone: 'UTC' });
 export const dateWords = (date: string) => dayFormat.format(Date.parse(date + 'T00:00:00Z'));
@@ -180,6 +179,57 @@ export const stateWords = (when: StateTrigger) =>
   'כאשר ' +
   readingWordsOf(when) +
   (when.minutes ? (when.minutes === 1 ? ' במשך דקה' : ` במשך ${when.minutes} דקות`) : '');
+
+export const placeNames: Record<Place, string> = {
+  jerusalem: 'ירושלים',
+  ashdod: 'אשדוד',
+  'beer-sheva': 'באר שבע',
+  'beit-shemesh': 'בית שמש',
+  'beitar-illit': 'ביתר עילית',
+  'bnei-brak': 'בני ברק',
+  eilat: 'אילת',
+  elad: 'אלעד',
+  haifa: 'חיפה',
+  'modiin-illit': 'מודיעין עילית',
+  netanya: 'נתניה',
+  netivot: 'נתיבות',
+  'petah-tikva': 'פתח תקווה',
+  safed: 'צפת',
+  'tel-aviv': 'תל אביב',
+  tiberias: 'טבריה',
+};
+const restDayNames: Record<RestDay, string> = {
+  shabbat: 'שבת',
+  'new-year': 'ראש השנה',
+  atonement: 'יום כיפור',
+  sukkot: 'סוכות',
+  'simchat-torah': 'שמחת תורה',
+  passover: 'פסח',
+  'passover-end': 'שביעי של פסח',
+  shavuot: 'שבועות',
+  between: 'חול המועד',
+};
+const edgeNames = { before: 'ערב', after: 'מוצאי' };
+export const occasionWords = (edge: RestTrigger['edge'], day: RestDay) => `${edgeNames[edge]} ${restDayNames[day]}`;
+export const restNames = { all: 'שבת וחג', shabbat: 'שבת', holidays: 'חג' };
+export function spanWords(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  if (rest && rest !== 30) return `${minutes} דקות`;
+  if (!hours) return 'חצי שעה';
+  return (hours === 1 ? 'שעה' : hours === 2 ? 'שעתיים' : `${hours} שעות`) + (rest ? ' וחצי' : '');
+}
+export const restWords = ({ edge, minutes, of, whole }: RestTrigger) =>
+  `${edgeNames[edge]} ${restNames[of]}, ${spanWords(minutes)} ${edge === 'before' ? 'לפני' : 'אחרי'} השקיעה` +
+  (whole || of === 'shabbat' ? '' : ' · חול המועד כימי חול');
+
+const noRest = { all: 'אין שבת או חג', shabbat: 'אין שבת', holidays: 'אין חג' };
+export function conditionWords(condition: Condition): string {
+  if (condition.kind === 'state') return readingWordsOf(condition);
+  if (condition.kind === 'hours') return `בין ${condition.from} ל־${condition.to}`;
+  const { of, before, after } = condition;
+  return `${noRest[of]}, החל ${spanWords(before)} לפני השקיעה ועד ${spanWords(after)} אחריה`;
+}
 
 export const outcomeWords: Record<string, string> = {
   verified: 'בוצע',
@@ -208,5 +258,5 @@ export function suggestedTitle(steps: readonly Pick<Step, 'app' | 'name' | 'set'
   if (!first) return '';
   const words = stepWords(first.app, first.set).split(' · ').slice(0, 2).join(' · ');
   const others = more.length ? (more.length === 1 ? ' ומכשיר נוסף' : ` ועוד ${more.length} מכשירים`) : '';
-  return `${first.name}${others} · ${words}`.slice(0, 64);
+  return [first.name + others, words].filter(Boolean).join(' · ').slice(0, 64);
 }

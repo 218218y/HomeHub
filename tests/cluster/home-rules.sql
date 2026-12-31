@@ -17,6 +17,7 @@ declare
     node_b uuid := gen_random_uuid();
     rule uuid := gen_random_uuid();
     watcher uuid := gen_random_uuid();
+    eve uuid := gen_random_uuid();
     ticket uuid := gen_random_uuid();
     wall timestamp := clock_timestamp() at time zone 'Asia/Jerusalem';
     minute timestamp;
@@ -56,6 +57,7 @@ begin
         test.home_rule('{"do":[]}'), test.home_rule('{"only":{}}'), test.home_rule('{"when":{"kind":"time","time":"24:00","days":1}}'),
         test.home_rule('{"when":{"kind":"time","time":"08:00","days":0}}'), test.home_rule('{"when":{"kind":"time","time":"08:00"}}'),
         test.home_rule('{"when":{"kind":"time","time":"08:00","date":"2026-1-1"}}'), test.home_rule('{"when":{"kind":"sun"}}'),
+        test.home_rule('{"when":{"kind":"rest","edge":"before","minutes":20,"of":"all"}}'), test.home_rule('{"when":{"kind":"rest","minutes":60,"of":"all"}}'),
         test.home_rule('{"when":{"kind":"state","minutes":500,"device":"a"}}'), test.home_rule('{"only":[1,2,3,4,5]}'),
         test.home_rule(jsonb_build_object('name', repeat('א', 81)))]::jsonb[] loop
         perform test.denied(format('select public.homehub_rules_change(%L,1,%L,%L,0)', home, gen_random_uuid(), bad), '22023');
@@ -108,10 +110,26 @@ begin
     set local role authenticated;
     perform test.check(public.homehub_rules_claim(home, 1, watcher, 1, wall, gen_random_uuid(), 'running') = 'granted', 'a later change is a new event');
     perform public.homehub_rules_change(home, 1, watcher, test.home_rule('{"enabled":false}'), 1);
+
+    -- Before Shabbat: the moment is counted at home, and the cloud knows that it is now.
+    perform public.homehub_rules_change(home, 1, eve, test.home_rule(
+        '{"when":{"kind":"rest","edge":"before","minutes":120,"of":"all","whole":true,"place":"jerusalem"}}'), 0);
+    perform test.check(public.homehub_rules_claim(home, 1, eve, 1, minute, gen_random_uuid(), 'running') = 'changed', 'saved within its minute');
+    reset role;
+    update homehub_private.home_rules set updated_at = clock_timestamp() - interval '1 day' where home_id = home and id = eve;
+    set local role authenticated;
+    perform test.check(public.homehub_rules_claim(home, 1, eve, 1, minute + interval '1 minute', gen_random_uuid(), 'running') = 'early', 'not yet');
+    perform test.check(public.homehub_rules_claim(home, 1, eve, 1, minute - interval '22 minutes', gen_random_uuid(), 'running') = 'late', 'too late');
+    perform test.check(public.homehub_rules_claim(home, 1, eve, 1, minute + interval '3 seconds', gen_random_uuid(), 'running') = 'changed', 'whole minutes');
+    perform test.check(public.homehub_rules_claim(home, 1, eve, 1, minute - interval '15 minutes', gen_random_uuid(), 'running') = 'granted', 'a network that came back');
+    perform test.actor(a::text);
+    perform test.check(public.homehub_rules_claim(home, 1, eve, 1, minute - interval '14 minutes', gen_random_uuid(), 'running') = 'taken', 'a count that differs by a minute');
+    perform test.check(public.homehub_rules_change(home, 1, eve, null, 1)->>'conflict' = 'false', 'removed');
+    perform test.actor(b::text);
     perform test.check(public.homehub_rules_claim(home, 1, watcher, 2, minute, gen_random_uuid(), 'running') = 'changed', 'a paused rule');
     perform test.check(public.homehub_rules_change(home, 1, watcher, null, 2) = '{"row": null, "conflict": false}', 'deleted');
     perform test.check(public.homehub_rules_claim(home, 1, watcher, 2, minute, gen_random_uuid(), 'running') = 'changed', 'a deleted rule');
-    perform test.check(jsonb_array_length(public.homehub_rules_runs(home, 1)) = 3, 'what it did is still told');
+    perform test.check(jsonb_array_length(public.homehub_rules_runs(home, 1)) = 4, 'what it did is still told');
 
     reset role;
     insert into homehub_private.home_rule_runs(home_id, rule, occurrence, permit, actor, name, steps, state, claimed_at)

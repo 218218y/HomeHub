@@ -8,8 +8,9 @@ import {
   type StateTrigger,
   type Step,
 } from '../../shared/contracts/home-rules.mts';
+import { isWorkday, restMoments, type RestTrigger } from '../../shared/contracts/rest-days.mts';
 import type { HomeSchedule, Moment } from './home-schedule-contract.mts';
-import { stepWords } from './rule-words.ts';
+import { occasionWords, stepWords } from './rule-words.ts';
 import type { StoredRule } from './rules-client.ts';
 
 // One list of everything that the home does by itself, wherever it is kept.
@@ -20,11 +21,13 @@ export type Item = {
   enabled: boolean;
   /** Its only date has passed. */
   over: boolean;
-  when: Moment | StateTrigger | null;
+  when: Moment | RestTrigger | StateTrigger | null;
   end?: string | undefined;
   only: Condition[];
   steps: { app: RuleApp; names: string[]; words: string }[];
   next: number | null;
+  /** Which Shabbat or holiday comes next. */
+  occasion?: string;
   note?: HomeSchedule['note'];
   native?: HomeSchedule;
   rule?: StoredRule;
@@ -70,6 +73,7 @@ function grouped(steps: readonly Step[], names: Names): Item['steps'] {
 function ofRule(rule: StoredRule, names: Names, now: number): Item {
   const { name, enabled, when, only, do: steps } = rule.value;
   const at = when.kind === 'time' && 'date' in when ? moment(when.date, when.time) : null;
+  const coming = when.kind === 'rest' ? restMoments(when, now).next().value : undefined;
   return {
     key: rule.id,
     title: name,
@@ -78,7 +82,8 @@ function ofRule(rule: StoredRule, names: Names, now: number): Item {
     when,
     only,
     steps: grouped(steps, names),
-    next: enabled && when.kind === 'time' ? nextTime(when, now) : null,
+    next: !enabled || when.kind === 'state' ? null : coming ? coming.at : nextTime(when, now),
+    ...(coming && when.kind === 'rest' && { occasion: occasionWords(when.edge, coming.day) }),
     rule,
   };
 }
@@ -107,12 +112,14 @@ export function upcoming(items: readonly Item[], now: number): { today: Upcoming
   const found: (Upcoming & { date: string })[] = [];
   for (const item of items) {
     const { when, next } = item;
-    if (next === null || !when || !('time' in when)) continue;
+    if (next === null || !when || ('kind' in when && when.kind === 'state')) continue;
+    const timed = 'time' in when ? { kind: 'time' as const, ...when } : when;
     // From the next one on, so that what was paused or skipped is not promised.
-    for (let at: number | null = next; at !== null; at = nextTime({ kind: 'time', ...when }, at + 60_000)) {
+    for (let at: number | null = next; at !== null; at = nextTime(timed, at + 60_000)) {
       const { date, time } = civil(at);
       if (!days.includes(date)) break;
-      found.push({ at, time, date, item });
+      const rests = item.only.some(condition => condition.kind === 'workdays' && !isWorkday(condition, at));
+      if (!rests) found.push({ at, time, date, item });
     }
   }
   found.sort((a, b) => a.at - b.at || a.item.title.localeCompare(b.item.title, 'he'));

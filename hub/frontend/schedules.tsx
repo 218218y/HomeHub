@@ -4,7 +4,7 @@ import { useConfirmation } from '../../shared/ui/react/useConfirmation.tsx';
 import { civil, ruleApps, type RuleApp } from '../../shared/contracts/home-rules.mts';
 import type { HomeSchedule } from './home-schedule-contract.mts';
 import { RuleEditor, removeItem } from './rule-editor.tsx';
-import { draftOfRule, draftOfSchedule, emptyDraft, type Draft } from './rule-draft.ts';
+import { draftOfRule, draftOfSchedule, emptyDraft, placeOf, type Draft } from './rule-draft.ts';
 import type { Devices } from './rule-fields.tsx';
 import { ScheduleCard, UpcomingRow } from './schedule-card.tsx';
 import { RunLog } from './schedule-runs.tsx';
@@ -97,7 +97,7 @@ function useHomeSchedules(open: boolean, apps: string, withRules: boolean) {
 }
 
 type Target = { available: boolean; url: string };
-type Editing = { draft: Draft; item?: Item };
+type Editing = { draft: Draft; item?: Item; prepared?: boolean };
 
 /** The hash of a link that opens this part of the page, such as the one in the settings of a camera. */
 const linked = () => (location.hash.startsWith('#schedules') ? new URLSearchParams(location.hash.slice(11)) : null);
@@ -205,7 +205,7 @@ export function Schedules({
           <button
             type="button"
             className="button primary"
-            onClick={() => setEditing({ draft: emptyDraft(civil(Date.now()).date) })}
+            onClick={() => setEditing({ draft: emptyDraft(civil(Date.now()).date, placeOf(rules)) })}
           >
             <Icon name="plus" />
             תזמון חדש
@@ -269,13 +269,15 @@ export function Schedules({
       )}
       {editing && (
         <RuleEditor
+          key={String(editing.prepared)}
           initial={editing.draft}
           item={editing.item}
           devices={devices}
           apps={allowed}
           rules={withRules}
-          close={saved => {
-            setEditing(undefined);
+          prepared={editing.prepared ?? false}
+          close={(saved, next) => {
+            setEditing(next && { draft: next, prepared: true });
             if (saved) void change(async () => 'נשמר.');
           }}
         />

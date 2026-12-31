@@ -1,3 +1,14 @@
+import {
+  dateOf,
+  dayOf,
+  places,
+  restMoments,
+  type Place,
+  type RestDays,
+  type RestTrigger,
+  type WorkdaysCondition,
+} from './rest-days.mts';
+
 /**
  * A rule of the home: when, only if, and what to do. The page writes it, the Platform carries it out and the Hub
  * moves the devices, so the three share this file. No browser globals and no I/O.
@@ -14,12 +25,12 @@ export type Reading = DeviceRef & { field: string; op: Operator; value: Value };
 export type TimeTrigger = { kind: 'time'; time: string } & ({ days: number } | { date: string });
 /** Something that a device reports and that holds for some minutes. */
 export type StateTrigger = { kind: 'state'; minutes: number } & Reading;
-export type Trigger = TimeTrigger | StateTrigger;
-export type Condition = ({ kind: 'state' } & Reading) | { kind: 'hours'; from: string; to: string };
+export type Trigger = TimeTrigger | RestTrigger | StateTrigger;
+export type Condition = ({ kind: 'state' } & Reading) | { kind: 'hours'; from: string; to: string } | WorkdaysCondition;
 export type Step = DeviceRef & { set: Record<string, Value> };
 export type HomeRule = { name: string; enabled: boolean; when: Trigger; only: Condition[]; do: Step[] };
 
-export const limits = { rules: 100, conditions: 4, steps: 8, minutes: 120 } as const;
+export const limits = { rules: 100, conditions: 4, steps: 8, minutes: 120, sunset: { min: 30, max: 720 } } as const;
 
 type Kind =
   { kind: 'flag' } | { kind: 'number'; min: number; max: number } | { kind: 'choice'; values: readonly Value[] };
@@ -153,11 +164,25 @@ function reading(raw: Raw): Reading {
 }
 const readingKeys = ['kind', 'app', 'device', 'name', 'field', 'op', 'value'];
 
+function restDays({ of, whole, place }: Raw): RestDays {
+  if (of !== 'all' && of !== 'shabbat' && of !== 'holidays') return invalid();
+  // Only a holiday has days between its first and its last.
+  if (typeof whole !== 'boolean' || (whole && of === 'shabbat')) return invalid();
+  if (typeof place !== 'string' || !Object.hasOwn(places, place)) return invalid();
+  return { of, whole, place: place as Place };
+}
+const fromSunset = (minutes: unknown) => integer(minutes, limits.sunset.min, limits.sunset.max);
 function trigger(input: unknown): Trigger {
   const kind = (input as Raw | null)?.kind;
   if (kind === 'state') {
     const raw = object(input, [...readingKeys, 'minutes']);
     return { kind, minutes: integer(raw.minutes, 0, limits.minutes), ...reading(raw) };
+  }
+  if (kind === 'rest') {
+    const raw = object(input, ['kind', 'edge', 'minutes', 'of', 'whole', 'place']);
+    const { edge } = raw;
+    if (edge !== 'before' && edge !== 'after') return invalid();
+    return { kind, edge, minutes: fromSunset(raw.minutes), ...restDays(raw) };
   }
   if (kind !== 'time') return invalid();
   const raw = object(input, ['kind', 'time'], ['days', 'date']);
@@ -166,7 +191,12 @@ function trigger(input: unknown): Trigger {
   return 'date' in raw ? { kind, time, date: calendarDate(raw.date) } : { kind, time, days: integer(raw.days, 1, 127) };
 }
 function condition(input: unknown): Condition {
-  if ((input as Raw | null)?.kind === 'state') return { kind: 'state', ...reading(object(input, readingKeys)) };
+  const named = (input as Raw | null)?.kind;
+  if (named === 'state') return { kind: named, ...reading(object(input, readingKeys)) };
+  if (named === 'workdays') {
+    const raw = object(input, ['kind', 'before', 'after', 'of', 'whole', 'place']);
+    return { kind: named, before: fromSunset(raw.before), after: fromSunset(raw.after), ...restDays(raw) };
+  }
   const { kind, from, to } = object(input, ['kind', 'from', 'to']);
   return kind === 'hours' && from !== to ? { kind, from: clock(from), to: clock(to) } : invalid();
 }
@@ -235,11 +265,11 @@ export function moment(date: string, time: string): number | null {
 }
 export const inHours = ({ from, to }: { from: string; to: string }, time: string) =>
   from < to ? time >= from && time < to : time >= from || time < to;
-export const dateAfter = (date: string, days: number) =>
-  new Date(Date.parse(date + 'T00:00:00Z') + days * 86_400_000).toISOString().slice(0, 10);
+export const dateAfter = (date: string, days: number) => dateOf(dayOf(date) + days);
 
-/** The next moment of a rule that names an hour, from the given moment on. */
-export function nextTime(when: TimeTrigger, from: number): number | null {
+/** The next moment of a rule that the clock or the calendar decides, from the given moment on. */
+export function nextTime(when: TimeTrigger | RestTrigger, from: number): number | null {
+  if (when.kind === 'rest') return restMoments(when, from).next().value?.at ?? null;
   const today = civil(from).date;
   for (let ahead = 0; ahead <= 8; ahead++) {
     const date = 'date' in when ? when.date : dateAfter(today, ahead);

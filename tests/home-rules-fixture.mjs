@@ -109,7 +109,7 @@ export const rules = [
       name: 'מצלמות בלילה',
       enabled: true,
       when: { kind: 'time', time: '22:30', days: 127 },
-      only: [],
+      only: [{ kind: 'workdays', before: 120, after: 120, of: 'all', whole: true, place: 'jerusalem' }],
       do: night,
     },
   },
@@ -129,6 +129,15 @@ export const rules = [
         value: 27,
       },
       only: [{ kind: 'hours', from: '08:00', to: '22:00' }],
+    },
+  },
+  {
+    id: id('3'),
+    revision: 1,
+    value: {
+      ...{ name: 'מצלמות לשבת וחג', enabled: true, only: [] },
+      when: { kind: 'rest', edge: 'before', minutes: 120, of: 'all', whole: true, place: 'jerusalem' },
+      do: [step('camera', cameras[0], 'חצר', { humanTracking: false })],
     },
   },
 ];

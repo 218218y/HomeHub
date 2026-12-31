@@ -4,8 +4,19 @@ import { WeekdayPicker } from '../../shared/ui/react/WeekdayPicker.tsx';
 import { WholeNumberInput } from '../../shared/ui/react/WholeNumberInput.tsx';
 import { civil, limits, ruleApps, settable, type RuleApp } from '../../shared/contracts/home-rules.mts';
 import { ActionFields, Choice, ReadingFields, type Devices } from './rule-fields.tsx';
-import { endable, keeper, missing, ruleOf, scheduleOf, type Action, type Draft } from './rule-draft.ts';
-import { appIcons, appNames, refusal, suggestedTitle } from './rule-words.ts';
+import { places, restMoments, type Place, type RestDays, type RestMoment } from '../../shared/contracts/rest-days.mts';
+import { endable, keeper, missing, returning, ruleOf, scheduleOf, type Action, type Draft } from './rule-draft.ts';
+import {
+  appIcons,
+  appNames,
+  dateWords,
+  occasionWords,
+  placeNames,
+  refusal,
+  restNames,
+  spanWords,
+  suggestedTitle,
+} from './rule-words.ts';
 import { changeRule, changeSchedule } from './rules-client.ts';
 import type { Item } from './schedule-list.ts';
 
@@ -13,6 +24,7 @@ const uncertain = 'לא התקבל אישור לשמירה. בדקו ברשימ�
 const repeats = [
   ['days', 'ימים קבועים'],
   ['date', 'תאריך אחד'],
+  ['rest', 'שבתות וחגים'],
   ['state', 'לפי מכשיר'],
 ] as const;
 
@@ -31,13 +43,154 @@ export async function removeItem({ native, rule }: Item): Promise<string> {
   }
 }
 
-function When({ draft, devices, change }: { draft: Draft; devices: Devices; change: (part: Partial<Draft>) => void }) {
+const edges = [
+  ['before', 'לפני הכניסה'],
+  ['after', 'אחרי היציאה'],
+] as const;
+const spans = [30, 60, 90, 120, 150, 180, 240, 300, 360, 480, 600, 720];
+
+/** The next time, and the next holiday if it is not that one, so that whoever chooses sees what was chosen. */
+function comingMoments(rest: Draft['rest']): RestMoment[] {
+  const shown: RestMoment[] = [];
+  for (const coming of restMoments({ kind: 'rest', ...rest }, Date.now())) {
+    const holiday = coming.day !== 'shabbat';
+    if (shown.length < 2 || holiday) shown.push(coming);
+    if (shown.length > 2 || (shown.length > 1 && (rest.of === 'shabbat' || holiday))) return shown;
+  }
+  return shown;
+}
+function Span({
+  label,
+  from,
+  minutes,
+  change,
+}: {
+  label: string;
+  from: number;
+  minutes: number;
+  change: (minutes: number) => void;
+}) {
+  return (
+    <label>
+      {label}
+      <select value={minutes} onChange={event => change(Number(event.target.value))}>
+        {[...new Set([...spans.filter(span => span >= from), minutes])].map(span => (
+          <option key={span} value={span}>
+            {spanWords(span)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+function RestDaysFields({ days, change }: { days: RestDays; change: (days: RestDays) => void }) {
+  const { of, whole, place } = days;
+  return (
+    <>
+      <label>
+        באילו ימים
+        <select
+          value={of}
+          onChange={event => {
+            const next = event.target.value as RestDays['of'];
+            change({ of: next, whole: next !== 'shabbat' && (of === 'shabbat' || whole), place });
+          }}
+        >
+          <option value="all">שבתות וחגים</option>
+          <option value="shabbat">שבתות בלבד</option>
+          <option value="holidays">חגים בלבד</option>
+        </select>
+      </label>
+      {of !== 'shabbat' && (
+        <label>
+          חול המועד
+          <select
+            value={whole ? 'whole' : 'apart'}
+            onChange={event => change({ of, whole: event.target.value === 'whole', place })}
+          >
+            <option value="whole">חלק מהחג</option>
+            <option value="apart">כימי חול</option>
+          </select>
+        </label>
+      )}
+      <label>
+        שקיעה לפי
+        <select value={place} onChange={event => change({ of, whole, place: event.target.value as Place })}>
+          {(Object.keys(places) as Place[]).map(place => (
+            <option key={place} value={place}>
+              {placeNames[place]}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+}
+function RestFields({ rest, change }: { rest: Draft['rest']; change: (rest: Draft['rest']) => void }) {
+  const { edge, minutes } = rest;
+  const before = edge === 'before';
+  return (
+    <>
+      <Choice
+        label="כניסה או יציאה"
+        value={edge}
+        options={edges}
+        choose={edge => change({ ...rest, edge, minutes: edge === 'after' ? Math.max(minutes, 60) : minutes })}
+      />
+      <div className="plan-fields">
+        <Span
+          label={before ? 'כמה לפני השקיעה' : 'כמה אחרי השקיעה'}
+          from={before ? 30 : 60}
+          minutes={minutes}
+          change={minutes => change({ ...rest, minutes })}
+        />
+        <RestDaysFields days={rest} change={days => change({ ...rest, ...days })} />
+      </div>
+      <div className="plan-next">
+        <strong>המועדים הקרובים</strong>
+        <ul>
+          {comingMoments(rest).map(({ at, day }) => {
+            const { date, time } = civil(at);
+            return (
+              <li key={at}>
+                <bdi>{time}</bdi> {dateWords(date)} · {occasionWords(edge, day)}
+              </li>
+            );
+          })}
+        </ul>
+        <small>ימי שבת וחג סמוכים נחשבים רצף אחד, ולא מתבצע דבר ביניהם.</small>
+      </div>
+    </>
+  );
+}
+
+/** Chosen days are kept on Shabbat and holidays too, unless the person asked otherwise. */
+function daysNote({ days, only }: Draft, rules: boolean): string {
+  const left = only.find(part => part.kind === 'workdays');
+  if (left) return `לא יפעל ב${restNames[left.of]}, לפי התנאי שבחרתם.`;
+  const included = days & 64 ? 'כולל שבתות וחגים.' : 'כולל חגים שחלים בימים האלה.';
+  return included + (rules ? ' כדי לדלג עליהם אפשר להוסיף למטה את התנאי ״לא בשבת ובחג״.' : '');
+}
+
+function When({
+  draft,
+  devices,
+  rules,
+  change,
+}: {
+  draft: Draft;
+  devices: Devices;
+  rules: boolean;
+  change: (part: Partial<Draft>) => void;
+}) {
   const { repeat, state } = draft;
   return (
     <section aria-labelledby="plan-when">
       <h3 id="plan-when">מתי</h3>
       <Choice label="סוג המועד" value={repeat} options={repeats} choose={repeat => change({ repeat })} />
-      {repeat === 'state' ? (
+      {repeat === 'rest' ? (
+        <RestFields rest={draft.rest} change={rest => change({ rest })} />
+      ) : repeat === 'state' ? (
         <>
           <ReadingFields
             reading={state}
@@ -92,6 +245,7 @@ function When({ draft, devices, change }: { draft: Draft; devices: Devices; chan
               <button type="button" onClick={() => change({ days: draft.days === 127 ? 0 : 127 })}>
                 {draft.days === 127 ? 'נקה' : 'כל יום'}
               </button>
+              {draft.days > 0 && <small>{daysNote(draft, rules)}</small>}
             </div>
           )}
         </>
@@ -130,6 +284,22 @@ function Only({ draft, devices, change }: { draft: Draft; devices: Devices; chan
                 />
               </label>
             </div>
+          ) : part.kind === 'workdays' ? (
+            <div className="plan-fields">
+              <Span
+                label="כמה לפני השקיעה"
+                from={30}
+                minutes={part.before}
+                change={before => replace(index, { ...part, before })}
+              />
+              <Span
+                label="עד כמה אחרי השקיעה"
+                from={60}
+                minutes={part.after}
+                change={after => replace(index, { ...part, after })}
+              />
+              <RestDaysFields days={part} change={days => replace(index, { ...part, ...days })} />
+            </div>
           ) : (
             <ReadingFields
               reading={part}
@@ -155,6 +325,18 @@ function Only({ draft, devices, change }: { draft: Draft; devices: Devices; chan
             <Icon name="plus" />
             שעות ביממה
           </button>
+          {draft.repeat !== 'rest' && !only.some(({ kind }) => kind === 'workdays') && (
+            <button
+              type="button"
+              onClick={() => {
+                const { of, whole, place } = draft.rest;
+                change({ only: [...only, { kind: 'workdays', before: 120, after: 120, of, whole, place }] });
+              }}
+            >
+              <Icon name="plus" />
+              לא בשבת ובחג
+            </button>
+          )}
         </div>
       )}
     </section>
@@ -230,6 +412,7 @@ export function RuleEditor({
   devices,
   apps,
   rules,
+  prepared = false,
   close,
 }: {
   initial: Draft;
@@ -237,10 +420,13 @@ export function RuleEditor({
   devices: Devices;
   apps: readonly RuleApp[];
   rules: boolean;
-  close: (saved: boolean) => void;
+  /** Whether this is the other edge of what was saved just now. */
+  prepared?: boolean;
+  close: (saved: boolean, next?: Draft) => void;
 }) {
   const [draft, setDraft] = useState(initial);
   const [message, setMessage] = useState('');
+  const [both, setBoth] = useState(!item && !prepared);
   const [busy, setBusy] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const requestKey = useRequestKey();
@@ -251,6 +437,12 @@ export function RuleEditor({
     devices.map(id => ({ app, name: name(app, id), set })),
   );
 
+  const other = restNames[draft.rest.of];
+  const heading = item
+    ? 'עריכת תזמון'
+    : prepared
+      ? `ומה ב${draft.rest.edge === 'after' ? 'מוצאי' : 'ערב'} ${other}?`
+      : 'תזמון חדש';
   const change = (part: Partial<Draft>) => {
     setMessage('');
     setDraft(old => ({ ...old, ...part }));
@@ -297,13 +489,13 @@ export function RuleEditor({
         return setMessage('התזמון החדש נשמר, אבל הקודם לא הוסר. מחקו אותו מהרשימה.');
       }
     }
-    close(true);
+    close(true, both && draft.repeat === 'rest' ? returning(draft) : undefined);
   }
   return (
     <dialog
       ref={dialog}
       className="plan-editor"
-      aria-label={item ? 'עריכת תזמון' : 'תזמון חדש'}
+      aria-label={heading}
       onCancel={event => {
         event.preventDefault();
         if (!busy) close(false);
@@ -318,15 +510,28 @@ export function RuleEditor({
         }}
       >
         <header>
-          <h2>{item ? 'עריכת תזמון' : 'תזמון חדש'}</h2>
+          <h2>{heading}</h2>
           <button type="button" className="icon-button" aria-label="סגירה" disabled={busy} onClick={() => close(false)}>
             <Icon name="close" />
           </button>
         </header>
         <div className="plan-form" inert={busy}>
-          <When draft={draft} devices={devices} change={change} />
+          {prepared && (
+            <p className="plan-prepared">
+              התזמון הראשון נשמר. הכנו את ההחזרה לאותם מכשירים: בדקו, שנו לפי הצורך ושמרו. אם אין בה צורך, אפשר לסגור.
+            </p>
+          )}
+          <When draft={draft} devices={devices} rules={rules} change={change} />
           <Perform draft={draft} devices={devices} apps={apps} change={change} />
           {rules && <Only draft={draft} devices={devices} change={change} />}
+          {!item && !prepared && draft.repeat === 'rest' && (
+            <label className="plan-check">
+              <input type="checkbox" checked={both} onChange={event => setBoth(event.target.checked)} />
+              <span>
+                אחרי השמירה להכין גם את ההחזרה ב{draft.rest.edge === 'before' ? 'מוצאי' : 'ערב'} {other}
+              </span>
+            </label>
+          )}
           <label className="plan-name">
             שם
             <input

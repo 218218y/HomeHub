@@ -69,10 +69,43 @@ test('The schedules of the home are read, written and removed from one screen', 
     assert.deepEqual(body.value.do[0].set, { humanTracking: false });
   });
 
+  await t.test('what is told before Shabbat and holidays is prepared for the time after them too', async t => {
+    const { editor, save, card, written } = await open(t, {}, '#schedules?camera=' + cameras[0]);
+    await editor.getByLabel('מעקב אחר אנשים').selectOption({ index: 2 });
+    await editor.getByRole('button', { name: 'שבתות וחגים' }).click();
+    await editor.getByLabel('כמה לפני השקיעה').selectOption('180');
+    await editor.getByLabel('שקיעה לפי').selectOption('haifa');
+    assert.equal((await editor.locator('.plan-next li').count()) >= 2, true);
+    await editor.getByLabel('שם').fill('כניסה לשבת');
+    await save();
+    const back = editor.filter({ has: editor.page().getByRole('heading', { name: 'ומה במוצאי שבת וחג?' }) });
+    await back.waitFor();
+    await editor.getByLabel('כמה אחרי השקיעה').selectOption('240');
+    await editor.getByLabel('שם').fill('אחרי שבת');
+    await save();
+    await editor.waitFor({ state: 'detached' });
+    await card('אחרי שבת').waitFor();
+    const rest = { kind: 'rest', of: 'all', whole: true, place: 'haifa' };
+    assert.deepEqual(
+      written.map(({ body }) => [body.value.when, body.value.do[0].set]),
+      [
+        [{ ...rest, edge: 'before', minutes: 180 }, { humanTracking: false }],
+        [{ ...rest, edge: 'after', minutes: 240 }, { humanTracking: true }],
+      ],
+    );
+    // An edit of one of them is that one alone.
+    await card('אחרי שבת').getByRole('button', { name: 'עריכה' }).click();
+    assert.equal(await editor.getByRole('checkbox').count(), 0);
+  });
+
   await t.test('a schedule that gets a condition moves out of its application and does not run twice', async t => {
     const { editor, save, card, written } = await open(t);
     await card('תאורת ערב').getByRole('button', { name: 'עריכה' }).click();
     await editor.getByRole('button', { name: 'שעות ביממה' }).click();
+    await editor.getByText('כולל שבתות וחגים.').waitFor();
+    await editor.getByRole('button', { name: 'לא בשבת ובחג' }).click();
+    await editor.getByText('לא יפעל בשבת וחג, לפי התנאי שבחרתם.').waitFor();
+    await editor.getByLabel('עד כמה אחרי השקיעה').selectOption('180');
     await save();
     await editor.waitFor({ state: 'detached' });
     await card('תאורת ערב').waitFor();
@@ -81,6 +114,13 @@ test('The schedules of the home are read, written and removed from one screen', 
       ['תאורת ערב', 'delete'],
     );
     assert.equal(await card('תאורת ערב').count(), 1);
+    assert.deepEqual(
+      written[0].body.value.only.map(({ kind, after }) => [kind, after]),
+      [
+        ['hours', undefined],
+        ['workdays', 180],
+      ],
+    );
   });
 
   await t.test('a rule is stopped, carried out now and removed, each after what it needs', async t => {
