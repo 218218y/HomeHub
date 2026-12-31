@@ -655,9 +655,25 @@ html[data-home-shortcut][data-presentation]:not(:has(:fullscreen)) { scrollbar-g
 .fast-video-player video { width: 100%; max-height: 52dvh; border-radius: var(--radius-lg); background: #000; }
 @media (max-width: 520px) { .fast-video-moments { grid-template-columns: minmax(0, 1fr); } }
 
-/* The saved angles: a button beside the arrows, and a window with a picture of each angle. */
-.angles-button { position: absolute; right: calc(100% + 5px); bottom: 0; }
+/* The saved angles: a button in the very corner of the picture, and a window with a picture of each angle. */
+.angles-corner { position: absolute; z-index: 4; right: 0; bottom: 0; cursor: default; }
+.camera-card:not(.viewer-fullscreen) .tile-screen:has(.angles-corner):not(:has(.tile-recovery button:not([hidden]))) .ptz-controls {
+  right: calc(var(--tile-inset) + 2.4cqw); bottom: calc(var(--tile-inset) + 2.4cqw);
+}
+.viewer-fullscreen .angles-corner { bottom: max(0px, calc(var(--viewer-controls-offset) - var(--viewer-handle))); }
+.angles-button {
+  display: grid; place-items: center; width: var(--corner); height: var(--corner); min-height: 0;
+  --corner: clamp(28px, 10.5cqw, 48px); padding: calc(var(--corner) * .2) 0 0 calc(var(--corner) * .2);
+  border: solid #e8f2ff36; border-width: 1px 0 0 1px; border-radius: 100% 0 0;
+  color: #fff; background: var(--tile-surface); transition: background-color .16s ease, border-color .16s ease;
+}
+.angles-button svg { width: calc(var(--corner) * .56); height: calc(var(--corner) * .56); }
+.angles-button:hover:not(:disabled) { border-color: #ffffffaa; background: #475767; }
 .angles-button[aria-expanded="true"] { border-color: #a2e6f9; background: #263e4c; }
+.angles-button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.angles-button:disabled { opacity: .52; }
+.tile-screen:has(.tile-recovery button:not([hidden])) .angles-corner { display: none; }
+@media (pointer: coarse) { .angles-button { --corner: clamp(36px, 12cqw, 52px); } }
 .angles-window:popover-open {
   position: fixed; inset: auto; margin: 0; box-sizing: border-box; direction: rtl;
   display: grid; gap: 10px; width: min(340px, calc(100vw - 16px)); max-height: min(560px, calc(100dvh - 16px)); overflow-y: auto;
@@ -665,6 +681,10 @@ html[data-home-shortcut][data-presentation]:not(:has(:fullscreen)) { scrollbar-g
   background: #14212bf5; color: #f0f7fb; box-shadow: 0 14px 40px #000a; cursor: default; user-select: none;
   animation: angles-in .16s ease-out;
 }
+/* Over a picture that fills the window: small, and one can see through it. */
+.angles-window[data-over]:popover-open { width: 178px; max-height: min(46dvh, 420px); gap: 6px; padding: 8px; background: #14212bcc; }
+.angles-window[data-over] ul { grid-template-columns: minmax(0, 1fr); }
+.angles-window[data-over] .angle-target { min-height: 56px; aspect-ratio: auto; }
 @keyframes angles-in { from { opacity: 0; transform: translateY(6px); } }
 .angles-window header { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .angles-window header strong { flex: 1; font-size: var(--text-md); font-weight: var(--weight-strong); }

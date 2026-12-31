@@ -116,9 +116,15 @@ therefore moves in steps and reads the angle until it is reached.
 | mxiang.camera.c301     | 4 / 7.8               | Xiaomi, property 10.1 |
 | mxiang.camera.c500os   | 1.8 / 11              | Xiaomi, property 10.1 |
 
-A second step extends the first only when the motor rested for about a second before it;
-otherwise it is ignored. `camera_angle.go` waits for that before a longer movement. An
-angle is reached to within about one tick, a fifth of a step.
+The angle is also reported while the motor turns, between repeats of the angle at which the
+movement began. (C301 gives its elevation on another scale then.) Steps keep the motor
+going, and the reports tell when the last one is due, so that each motor makes one
+movement. Operation 0, tried as a stop, does nothing.
+
+What is left within half a step stays: reaching it would take a way back, which is seen as
+a jump. When the other motor has a long way, a part shorter than a step comes first and is
+cut off by the start of the long one. After a change of direction some models carry out a
+second step only about a second after the first, so a short movement waits for that.
 
 ### Recording and monitoring report
 

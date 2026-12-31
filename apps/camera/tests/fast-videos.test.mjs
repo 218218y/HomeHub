@@ -197,7 +197,10 @@ test('an ordered video is made, opened only for its own camera, and removed with
   assert.equal((await readFile(path)).length, bytes);
   await assert.rejects(videos.open('door', video.id), { message: 'fastVideoMissing' });
   await assert.rejects(videos.remove('door', video.id), { message: 'fastVideoMissing' });
-  assert.deepEqual((await readdir(directory)).sort(), [video.id + '.mp4', 'list.json'].sort());
+  // The pictures that it was made of are removed only after it was said to be ready.
+  const files = async () => (await readdir(directory)).sort();
+  for (let i = 0; i < 400 && (await files()).length > 2; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.deepEqual(await files(), [video.id + '.mp4', 'list.json'].sort());
   await videos.remove('yard', video.id);
   assert.deepEqual(await readdir(directory), ['list.json']);
 });

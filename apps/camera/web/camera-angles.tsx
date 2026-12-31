@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import { angleLimit, nameLimit, near, type Angle, type SavedAngle } from '../angle-rules.mts';
-import { usePopoverMenu } from './popover-menu.tsx';
+import { margin, usePopoverMenu } from './popover-menu.tsx';
 
 export type { Angle, SavedAngle };
 export type AnglesView = {
@@ -27,10 +27,26 @@ export type AngleActions = {
   picture: (angle: SavedAngle) => string;
 };
 
-/** Above the button, and below it when there is no room. */
-function besideAngles(button: DOMRect, menu: { width: number; height: number }) {
-  const above = button.top - menu.height - 8;
-  return { left: button.right - menu.width, top: above >= 8 ? above : button.bottom + 8 };
+/** The least height that is worth a window. A lower one covers the picture instead. */
+const leastHeight = 180;
+/**
+ * Outside the picture that the angles belong to, so that the movement is seen: under it, at its sides or above it.
+ * A picture that fills the window leaves no such place, and there the window is a small one beside the arrows.
+ */
+function besideAngles(button: DOMRect, menu: { width: number; height: number }, picture: DOMRect) {
+  const gap = margin / 2;
+  const below = innerHeight - margin - picture.bottom - gap,
+    above = picture.top - gap - margin;
+  const left = picture.right - menu.width;
+  const under = { left, top: picture.bottom + gap };
+  if (menu.height <= below) return under;
+  const side = { top: picture.bottom - menu.height };
+  if (picture.left - gap - margin >= menu.width) return { ...side, left: picture.left - gap - menu.width };
+  if (innerWidth - margin - picture.right - gap >= menu.width) return { ...side, left: picture.right + gap };
+  if (menu.height <= above) return { left, top: picture.top - gap - menu.height };
+  if (below >= Math.max(above, leastHeight)) return { ...under, maxHeight: below };
+  if (above >= leastHeight) return { left, top: margin, maxHeight: above };
+  return { left: button.right - menu.width, top: button.top - menu.height - gap, over: true };
 }
 
 /** The saved angle that the camera stands at. */
@@ -71,11 +87,11 @@ export function CameraAngles({
     }
   }, [expanded, open]);
   return (
-    <>
+    <div className="angles-corner tile-controls" data-no-reorder="">
       <button
         ref={trigger}
         type="button"
-        className="tile-button angles-button"
+        className="angles-button"
         data-action="angles"
         title="זוויות שמורות"
         aria-label={`זוויות שמורות – ${camera}`}
@@ -159,7 +175,7 @@ export function CameraAngles({
           {status || (going && 'עובר לזווית…') || (busy && 'שומר…')}
         </p>
       </div>
-    </>
+    </div>
   );
 }
 

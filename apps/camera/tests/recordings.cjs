@@ -2101,7 +2101,6 @@ async function exerciseAngles(page, tile, { id, mount }) {
     return route.fulfill({ json: { angles } });
   });
   const open = tile.locator('[data-action=angles]');
-  const pad = await tile.locator('.ptz-arrows').boundingBox();
   await clickTransient(page, open);
   const popup = page.locator('.angles-window:popover-open');
   const target = name => popup.getByRole('button', { name, exact: true });
@@ -2111,8 +2110,46 @@ async function exerciseAngles(page, tile, { id, mount }) {
       name,
     );
   await pressed('שער');
-  const button = await open.boundingBox();
-  assert.ok(button.x + button.width <= pad.x && button.y + button.height <= pad.y + pad.height + 1);
+  // The button is the corner of the picture itself, clear of the arrows, and the window never covers its picture.
+  const outside = () =>
+    page.waitForFunction(() => {
+      const [popup, screen] = ['.angles-window:popover-open', '.tile-screen'].map(name =>
+        document.querySelector(name).getBoundingClientRect(),
+      );
+      return (
+        (popup.top >= screen.bottom ||
+          popup.bottom <= screen.top ||
+          popup.left >= screen.right ||
+          popup.right <= screen.left) &&
+        popup.top >= 0 &&
+        popup.left >= 0 &&
+        popup.right <= innerWidth &&
+        popup.bottom <= innerHeight
+      );
+    });
+  await outside();
+  const corner = await open.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    const screen = node.closest('.tile-screen').getBoundingClientRect();
+    const pad = node.closest('.tile-screen').querySelector('.ptz-arrows').getBoundingClientRect();
+    const across = Math.hypot(pad.x + pad.width / 2 - box.right, pad.y + pad.height / 2 - box.bottom);
+    return {
+      right: Math.abs(screen.right - box.right),
+      bottom: Math.abs(screen.bottom - box.bottom),
+      clear: across - pad.width / 2 - box.width,
+    };
+  });
+  assert.ok(corner.right <= 1 && corner.bottom <= 1 && corner.clear >= 0, JSON.stringify(corner));
+  const size = page.viewportSize();
+  for (const viewport of [
+    { width: 390, height: 780 },
+    { width: 1000, height: 430 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await outside();
+  }
+  await page.setViewportSize(size);
+  await outside();
   assert.equal(
     await target('שער').locator('img').getAttribute('src'),
     mount + '/api/devices/' + id + '/angles/' + gate.id + '?7',

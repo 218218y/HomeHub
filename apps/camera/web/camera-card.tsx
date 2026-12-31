@@ -213,14 +213,15 @@ function CameraCard(view: CardProps) {
         <TalkStatus view={view.talk} />
         <PlaybackButtons view={view} />
         {view.movement && (
-          <MovementPad {...view.movement} press={actions.press} release={actions.release}>
+          <>
+            <MovementPad {...view.movement} press={actions.press} release={actions.release} />
             <CameraAngles
               view={view.angles}
               camera={view.name}
               disabled={view.movement.disabled}
               actions={actions.angles}
             />
-          </MovementPad>
+          </>
         )}
       </div>
     </article>,
