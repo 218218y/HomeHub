@@ -181,8 +181,7 @@ pub(crate) async fn run_worker(
     app.update(epoch, |live| {
         live.robot = Some(robot.clone());
         live.snapshot["device"] = device(id, &robot.cloud_link().device);
-        live.snapshot["exclusionBusy"] =
-            json!(crate::exclusion_run::controls_locked(&app.data_dir, id));
+        crate::exclusion_run::project_local_access(&app.data_dir, id, &mut live.snapshot);
         crate::exclusion_run::project_authority(&app.data_dir, id, &mut live.snapshot);
         if live.snapshot["connection"] == "connecting" {
             live.snapshot["connection"] = json!("stale");
@@ -370,8 +369,7 @@ impl Worker<'_> {
         } = self;
         app.update(*epoch, |live| {
             update_freshness(live);
-            live.snapshot["exclusionBusy"] =
-                json!(crate::exclusion_run::controls_locked(&app.data_dir, *id));
+            crate::exclusion_run::project_local_access(&app.data_dir, *id, &mut live.snapshot);
             crate::exclusion_run::project_authority(&app.data_dir, *id, &mut live.snapshot);
         });
         crate::exclusion_run::recover_if_needed(app, *id, *epoch, robot);

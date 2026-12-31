@@ -87,6 +87,14 @@ begin
     perform test.check(not (v ? 'mapHold'),'legacy readers retain their wire format');
     perform test.check(public.homehub_dreame_control_intent(h,1,device,hold,gen_random_uuid(),'enqueue','resume')='"denied"'::jsonb,
         'a map hold cannot resume motion');
+    perform test.check(public.homehub_dreame_admit_manual(h,1,device,gen_random_uuid(),'editMap')->>'reason'='mapHoldConflict',
+        'general map changes remain locked');
+    shortcut_request := gen_random_uuid();
+    v := public.homehub_dreame_admit_manual(h,1,device,shortcut_request,'editFurniture');
+    perform test.check(v->'hold'->>'run'=hold::text and v->'hold'->'recovery'=envelope,'furniture requires held map proof');
+    perform test.check(public.homehub_dreame_admit_manual(h,1,device,gen_random_uuid(),'start')->>'reason'='admissionBusy',
+        'motion cannot overlap furniture changes');
+    perform test.check(public.homehub_dreame_finish_manual_control(h,1,device,shortcut_request),'release furniture permit');
     shortcut_request := gen_random_uuid();
     v := public.homehub_dreame_admit_manual(h,1,device,shortcut_request,'startNativeShortcut');
     perform test.check(v->>'request'=shortcut_request::text and v->'hold'->>'run'=hold::text and v->'hold'->'recovery'=envelope,
@@ -163,6 +171,8 @@ begin
     v := public.homehub_dreame_history_run_v2(h,1,device,hold,'confirm_hold',2,3,
         null,null,null,attempt,null,successor_engine::text,null);
     perform test.check(v->>'mapHeld'='true','new shortcut hold is confirmed');
+    perform test.check(public.homehub_dreame_admit_manual(h,1,device,gen_random_uuid(),'editFurniture')->>'reason'='mapHoldConflict',
+        'shortcut hold excludes furniture edits');
     perform test.actor(original_user::text);
     perform test.check(public.homehub_dreame_admit_manual(h,1,device,shortcut_request,'startNativeShortcut')->>'reason'='mapHoldConflict',
         'a different controller cannot inherit start consent');

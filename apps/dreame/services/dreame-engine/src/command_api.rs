@@ -114,7 +114,8 @@ async fn issue_for_device(app: App, input: CommandRequest) -> Result<Json<Receip
     if let Some(run) = input.expected_hold
         && (!armed
             || input.interrupt
-            || !matches!(input.command, commands::Request::Stop)
+            || (!matches!(input.command, commands::Request::Stop)
+                && !input.command.edits_furniture())
             || app.live.read().intact().snapshot["sharedRun"]["id"].as_str()
                 != Some(run.to_string().as_str()))
     {
@@ -215,6 +216,8 @@ async fn request_turn(app: &App, input: &CommandRequest, epoch: u64) -> Result<T
     ));
     let command = if input.interrupt {
         "interrupt"
+    } else if input.command.edits_furniture() {
+        "editFurniture"
     } else {
         input.command.kind()
     };
@@ -279,9 +282,19 @@ async fn run(
     let permit = permit.as_deref();
     let (device, request) = (input.device_id, input.id);
     let hold = permit.and_then(|permit| permit.hold.as_ref());
-    if let Some(run) = input.expected_hold
-        && !hold.is_some_and(|hold| hold.targets_guarded_shortcut(run))
-    {
+    // A draft opened before a hold changed must never inherit the new map authority.
+    let changed = if input.command.edits_furniture() {
+        match (input.expected_hold, hold) {
+            (None, None) => false,
+            (Some(run), Some(held)) => !held.targets_manual_hold(run),
+            _ => true,
+        }
+    } else {
+        input
+            .expected_hold
+            .is_some_and(|run| !hold.is_some_and(|held| held.targets_guarded_shortcut(run)))
+    };
+    if changed {
         if let Some(permit) = permit {
             app.manual_control.finish(device, request, permit);
         }

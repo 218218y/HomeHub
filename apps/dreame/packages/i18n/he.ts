@@ -657,6 +657,7 @@ export const he = {
   mapImpassableThresholds: 'ספים ללא מעבר',
   mapRamps: 'רמפות',
   furniture: 'עריכת רהיטים',
+  heldFurnitureHint: 'האזור הזמני נשאר פעיל. לעריכת חדרים, קירות ואזורים, הסירו תחילה את האזור הזמני.',
   furnitureHint: 'בחירה, הוספה ושינוי של רהיטים במפה השמורה',
   singleBedItem: 'מיטת יחיד',
   doubleBedItem: 'מיטה זוגית',

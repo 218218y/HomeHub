@@ -555,6 +555,7 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
   activeMapSource: maybeNull(choice('liveFrame', 'savedCatalogue')),
   liveDock: maybeNull(shape({ id: nonempty, revision: nonempty, pose: nullable(pose), observedAt: timestamp })),
   exclusionBusy: optional(boolean),
+  localMapHeld: optional(boolean),
   exclusionCanPause: optional(boolean),
   independentNativePassGuard: optional(boolean),
   coordinationArmed: optional(boolean),

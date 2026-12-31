@@ -149,6 +149,16 @@ pub enum Request {
 }
 
 impl Request {
+    pub(crate) fn edits_furniture(&self) -> bool {
+        matches!(
+            self,
+            Self::EditMap {
+                edit: maps::MapEdit::Furniture { .. },
+                ..
+            }
+        )
+    }
+
     pub(crate) fn can_initiate_motion(&self) -> bool {
         matches!(
             self,

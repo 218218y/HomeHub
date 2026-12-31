@@ -470,6 +470,7 @@ export type Snapshot = {
   station: StationAction[];
   stationAfterCancel?: StationAction[];
   exclusionBusy?: boolean;
+  localMapHeld?: boolean;
   exclusionCanPause?: boolean;
   independentNativePassGuard?: boolean;
   coordinationArmed?: boolean;

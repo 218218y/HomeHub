@@ -105,6 +105,22 @@ test('drying is given up only for a start that would then be possible', () => {
   assert.equal(decide(drying, { flight: { pending: true } }).plan.yieldStart, false);
 });
 
+test('only manual temporary zones offer furniture editing while the map is held', () => {
+  const hold = { ...run, state: 'review', mapHold: 'held', nativeHoldControl: true, mapHeld: true };
+  const snapshot = { ...coordinated, exclusionBusy: true, sharedRun: hold };
+  assert.equal(decide(snapshot).robot.furnitureOnly, true);
+  assert.equal(decide({ ...docked, localMapHeld: true }).robot.furnitureOnly, true);
+  assert.equal(decide({ ...snapshot, coordinationUnknown: true }).robot.furnitureOnly, false);
+  for (const change of [
+    { forShortcut: true },
+    { mapHold: 'removing' },
+    { mapHold: 'applying' },
+    { mapHold: 'review' },
+  ]) {
+    assert.equal(decide({ ...snapshot, sharedRun: { ...hold, ...change } }).robot.furnitureOnly, false);
+  }
+});
+
 test('a shared run holds the robot; only its own pause and stop stay open', () => {
   const held = decide({ ...coordinated, phase: 'cleaning', sharedRun: { ...run, durableControl: true } });
   assert.equal(held.robot.exclusionBusy, true);

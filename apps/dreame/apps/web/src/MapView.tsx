@@ -76,6 +76,8 @@ type Props = {
   refresh?: { run: () => void; busy: boolean };
   csrf?: string;
   canEdit: boolean;
+  furnitureOnly?: boolean;
+  editHold?: string;
   canSave: boolean;
   saveEdit: (edit: MapEdit) => Promise<Receipt | undefined>;
   t: (key: TextKey) => string;
@@ -101,7 +103,14 @@ function useMapScene(props: Props) {
   const mapKey = `${props.deviceId}.${props.mapId}`;
   const { stage, size: measuredSize } = useStageSize();
   const size = measuredSize ?? unmeasuredSize;
-  const editor = useMapEditor({ map, mapKey, demo, canSave: props.canSave, saveEdit: props.saveEdit, t });
+  const editor = useMapEditor({
+    map,
+    mapKey: JSON.stringify([mapKey, props.canEdit, props.furnitureOnly, props.editHold]),
+    demo,
+    canSave: props.canSave,
+    saveEdit: props.saveEdit,
+    t,
+  });
   const editing = editor.tool !== undefined;
 
   // Choosing needs a current map of a robot that is not cleaning.
@@ -260,7 +269,16 @@ export function MapView(props: Props) {
           {t('mapProgressStale')}
         </p>
       )}
-      {editing && map && <MapEditor editor={editor} map={map} demo={demo} canSave={props.canSave} t={t} />}
+      {editing && map && (
+        <MapEditor
+          furnitureOnly={props.furnitureOnly}
+          editor={editor}
+          map={map}
+          demo={demo}
+          canSave={props.canSave}
+          t={t}
+        />
+      )}
       <div
         ref={scene.stage}
         className={`map-stage ${scene.drawing ? 'drawing' : ''}`}
@@ -319,7 +337,7 @@ export function MapView(props: Props) {
           mapId={props.mapId}
           setMapId={props.setMapId}
           driveAction={props.driveAction}
-          edit={props.canEdit ? () => editor.selectTool('renameRoom') : undefined}
+          edit={props.canEdit ? () => editor.selectTool(props.furnitureOnly ? 'furniture' : 'renameRoom') : undefined}
           t={t}
         >
           {map && <CoverageLegend coverage={cleaned} t={t} />}

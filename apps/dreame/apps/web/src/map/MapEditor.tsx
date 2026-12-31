@@ -12,11 +12,12 @@ type Props = {
   map: MapData;
   demo: boolean;
   canSave: boolean;
+  furnitureOnly?: boolean;
   t: (key: TextKey) => string;
 };
 
 /** The tools above the map while it is edited. */
-export function MapEditor({ editor, map, demo, canSave, t }: Props) {
+export function MapEditor({ editor, map, demo, canSave, furnitureOnly, t }: Props) {
   const tools = [
     'renameRoom',
     ...(editor.furniture.revision ? (['furniture'] as const) : []),
@@ -31,20 +32,22 @@ export function MapEditor({ editor, map, demo, canSave, t }: Props) {
     <div className="map-editor">
       <div className="map-editor-top">
         <div className="segments" role="group" aria-label={t('editTools')}>
-          {tools.map(kind => (
-            <Hint key={kind} text={t(`${kind}Hint`)}>
-              {described => (
-                <button
-                  type="button"
-                  {...described}
-                  aria-pressed={editor.tool === kind}
-                  onClick={() => editor.selectTool(kind)}
-                >
-                  {t(kind)}
-                </button>
-              )}
-            </Hint>
-          ))}
+          {tools
+            .filter(kind => !furnitureOnly || kind === 'furniture')
+            .map(kind => (
+              <Hint key={kind} text={t(`${kind}Hint`)}>
+                {described => (
+                  <button
+                    type="button"
+                    {...described}
+                    aria-pressed={editor.tool === kind}
+                    onClick={() => editor.selectTool(kind)}
+                  >
+                    {t(kind)}
+                  </button>
+                )}
+              </Hint>
+            ))}
         </div>
         <button type="button" className="text-button" onClick={() => editor.selectTool()}>
           {t('cancelEdit')}
@@ -61,6 +64,7 @@ export function MapEditor({ editor, map, demo, canSave, t }: Props) {
           {t('saveEdit')}
         </button>
       </div>
+      {furnitureOnly && <p className="info-copy">{t('heldFurnitureHint')}</p>}
       {!canSave && <p className="info-copy">{t('editWhenIdle')}</p>}
     </div>
   );

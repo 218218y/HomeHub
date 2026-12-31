@@ -129,13 +129,16 @@ export function useDashboard({ lang, t, openPage }: Input) {
   async function saveMapEdit(edit: MapEdit): Promise<Receipt | undefined> {
     const { map, id: mapId, revision } = maps;
     if (!map || !maps.usable || !robot.inactive || !access.canControl) return;
-    if (robot.exclusionBusy || robot.mapHold || flights.pending) return;
+    if (robot.exclusionBusy || flights.pending || robot.scopeLocked || robot.betweenStages) return;
+    if (robot.mapHold || robot.furnitureOnly) {
+      if (!robot.furnitureOnly || edit.kind !== 'furniture') return;
+    }
     if (demo) {
       demoHome.editMap(mapId, map, edit);
       robotView.setNotice('editSaved');
       return { id: crypto.randomUUID(), status: 'verified' };
     }
-    return command({ kind: 'editMap', mapId, revision, edit });
+    return command({ kind: 'editMap', mapId, revision, edit }, false, undefined, robot.sharedRun?.id);
   }
   async function acknowledgeNotice(id: string) {
     if (!deviceId || !csrf || access.readOnlyAccount) return;

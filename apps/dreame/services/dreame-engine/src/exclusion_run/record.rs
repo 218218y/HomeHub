@@ -204,7 +204,7 @@ pub(super) fn publish_lock(app: &Bridge, device: Uuid) {
     let epoch = app.live.read().intact().epoch;
     app.update(epoch, |live| {
         if live.selected_device() == Some(device) {
-            live.snapshot["exclusionBusy"] = json!(controls_locked(&app.data_dir, device));
+            crate::exclusion_run::project_local_access(&app.data_dir, device, &mut live.snapshot);
         }
     });
 }

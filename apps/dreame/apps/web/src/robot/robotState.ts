@@ -59,6 +59,7 @@ function sharedRunState(snapshot: Snapshot, demo: boolean, clock: number) {
     mapHold,
     coordinationFresh,
     heldNative,
+    furnitureOnly: !demo && (sharedRun ? heldNative && !sharedRun.forShortcut : snapshot.localMapHeld === true),
     heldNativeStop: sharedRun?.nativeHoldControl === true && sharedRun.mapHeld === true,
     exclusionBusy,
     durableControl,

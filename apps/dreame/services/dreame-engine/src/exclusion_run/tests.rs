@@ -1095,6 +1095,20 @@ fn coordinated_override_serialization_preserves_legacy_request_proof() {
 #[test]
 fn manual_hold_allows_normal_cleaning_but_preserves_map_ownership() {
     use commands::Request;
+    let edit = |value| {
+        serde_json::from_value::<Request>(json!({
+            "kind": "editMap", "mapId": "7", "revision":"floor", "edit":value
+        }))
+        .unwrap()
+    };
+    let furniture = edit(
+        json!({"kind":"furniture","furnitureRevision":"layer","change":{"action":"remove","index":0}}),
+    );
+    assert_eq!(held_access(&furniture), HeldAccess::VerifyMap);
+    assert_eq!(
+        held_access(&edit(json!({"kind":"renameRoom","roomId":1,"name":"room"}))),
+        HeldAccess::Deny
+    );
     assert_eq!(held_access(&Request::Start), HeldAccess::VerifyMap);
     assert_eq!(held_access(&Request::Resume), HeldAccess::VerifyMap);
     assert_eq!(

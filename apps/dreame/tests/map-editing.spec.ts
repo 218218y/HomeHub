@@ -207,3 +207,76 @@ test('furniture can be placed, rotated, dragged, resized and removed only on con
   await save();
   await expect(symbol).toHaveCount(0);
 });
+
+test('a verified manual hold exposes only furniture and binds the save to that hold', async ({ page }) => {
+  const device = { id: 'robot', name: 'Robot', model: 'fixture', firmware: '1' };
+  const floor = {
+    ...demoMaps.main,
+    bounds: [0, 0, 6630, 5700],
+    gridSize: 50,
+    noGo: [[250, 250, 750, 750]],
+    id: '1',
+    revision: 'held-map',
+    furnitureRevision: 'layer',
+    deviceId: device.id,
+  };
+  const run = 'de24135c-f78a-4b2e-b365-205be659646a';
+  await page.addInitScript(() => {
+    localStorage.setItem('dreame.mode', 'live');
+    window.EventSource = class {
+      close() {}
+    } as unknown as typeof EventSource;
+  });
+  await page.route('**/api/v1/session', route =>
+    route.fulfill({
+      json: {
+        csrf: 'fixture',
+        devices: [device],
+        snapshot: {
+          ...emptySnapshot,
+          connection: 'online',
+          phase: 'docked',
+          device,
+          activeMap: floor.id,
+          maps: [{ id: floor.id, revision: floor.revision, name: floor.name }],
+          coordinationArmed: true,
+          coordinationUpdatedAt: Date.now(),
+          exclusionBusy: true,
+          sharedRun: {
+            id: run,
+            state: 'review',
+            stage: 0,
+            total: 1,
+            controlPaused: false,
+            mapHold: 'held',
+            mapHeld: true,
+            nativeHoldControl: true,
+          },
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/maps/1?*', route => route.fulfill({ json: floor }));
+  await page.route('**/api/v1/commands', route =>
+    route.fulfill({ json: { id: route.request().postDataJSON().id, status: 'verified' } }),
+  );
+  await page.goto('/');
+  await page.getByRole('button', { name: 'עריכת מפה' }).click();
+  await expect(page.locator('.map-editor .segments').first().getByRole('button')).toHaveCount(1);
+  await expect(page.getByText(/האזור הזמני נשאר פעיל/)).toBeVisible();
+  await page.getByRole('button', { name: 'אסלה', exact: true }).click();
+  const box = (await page.locator('.map-canvas').boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.47, box.y + box.height * 0.52);
+  await page.getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  const sent = page.waitForRequest('**/api/v1/commands');
+  await page.getByRole('dialog').getByRole('button', { name: 'שמירת שינוי', exact: true }).click();
+  expect((await sent).postDataJSON()).toMatchObject({
+    expectedHold: run,
+    command: {
+      kind: 'editMap',
+      mapId: '1',
+      revision: 'held-map',
+      edit: { kind: 'furniture', furnitureRevision: 'layer' },
+    },
+  });
+});

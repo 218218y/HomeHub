@@ -17,6 +17,7 @@ pub(super) fn held_access(request: &commands::Request) -> HeldAccess {
         Start | Resume | Rooms { .. } | Zone { .. } | StartNativeShortcut { .. } => {
             HeldAccess::VerifyMap
         }
+        EditMap { .. } if request.edits_furniture() => HeldAccess::VerifyMap,
         EditMap { .. }
         | Schedule { .. }
         | GoTo { .. }
@@ -91,8 +92,10 @@ pub(crate) async fn authorize_command(
         HeldAccess::Deny => anyhow::bail!("command would conflict with manual exclusion ownership"),
         HeldAccess::VerifyMap => {
             use commands::Request::*;
-            if let Rooms { map_id, .. } | Zone { map_id, .. } | StartNativeShortcut { map_id, .. } =
-                request
+            if let Rooms { map_id, .. }
+            | Zone { map_id, .. }
+            | StartNativeShortcut { map_id, .. }
+            | EditMap { map_id, .. } = request
             {
                 anyhow::ensure!(
                     map_id.0 == record.floor,
@@ -112,11 +115,21 @@ pub(crate) async fn authorize_command(
 // The durable record, not a browser timer or a robot phase, owns this lock.
 // A manually held restriction deliberately permits ordinary cleaning.
 pub(crate) fn controls_locked(data: &FsPath, device: Uuid) -> bool {
+    local_access(data, device).0
+}
+
+fn local_access(data: &FsPath, device: Uuid) -> (bool, bool) {
     match load(data, device) {
-        Ok(None) => false,
-        Ok(Some(record)) => record.phase != "held" || record.map_only,
-        Err(_) => true,
+        Ok(None) => (false, false),
+        Ok(Some(record)) if record.phase == "held" && !record.map_only => (false, true),
+        _ => (true, false),
     }
+}
+
+pub(crate) fn project_local_access(data: &FsPath, device: Uuid, snapshot: &mut serde_json::Value) {
+    let (busy, held) = local_access(data, device);
+    snapshot["exclusionBusy"] = json!(busy);
+    snapshot["localMapHeld"] = json!(held);
 }
 
 #[derive(Deserialize)]
@@ -145,6 +158,10 @@ pub(crate) struct ShortcutIntent {
 }
 
 impl HoldAuthority {
+    pub(crate) fn targets_manual_hold(&self, run: Uuid) -> bool {
+        !self.release && self.native.is_none() && self.snapshot.link.run == run
+    }
+
     pub(crate) fn guarded_shortcut(&self) -> bool {
         self.release && self.native.is_some()
     }
@@ -220,10 +237,25 @@ pub(crate) async fn authorize_held_native(
         // checked like any other cleaning that starts under the hold. Only a
         // hold made for it (`release`) ends with that cleaning; `consent`
         // decides which shortcut may start under which hold.
-        Start | Resume | Rooms { .. } | Zone { .. } | StartNativeShortcut { .. } | Dock => {
+        Start
+        | Resume
+        | Rooms { .. }
+        | Zone { .. }
+        | StartNativeShortcut { .. }
+        | Dock
+        | EditMap {
+            edit: crate::maps::MapEdit::Furniture { .. },
+            ..
+        } => {
+            anyhow::ensure!(
+                !request.edits_furniture() || hold.targets_manual_hold(snapshot.link.run),
+                "shortcut owns the held map"
+            );
             let floor = snapshot.floor.parse::<i64>()?;
-            if let Rooms { map_id, .. } | Zone { map_id, .. } | StartNativeShortcut { map_id, .. } =
-                request
+            if let Rooms { map_id, .. }
+            | Zone { map_id, .. }
+            | StartNativeShortcut { map_id, .. }
+            | EditMap { map_id, .. } = request
             {
                 anyhow::ensure!(
                     map_id.0 == floor,

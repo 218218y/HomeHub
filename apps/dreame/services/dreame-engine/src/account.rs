@@ -149,7 +149,7 @@ fn ensure_runtime(app: &App, account: &mut Account, id: Uuid, info: DeviceInfo) 
     let mut snapshot = account_snapshot("connecting", account);
     snapshot["device"] = device(id, &info);
     crate::exclusion_run::project_authority(&app.data_dir, id, &mut snapshot);
-    snapshot["exclusionBusy"] = json!(crate::exclusion_run::controls_locked(&app.data_dir, id));
+    crate::exclusion_run::project_local_access(&app.data_dir, id, &mut snapshot);
     let epoch = runtime.reset(snapshot);
     #[expect(
         clippy::expect_used,

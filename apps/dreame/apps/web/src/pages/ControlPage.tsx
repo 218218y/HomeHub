@@ -77,6 +77,13 @@ function DashboardMap({ dashboard, hosts }: { dashboard: Dashboard; hosts: Drive
   const { maps, mapRefresh, account } = dashboard;
   const { scopeLocked, phase, coordinationFresh } = robot;
   const programRuns = scopeLocked || robot.betweenStages;
+  const canEdit =
+    !!maps.map &&
+    maps.usable &&
+    access.canControl &&
+    !robot.exclusionBusy &&
+    !programRuns &&
+    (robot.furnitureOnly ? robot.inactive && !!maps.map.furnitureRevision : !robot.mapHold);
   const { rooms, zones } = shownTargets(dashboard);
   return (
     <MapView
@@ -160,8 +167,10 @@ function DashboardMap({ dashboard, hosts }: { dashboard: Dashboard; hosts: Drive
           </button>
         )
       }
-      canEdit={!!maps.map && maps.usable && access.canControl && !robot.exclusionBusy && !robot.mapHold && !programRuns}
-      canSave={maps.current && robot.inactive && !plan.settingsDisabled && !maps.stale}
+      canEdit={canEdit}
+      furnitureOnly={robot.furnitureOnly}
+      editHold={robot.sharedRun?.id}
+      canSave={canEdit && maps.current && robot.inactive && !plan.disabled && !maps.stale}
       saveEdit={dashboard.saveMapEdit}
     />
   );

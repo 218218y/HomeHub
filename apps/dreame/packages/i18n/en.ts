@@ -699,6 +699,7 @@ export const en: Record<keyof typeof he, string> = {
   mapImpassableThresholds: 'Impassable thresholds',
   mapRamps: 'Ramps',
   furniture: 'Edit furniture',
+  heldFurnitureHint: 'The temporary zone stays active. Remove it first to edit rooms, walls or restrictions.',
   furnitureHint: 'Add or change furniture on the saved map',
   singleBedItem: 'Single bed',
   doubleBedItem: 'Double bed',
