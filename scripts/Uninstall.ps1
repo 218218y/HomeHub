@@ -40,12 +40,8 @@ WithPlatformLock {
             Unregister-ScheduledTask -InputObject $task -Confirm:$false
         }
         if (Test-Path -LiteralPath $RemoteDesktopLink) { Remove-Item -LiteralPath $RemoteDesktopLink -Recurse -Force }
-        $link = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'HomeHub.lnk'
-        if (Test-Path -LiteralPath $link) {
-            $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
-            if ($shortcut.TargetPath -in "$InstallRoot\HomeHub.exe","$InstallRoot\Start.cmd") {
-                Remove-Item -LiteralPath $link -Force
-            }
+        foreach ($shortcut in @(HomeHubShortcuts (HomeHubShortcutFolders))) {
+            Remove-Item -LiteralPath $shortcut.FullName -Force
         }
     }
     # Leave every data generation and state pointer available for reinstall.

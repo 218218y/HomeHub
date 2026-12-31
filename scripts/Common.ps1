@@ -712,27 +712,40 @@ function InstallHomeHubRemoteDesktop {
     # A Platform from before this link names no home computer.
     if ($settings.PSObject.Properties['homeComputer']) { RegisterHomeHubRemoteDesktop $RemoteDesktopLink $settings.homeComputer }
 }
-function InstallHomeHubShortcut {
-    if ($InstallRoot -ne (Join-Path $env:LOCALAPPDATA 'Programs\HomeHub')) { return }
-    $desktop = [Environment]::GetFolderPath('DesktopDirectory')
+# The desktop comes first. Pinning a shortcut to Start or to the taskbar leaves a copy of it in the others.
+function HomeHubShortcutFolders {
+    [Environment]::GetFolderPath('DesktopDirectory')
+    [Environment]::GetFolderPath('Programs')
+    Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
+}
+function HomeHubShortcuts([string[]]$Folders) {
     $shell = New-Object -ComObject WScript.Shell
-    $shortcut = $shell.CreateShortcut((Join-Path $desktop 'HomeHub.lnk'))
-    $native = Join-Path $InstallRoot 'HomeHub.exe'
-    if (Test-Path -LiteralPath $native -PathType Leaf) {
-        $shortcut.TargetPath = $native
-    } else {
-        $shortcut.TargetPath = Join-Path $InstallRoot 'Start.cmd'
+    foreach ($folder in $Folders) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $folder -Filter '*.lnk' -File -ErrorAction SilentlyContinue)) {
+            # A damaged shortcut of another program is not ours to report.
+            $shortcut = try { $shell.CreateShortcut($file.FullName) } catch { continue }
+            if ($shortcut.TargetPath -in "$InstallRoot\HomeHub.exe","$InstallRoot\Start.cmd") { $shortcut }
+        }
     }
-    $icon = Join-Path $Platform 'HomeHub.ico'
-    if (Test-Path -LiteralPath $icon -PathType Leaf) {
-        # Use the verified, versioned ICO independently of the launcher binary and its icon cache.
-        $shortcut.IconLocation = "$icon,0"
-    } elseif (Test-Path -LiteralPath $native -PathType Leaf) {
-        $shortcut.IconLocation = "$native,0"
-    } else {
-        $shortcut.IconLocation = ''
-    }
+}
+function WriteHomeHubShortcuts([string[]]$Folders) {
+    $program = Join-Path $InstallRoot 'HomeHub.exe'
+    # The program stays in its place. The folder of a version is removed after an update, and an icon
+    # that was taken from there disappears.
+    $icon = "$program,0"
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $Folders[0] 'HomeHub.lnk'))
+    $shortcut.TargetPath = $program
+    $shortcut.IconLocation = $icon
     $shortcut.WorkingDirectory = $InstallRoot
     $shortcut.WindowStyle = 1
     $shortcut.Save()
+    foreach ($copy in HomeHubShortcuts $Folders) {
+        if (!$copy.IconLocation.StartsWith("$InstallRoot\runtime\", [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $copy.IconLocation = $icon
+        $copy.Save()
+    }
+}
+function InstallHomeHubShortcut {
+    if ($InstallRoot -ne (Join-Path $env:LOCALAPPDATA 'Programs\HomeHub')) { return }
+    WriteHomeHubShortcuts (HomeHubShortcutFolders)
 }
