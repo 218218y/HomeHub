@@ -1,3 +1,4 @@
+import { scheduleTarget, versionQuery } from '../../../shared/ui/react/schedule-link.ts';
 import { useState, type FormEvent } from 'react';
 import { CalendarClock, CalendarDays, Copy, List, Pause, Play, Plus, SkipForward, Trash2 } from 'lucide-react';
 import {
@@ -352,7 +353,7 @@ export function Schedules({
   );
   const names = (ids: string[]) => ids.map(id => devices.find(d => d.id === id)?.name ?? id.slice(-4)).join(' · ');
   const rulesOnly = (item: Schedule): Rule => {
-    const { id, next, next_action, skipping, ...rule } = item;
+    const { id, next, next_action, skipping, editVersion: _editVersion, ...rule } = item;
     const { source: _source, ...clean } = rule as Rule & { source?: string };
     return clean;
   };
@@ -456,7 +457,7 @@ export function Schedules({
             const last = history.find(h => h.schedule === s.id && h.status !== 'sending');
             const paused = !s.enabled || (s.paused_until && s.paused_until > wallInput(new Date()));
             return (
-              <article className="schedule-row" key={s.id}>
+              <article {...scheduleTarget(s.id)} className="schedule-row" key={s.id}>
                 <div className="run-time">
                   <bdi>{s.time?.slice(0, 5) || (s.at && localMoment(s.at).slice(11, 16)) || '—'}</bdi>
                   <small>
@@ -492,7 +493,12 @@ export function Schedules({
                       className="icon-button"
                       title={s.enabled ? 'השהיה' : 'הפעלה'}
                       aria-label={s.enabled ? 'השהיה' : 'הפעלה'}
-                      onClick={() => mutate(`/schedules/${s.id}`, 'PATCH', { ...rulesOnly(s), enabled: !s.enabled })}
+                      onClick={() =>
+                        mutate(`/schedules/${s.id}` + versionQuery(s), 'PATCH', {
+                          ...rulesOnly(s),
+                          enabled: !s.enabled,
+                        })
+                      }
                     >
                       {s.enabled ? <Pause size={17} /> : <Play size={17} />}
                     </button>
@@ -501,7 +507,7 @@ export function Schedules({
                       aria-label={s.skipping ? 'ביטול דילוג' : 'דילוג חד־פעמי'}
                       title={s.skipping ? 'ביטול דילוג' : 'דילוג חד־פעמי'}
                       disabled={!s.next && !s.skipping}
-                      onClick={() => mutate(`/schedules/${s.id}/skip`, 'POST')}
+                      onClick={() => mutate(`/schedules/${s.id}/skip` + versionQuery(s), 'POST')}
                     >
                       <SkipForward size={17} />
                     </button>
@@ -557,7 +563,7 @@ export function Schedules({
           <button
             className="danger"
             onClick={() => {
-              mutate(`/schedules/${remove.id}`, 'DELETE');
+              mutate(`/schedules/${remove.id}` + versionQuery(remove), 'DELETE');
               setRemove(null);
             }}
           >

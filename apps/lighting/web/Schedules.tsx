@@ -1,3 +1,4 @@
+import { scheduleTarget, versionQuery } from '../../../shared/ui/react/schedule-link.ts';
 import { useConfirmation } from '../../../shared/ui/react/useConfirmation.tsx';
 import { weekOrder, weekdayNames } from '../../../shared/ui/react/week.ts';
 import { CardActions, DayMarks } from '../../../shared/ui/react/device-screens.tsx';
@@ -86,16 +87,18 @@ export function Schedules({
             edit={edit}
             toggle={() =>
               void mutate(
-                '/schedules/' + item.id,
+                '/schedules/' + item.id + versionQuery(item),
                 'PATCH',
                 { ...rulePayload(item), enabled: !item.enabled, paused_until: null },
                 'התזמון עודכן',
               )
             }
-            skip={() => void mutate('/schedules/' + item.id + '/skip', 'POST', undefined, 'התזמון עודכן')}
+            skip={() =>
+              void mutate('/schedules/' + item.id + '/skip' + versionQuery(item), 'POST', undefined, 'התזמון עודכן')
+            }
             remove={async () => {
               if (await ask('למחוק את התזמון ״' + item.name + '״?'))
-                void mutate('/schedules/' + item.id, 'DELETE', undefined, 'התזמון נמחק');
+                void mutate('/schedules/' + item.id + versionQuery(item), 'DELETE', undefined, 'התזמון נמחק');
             }}
           />
         ))}
@@ -142,7 +145,7 @@ function ScheduleCard({
   const next = !item.enabled ? 'מושהה' : item.next ? 'הבא: ' + nearTime(item.next * 1000) : 'ללא מועד קרוב';
   const source = sources[item.source ?? ''];
   return (
-    <article className="schedule-card" aria-label={item.name} data-enabled={item.enabled}>
+    <article {...scheduleTarget(item.id)} className="schedule-card" aria-label={item.name} data-enabled={item.enabled}>
       <Lamp light={light} small />
       <div className="schedule-what">
         <h3>{item.name}</h3>

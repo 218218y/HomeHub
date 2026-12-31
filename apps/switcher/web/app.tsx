@@ -55,9 +55,13 @@ function useFilter() {
 
 export function App() {
   const feed = useDeviceFeed(connect, snapshot, 16000);
-  const [tab, setTab] = useState<Tab>('devices');
+  const [tab, setTab] = useState<Tab>(() =>
+    /^#schedules(?:\?|$)/.test(globalThis.location?.hash ?? '') ? 'schedules' : 'devices',
+  );
   /** The device that a card sent to the schedules or to the settings. */
-  const [chosen, choose] = useState<string>();
+  const [chosen, choose] = useState<string | undefined>(
+    () => globalThis.location?.hash.match(/^#schedules\?id=[^&]*&device=([A-Za-z0-9_-]{1,96})$/)?.[1],
+  );
   const [dialog, setDialog] = useState<{ kind: 'timer' | 'auto' | 'energy'; id: string }>();
   const [asked, setAsked] = useState<{ id: string; on: boolean }>();
   const operation = useOperation();

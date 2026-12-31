@@ -45,6 +45,7 @@ export type Rule = {
   paused_until: string | null;
 };
 export type Schedule = Rule & {
+  editVersion?: string;
   id: string;
   next: number | null;
   next_action: Action | null;

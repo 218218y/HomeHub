@@ -1,3 +1,4 @@
+import { scheduleTarget } from '../../../shared/ui/react/schedule-link.ts';
 import { useCallback, useState } from 'react';
 import { CardActions, DayMarks, Sign } from '../../../shared/ui/react/device-screens.tsx';
 import { useOperation } from '../../../shared/ui/react/device-ui.tsx';
@@ -34,7 +35,7 @@ function ScheduleCard({
 }) {
   const last = row.last && `${outcomes[row.last.outcome] ?? 'לא אומת'} · ${nearTime(row.last.at)}`;
   return (
-    <article className="schedule-card" aria-label={value.name} data-enabled={value.enabled}>
+    <article {...scheduleTarget(row.id)} className="schedule-card" aria-label={value.name} data-enabled={value.enabled}>
       <span className="schedule-sign" data-on={value.power}>
         <Sign path={value.power ? signs.air : signs.power} />
       </span>

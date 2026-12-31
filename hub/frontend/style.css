@@ -204,6 +204,128 @@
 
 /* Selected devices are packed by measured intrinsic height. */
 #home-shortcuts { margin-block: 8px 12px; min-width: 0; }
+.schedule-center {
+  margin-block-start: 16px;
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  border-radius: 22px;
+  overflow: clip;
+}
+.schedule-center :is(button, a, input) {
+  color: inherit;
+  font: inherit;
+  min-height: 42px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 8px 13px;
+  text-decoration: none;
+}
+.schedule-center :is(button, a[href]) {
+  cursor: pointer;
+}
+.schedule-center :is(button, a[href]):hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.schedule-center :is(input, button:focus-visible, a:focus-visible) {
+  border-color: var(--edge);
+}
+.schedule-center svg {
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+}
+.schedule-center .schedule-toggle {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  text-align: start;
+  width: 100%;
+  padding: 17px 20px;
+}
+.schedule-center .schedule-toggle svg {
+  width: 28px;
+  height: 28px;
+}
+.schedule-toggle b {
+  margin-inline-start: auto;
+  font-size: 22px;
+}
+.schedule-toggle[aria-expanded='true'] b {
+  transform: rotate(180deg);
+}
+.schedule-center small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.87rem;
+  margin-block: 3px;
+}
+.schedule-body {
+  padding: 0 18px 16px;
+}
+.schedule-tools,
+.schedule-tools div,
+.schedule-links,
+.schedule-links a {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.schedule-tools div {
+  margin-inline-end: auto;
+}
+.schedule-tools button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+  font-weight: 700;
+}
+.schedule-tools input {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 140px;
+}
+.schedule-links {
+  margin-block: 12px;
+  font-size: 0.92rem;
+}
+.schedule-links svg {
+  width: 15px;
+}
+.schedule-rows {
+  max-height: 55dvh;
+  overflow: auto;
+}
+.schedule-rows a {
+  border-block-start: 1px solid var(--edge);
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(110px, auto) 1fr auto;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.schedule-rows bdi {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  justify-self: start;
+}
+@media (max-width: 620px) {
+  .schedule-rows a {
+    grid-template-columns: auto 1fr;
+    padding: 10px 3px;
+  }
+  .schedule-rows a span:last-child {
+    grid-column: 2;
+    font-size: 0.88rem;
+  }
+  .schedule-body {
+    padding-inline: 12px;
+  }
+  .schedule-tools button {
+    padding-inline: 9px;
+  }
+}
 .home-shortcut-empty { border:1px dashed var(--edge); border-radius:var(--radius-4xl); padding:20px; color:var(--muted); }
 .home-shortcut-empty strong { color:var(--text); }
 .home-shortcut-empty p { margin:4px 0 0; font-size:var(--text-base); }

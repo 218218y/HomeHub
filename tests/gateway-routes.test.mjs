@@ -29,6 +29,7 @@ const routes = {
       'GET /assets/runtime.js',
       'GET /api/cameras',
       'GET /api/cameras/presentation',
+      'GET /api/cameras/schedules',
       'GET /api/device-capabilities',
       'WS /stream',
       'GET ' + cameraDevice + 'session',
@@ -64,6 +65,7 @@ const routes = {
         'POST /api/xiaomi-account/saved/{secret}/refresh',
       ),
     local: [
+      'GET /api/camera-rule-targets',
       'GET /health/live',
       'GET /engine/video-rtc.js',
       // The gateway redirects these entry aliases itself.

@@ -1,4 +1,5 @@
 // The camera service of this computer: joins who holds each camera, its address, its sessions, recordings and routes.
+import { cameraRuleKey } from './camera-rules.mts';
 import { createHash } from 'node:crypto';
 import { addressKey } from './camera-persistence.mts';
 import type { IncomingMessage, OutgoingHttpHeaders } from 'node:http';
@@ -359,6 +360,15 @@ export function createDeviceService({
     streamLive: liveSessions.streamLive,
     recordEngineStream: recordingRoutes.recordEngineStream,
     identities,
+    async scheduleTargets() {
+      const { sources, issue } = await cameraInventory();
+      if (issue) return {};
+      return Object.fromEntries(
+        [...sources]
+          .filter(([, source]) => source.did && !source.missing)
+          .map(([name, source]) => [cameraRuleKey(source.did), cameraId(name)]),
+      );
+    },
     capabilities,
     health,
     drain,

@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { HomeCardGrid } from './home-grid.tsx';
 import { gatewayShortcutPorts, sameShortcutPorts, type ShortcutPorts } from './home-shortcut-source.mts';
 import { HomeDevices } from './home-devices.tsx';
+import { ScheduleCenter } from './schedule-center.tsx';
 import { IconAsset } from '../../shared/ui/react/Icon.tsx';
 
 type GatewayApp = { id: string; status: string; available: boolean; url: string };
@@ -31,6 +32,7 @@ export function renderDashboard(
   shortcuts.render(
     <IconAsset.Provider value={iconAsset}>
       <HomeDevices control={role === 'control'} ports={ports} statuses={rows.map(app => ({ ...app, port }))} />
+      <ScheduleCenter targets={targets} control={role === 'control'} />
     </IconAsset.Provider>,
   );
 }

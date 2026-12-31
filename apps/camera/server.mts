@@ -2,6 +2,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
 import { cameraPresentation, presentationInput, saveCameraPresentation } from './camera-presentation.mts';
+import { cameraRules } from './camera-rules.mts';
 import { cameraId, catalogReader } from './catalog-reader.mts';
 import { catalogShell } from './catalog-html.mts';
 import { createDeviceService } from './device-service.mts';
@@ -142,6 +143,28 @@ async function answer(req: IncomingMessage, res: ServerResponse) {
       const { labels, issue } = await cameraPresentation();
       return json(res, 200, { labels: Object.fromEntries(labels), issue });
     }
+    case '/api/cameras/schedules': {
+      const { cameras } = await catalog.read(false);
+      const targets = await deviceService.scheduleTargets();
+      const schedules = [];
+      for (const [key, id] of Object.entries(targets)) {
+        const camera = cameras.get(id);
+        if (!camera) continue;
+        const data = await cameraRules(key, undefined, [], undefined, true);
+        if (!data) continue;
+        for (const rule of data.rules)
+          schedules.push({
+            ...rule,
+            device: id,
+            name: camera.label || camera.name,
+            pending: data.pending,
+            conflict: data.conflict,
+          });
+      }
+      return json(res, 200, { schedules });
+    }
+    case '/api/camera-rule-targets':
+      return json(res, 200, await deviceService.scheduleTargets());
     case '/api/cameras':
       return await listCameras(res, url);
     case '/assets/runtime.js':

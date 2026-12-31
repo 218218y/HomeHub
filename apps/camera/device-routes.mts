@@ -29,6 +29,7 @@ import {
   type Reply,
   type Send,
 } from './device-request.mts';
+import { cameraRules, cameraRuleKey } from './camera-rules.mts';
 import { validSettingChange, type createCameraSettings } from './device-settings.mts';
 import { runTool } from './device-tool.mts';
 import type { idleCatalog } from './idle-catalog.mts';
@@ -233,9 +234,35 @@ export function createDeviceRoutes({
       const { req, target, abort, json } = call;
       if (!target || !hasCameraSettings(target)) throw new DeviceError('unsupported', 404);
       plainRequest(call);
-      if (req.method === 'GET') json(await settings.read(target, abort.signal));
-      else if (req.method === 'POST') {
-        const request = await input(req);
+      if (req.method === 'GET') {
+        const report = await settings.read(target, abort.signal);
+        const schedule = await cameraRules(target.did).catch(() => null);
+        json(schedule ? { ...report, schedule } : report);
+      } else if (req.method === 'POST') {
+        const request = await input(req, 2048);
+        if (request?.schedule) {
+          const report = await settings.read(target, abort.signal);
+          abort.signal.throwIfAborted();
+          const schedule = await cameraRules(
+            target.did,
+            request.schedule,
+            Array.isArray(report.writable) ? report.writable : [],
+          );
+          if (!schedule) throw new DeviceError('unsupported', 409);
+          return json({ schedule });
+        }
+        if (request?.automatic) {
+          if (
+            request.automatic !== cameraRuleKey(target.did) ||
+            !Number.isSafeInteger(request.until) ||
+            request.until <= Date.now() ||
+            request.until > Date.now() + 5000 ||
+            !['humanTracking', 'motionTracking'].includes(request.setting)
+          )
+            throw new DeviceError('invalidRequest', 409);
+          delete request.automatic;
+          delete request.until;
+        }
         if (request && typeof request === 'object' && Object.hasOwn(request, 'action')) {
           abort.signal.throwIfAborted();
           const result = await settings.storage(target, request, async execute => {

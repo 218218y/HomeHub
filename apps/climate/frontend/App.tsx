@@ -1,4 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react';
+import { useScheduleRequest } from '../../../shared/ui/react/schedule-link.ts';
 import type { ResolvedTheme } from '../../../shared/ui/react/presentation';
 import type { Reading } from '../../../shared/ui/react/usePolling';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -38,7 +39,7 @@ type Page = keyof typeof pages;
 const nav = { devices: LayoutGrid, schedules: CalendarClock, groups: Zap, settings: Settings2 };
 
 function initialPage(): Page {
-  const key = location.hash.slice(1);
+  const key = location.hash.slice(1).split('?')[0] ?? '';
   return Object.hasOwn(pages, key) ? (key as Page) : 'devices';
 }
 
@@ -84,6 +85,7 @@ export function App() {
   usePageRole();
   const [activeDevice, setActiveDevice] = useState<string | null>(null);
   const [timerDevice, setTimerDevice] = useState<string | null>(null);
+  const { scheduleQuery, resetScheduleRequest } = useScheduleRequest();
   const [scheduleDevice, setScheduleDevice] = useState('');
   const [editor, setEditor] = useState<Partial<Schedule> | null>(null);
   const [groupEditor, setGroupEditor] = useState<Partial<Group> | null>(null);
@@ -253,7 +255,14 @@ export function App() {
           preset={scheduleDevice}
           close={() => setEditor(null)}
           save={async rule => {
-            await keep('/schedules', editor.id, rule);
+            await api(
+              '/schedules' + (editor.id ? '/' + editor.id : '') + scheduleQuery(rule, editor),
+              jsonObject,
+              editor.id ? 'PATCH' : 'POST',
+              rule,
+            );
+            await refresh();
+            resetScheduleRequest();
             setEditor(null);
             setMessage('התזמון נשמר');
           }}

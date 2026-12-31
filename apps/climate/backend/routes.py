@@ -1,12 +1,13 @@
 """The HTTP interface, one function for each subject."""
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from local_home.contracts import Json
 from local_home.errors import Conflict
+from local_home.household_schedules import change_schedule
 from local_home.refusals import NOT_DISPATCHED
 
 from . import lan
@@ -119,22 +120,56 @@ def register_schedule_routes(app: FastAPI, services: Services) -> None:
         return services.store.receipts()
 
     @app.post("/api/schedules")
-    async def create_schedule(request: Schedule):
-        return services.schedules.create(request)
+    async def create_schedule(request: Schedule, mutation: UUID | None = None):
+        return change_schedule(
+            services.store,
+            None,
+            None,
+            mutation,
+            request.model_dump(mode="json"),
+            lambda: services.schedules.create(request),
+        )
 
     @app.patch("/api/schedules/{id}")
-    async def update_schedule(id: str, request: Schedule):
-        return services.schedules.update(id, request)
+    async def update_schedule(id: str, request: Schedule, expected: str | None = None):
+        return change_schedule(
+            services.store,
+            id,
+            expected,
+            None,
+            {},
+            lambda: services.schedules.update(id, request),
+        )
 
     @app.post("/api/schedules/{id}/skip")
-    async def skip_schedule(id: str):
-        services.schedules.toggle_skip(id)
-        return {"ok": True}
+    async def skip_schedule(id: str, expected: str | None = None):
+        def perform() -> Json:
+            services.schedules.toggle_skip(id)
+            return {"ok": True}
+
+        return change_schedule(
+            services.store,
+            id,
+            expected,
+            None,
+            {},
+            perform,
+        )
 
     @app.delete("/api/schedules/{id}")
-    async def delete_schedule(id: str):
-        services.schedules.delete(id)
-        return {"ok": True}
+    async def delete_schedule(id: str, expected: str | None = None):
+        def perform() -> Json:
+            services.schedules.delete(id)
+            return {"ok": True}
+
+        return change_schedule(
+            services.store,
+            id,
+            expected,
+            None,
+            {},
+            perform,
+        )
 
     @app.post("/api/schedule-batch")
     async def batch_schedules(enabled: bool):

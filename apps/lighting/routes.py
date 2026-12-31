@@ -1,6 +1,7 @@
 """The HTTP interface, one function for each subject."""
 
 from typing import Literal
+from uuid import UUID
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
@@ -11,6 +12,8 @@ from control import RateLimit
 from lamp_state import capture
 from library import Backup
 from local_home.command_state import CommandState, command_outcome
+from local_home.contracts import Json
+from local_home.household_schedules import change_schedule
 from local_home.refusals import NOT_DISPATCHED
 from models import Action, Model, Profile, Schedule, Title
 from native_timer import native_timer
@@ -215,21 +218,52 @@ def register_schedule_routes(app: FastAPI, api: str, services: Services) -> None
         return services.library.schedules()
 
     @app.post(api + "/schedules", status_code=201)
-    async def create_schedule(body: Schedule):
-        return services.library.create_schedule(body)
+    async def create_schedule(body: Schedule, mutation: UUID | None = None):
+        return change_schedule(
+            services.library.store(),
+            None,
+            None,
+            mutation,
+            body.model_dump(mode="json"),
+            lambda: services.library.create_schedule(body),
+        )
 
     @app.patch(api + "/schedules/{id}")
-    async def update_schedule(id: str, body: Schedule):
-        return services.library.update_schedule(id, body)
+    async def update_schedule(id: str, body: Schedule, expected: str | None = None):
+        return change_schedule(
+            services.library.store(),
+            id,
+            expected,
+            None,
+            {},
+            lambda: services.library.update_schedule(id, body),
+        )
 
     @app.post(api + "/schedules/{id}/skip")
-    async def skip_schedule(id: str):
-        return services.library.toggle_skip(id)
+    async def skip_schedule(id: str, expected: str | None = None):
+        return change_schedule(
+            services.library.store(),
+            id,
+            expected,
+            None,
+            {},
+            lambda: services.library.toggle_skip(id),
+        )
 
     @app.delete(api + "/schedules/{id}")
-    async def delete_schedule(id: str):
-        services.library.delete_schedule(id)
-        return {"ok": True}
+    async def delete_schedule(id: str, expected: str | None = None):
+        def perform() -> Json:
+            services.library.delete_schedule(id)
+            return {"ok": True}
+
+        return change_schedule(
+            services.library.store(),
+            id,
+            expected,
+            None,
+            {},
+            perform,
+        )
 
 
 def register_backup_routes(app: FastAPI, api: str, services: Services) -> None:

@@ -733,3 +733,12 @@ html[data-home-shortcut][data-presentation]:not(:has(:fullscreen)) { scrollbar-g
   .angles-window:popover-open { animation: none; }
   .angles-window .angle-target[data-going]::after { animation-duration: 2.4s; }
 }
+.tracking-plan { padding: 12px; border: 1px solid var(--edge); border-radius: var(--radius-xl); background: var(--raised); margin-block: .75rem; }
+.tracking-plan summary { cursor: pointer; font-weight: 650; color: var(--accent); }
+.tracking-plan p { margin-block: .5rem; color: var(--muted); font-size: var(--text-sm); }
+.tracking-plan > div { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-block: .65rem; }
+.tracking-plan span { flex: 1; font-size: var(--text-sm); }
+.tracking-plan :is(button,select,input) { font: inherit; font-size: var(--text-sm); color: inherit; background: var(--surface); border: 1px solid var(--edge); border-radius: 12px; min-height: 36px; padding: .4rem .55rem; }
+.tracking-plan button[aria-pressed] { flex: 1; }
+.tracking-plan button[aria-pressed=true],.tracking-plan > button { background: var(--accent); color: var(--surface); }
+.tracking-plan > button { width: 100%; }

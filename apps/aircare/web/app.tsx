@@ -66,7 +66,10 @@ export function App() {
   const { theme, setTheme } = useTheme();
   const [epoch, setEpoch] = useState(0);
   const reload = () => setEpoch(value => value + 1);
-  const [selection, setSelection] = useState(savedSelection);
+  const [selection, setSelection] = useState(() => {
+    const id = globalThis.location?.hash.match(/^#schedules\?id=[^&]*&device=([a-f0-9]{8})$/)?.[1];
+    return id ?? savedSelection();
+  });
   const select = useCallback((id: string | null) => {
     setSelection(id);
     try {
@@ -80,7 +83,9 @@ export function App() {
   }, []);
   const [showXiaomi, setShowXiaomi] = useState(false);
   const [enroll, setEnroll] = useState<Device | 'new'>();
-  const [tab, setTab] = useState<Tab>('control');
+  const [tab, setTab] = useState<Tab>(() =>
+    /^#schedules(?:\?|$)/.test(globalThis.location?.hash ?? '') ? 'schedules' : 'control',
+  );
   const operation = useOperation();
   const [feedback, setFeedback] = useState<{ tone: NoticeTone; source?: string }>({ tone: 'warning' });
   const { setNotice: setOperationNotice } = operation;

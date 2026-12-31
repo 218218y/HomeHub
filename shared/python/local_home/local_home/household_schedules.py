@@ -5,12 +5,15 @@ admission replies. Only a consumed cloud permit can authorize a shared run.
 """
 
 import asyncio
+import hashlib
+import json
 from collections.abc import Callable, Iterable
 from pathlib import Path
 from time import monotonic, time
 from uuid import UUID, uuid4
 
 from .contracts import Action, Json, ResolveAction, ScheduleController, ScheduleStore
+from .errors import Conflict
 from .json_files import read_json, write_json
 from .shared_rows import merge_rows, rank, shared_home, trusted
 
@@ -37,6 +40,40 @@ def schedule_source(store: ScheduleStore, identity: str) -> str:
     if identity in state.get("pending", {}):
         return "pending"
     return "shared" if state.get("scope") and identity in state.get("revisions", {}) else "local"
+
+
+def edit_version(item: Json) -> str:
+    # Cloud projections replace local revision IDs. Compare actual editable fields instead.
+    value = {k: v for k, v in item.items() if k not in {"cursor", "revision"}}
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def change_schedule(
+    store: ScheduleStore,
+    identity: str | None,
+    expected: str | None,
+    mutation: UUID | None,
+    values: Json,
+    apply: Callable[[], Json],
+) -> Json:
+    """Keep the creation receipt and the app's own schedule in one SQLite transaction."""
+    with store.transaction():
+        if identity and expected is not None:
+            current = store.get("schedules", identity)
+            if not current or edit_version(current) != expected:
+                raise Conflict("התזמון השתנה מאז פתיחת המסך. רעננו אותו לפני שמירה נוספת.")
+        if not mutation:
+            return apply()
+        key = f"schedule-create-{mutation}"
+        receipt = store.get("settings", key)
+        fingerprint = hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
+        if receipt:
+            if receipt["fingerprint"] != fingerprint:
+                raise Conflict("בקשת השמירה כבר שימשה לתזמון אחר")
+            return dict(receipt["result"])
+        result = apply()
+        store.put("settings", key, {"fingerprint": fingerprint, "result": result})
+        return result
 
 
 class HouseholdSchedules:

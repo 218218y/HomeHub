@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { HomeDevices } from './home-devices.tsx';
+import { ScheduleCenter } from './schedule-center.tsx';
 import { HomeCardGrid } from './home-grid.tsx';
 import { usePageVisible, useSeenReading } from './shortcut-reading.ts';
 import { readStatus, refreshTime } from './system-client.ts';
@@ -18,7 +19,14 @@ export function Home() {
         fallback={fallback}
         stale={state.shown === 'stale' || state.shown === 'refreshing'}
       />
-      {shortcutMount && createPortal(<HomeDevices statuses={state.value?.apps} />, shortcutMount)}
+      {shortcutMount &&
+        createPortal(
+          <>
+            <HomeDevices statuses={state.value?.apps} />
+            <ScheduleCenter />
+          </>,
+          shortcutMount,
+        )}
     </>
   );
 }
