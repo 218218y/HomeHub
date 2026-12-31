@@ -182,6 +182,13 @@ function requests({ app, device, set }: RuleStep): { path: string; method: strin
     .map(([field, value]) => ({ path: `/api/devices/${id}/command`, method: 'POST', body: { field, value } }));
 }
 
+/** What became of a request, in the words that every application uses. */
+function commandOutcome(reply: unknown): Outcome {
+  if (commandVerified(reply)) return 'verified';
+  const state = object(reply) && object(reply.outcome) ? reply.outcome.state : '';
+  return state === 'rejected' ? 'rejected' : state === 'partial' || state === 'uncertain' ? 'unconfirmed' : 'sent';
+}
+
 /**
  * Carries out one step, or only finds out whether this computer could. A request whose answer was lost is never sent
  * again: the device may have acted on it.
@@ -204,10 +211,15 @@ export async function ruleStep(
     if (only === 'check') return 'verified';
     sending = true;
     if (!nativeApp(step.app)) return await robotStep(origin, step, signal);
-    let outcome: Outcome = 'verified';
-    for (const { path, method, body } of requests(step))
-      if (!commandVerified(await askNative(step.app, origin, path, signal, method, body))) outcome = 'sent';
-    return outcome;
+    const told = new Set<Outcome>();
+    for (const { path, method, body } of requests(step)) {
+      const outcome = commandOutcome(await askNative(step.app, origin, path, signal, method, body));
+      told.add(outcome);
+      // What follows makes no sense for a device that did not take what came first.
+      if (outcome === 'rejected') break;
+    }
+    const [outcome = 'unconfirmed', ...others] = told;
+    return !others.length ? outcome : told.has('rejected') || told.has('unconfirmed') ? 'unconfirmed' : 'sent';
   } catch (error) {
     if (!sending) return 'unreachable';
     if (!(error instanceof Refused)) return 'unconfirmed';

@@ -190,19 +190,24 @@ test('the purifier and the switch keep what the home page writes in their own fo
 
 test('a step is sent once, only to a device that answers and can do it', async t => {
   let lost = false;
+  let state = 'verified';
+  const outcome = () => ({ outcome: { state, code: 'code', retryable: false } });
   const { step, sent } = await hub(t, {
     ...air,
-    [`PATCH /api/devices/${unit}/state`]: () => (lost ? [502, {}] : [200, { outcome: { state: 'verified' } }]),
+    [`PATCH /api/devices/${unit}/state`]: () => (lost ? [502, {}] : [200, outcome()]),
   });
   assert.equal(await step('climate', unit, { power: true, temperature: 24 }, 'check'), 'verified');
   assert.equal(await step('climate', 'ffffffffffff', { power: true }), 'unreachable');
   assert.equal(await step('climate', unit, { sleep: true }), 'unsupported');
   assert.deepEqual(sent, []);
-  await step('climate', unit, { power: true, temperature: 24 });
+  assert.equal(await step('climate', unit, { power: true, temperature: 24 }), 'verified');
   assert.deepEqual(sent.at(-1).body, { power: 1, temperature: 24 });
   lost = true;
   assert.equal(await step('climate', unit, { power: false }), 'unconfirmed');
   assert.equal(sent.length, 2);
+  lost = false;
+  const words = { acknowledged: 'sent', partial: 'unconfirmed', uncertain: 'unconfirmed', rejected: 'rejected' };
+  for (state of Object.keys(words)) assert.equal(await step('climate', unit, { power: false }), words[state]);
 });
 
 test('a camera takes the name of a choice in its own numbers, and only what differs from now', async t => {
