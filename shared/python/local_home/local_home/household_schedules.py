@@ -21,6 +21,15 @@ from .shared_rows import merge_rows, rank, shared_home, trusted
 # twelve seconds, so the last computer still has time to cover for the others.
 CLAIM_STEP = 3
 RECEIPT_AGE = 86400
+# What the other computers are told of a command. Anything else may have reached the device.
+SHARED_OUTCOMES = {
+    "verified": "verified",
+    "canceled": "rejected",
+    "busy": "rejected",
+    "offline": "unreachable",
+    "unsupported": "unsupported",
+    "superseded": "superseded",
+}
 
 # Builds the saved form of a schedule from its fields and the devices it commands.
 type Normalize = Callable[[Json, list[str]], Json]
@@ -233,11 +242,4 @@ class HouseholdSchedules:
 
     def finish(self, permit: str, outcome: str) -> None:
         if self.requests.is_dir():
-            state = (
-                "verified"
-                if outcome == "verified"
-                else "rejected"
-                if outcome in ("canceled", "offline", "unsupported", "busy")
-                else "unknown"
-            )
-            write_json(self.requests / f"{permit}.finish.json", {"outcome": state})
+            write_json(self.requests / f"{permit}.finish.json", {"outcome": SHARED_OUTCOMES.get(outcome, "unknown")})

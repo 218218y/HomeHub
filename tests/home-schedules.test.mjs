@@ -166,16 +166,36 @@ test('the supervisor is told what became of the schedules that the applications 
   ];
   const { ask } = await hub(t, { ...air, 'GET /api/schedules/history': history });
   const results = app => ask('/' + app + '/results', undefined, { 'x-homehub-client': 'rules' });
-  const told = { id: 's1', title: 'Saturday', device: 'Room', at: at * 1000 };
+  const told = { id: 's1', title: 'Saturday', unit, device: 'Room', at: at * 1000 };
   assert.deepEqual((await results('climate')).value, {
     results: [
       { ...told, code: null },
       { ...told, code: 'rejected' },
       { ...told, code: 'unreachable' },
+      { ...told, code: 'superseded' },
       { ...told, id: 'timer ' + unit, code: 'unconfirmed' },
     ],
     expected: [],
   });
+  // Every computer has this one, and it ends after midnight.
+  const night = { ...air['GET /api/schedules'][0], source: 'shared', days: [5], time: '23:00', end: '01:30' };
+  const home = async row =>
+    (
+      await (
+        await hub(t, { ...air, 'GET /api/schedules': [row], 'GET /api/schedules/history': [] })
+      ).ask('/climate/results', undefined, { 'x-homehub-client': 'rules' })
+    ).value.expected;
+  assert.deepEqual(await home(night), [
+    {
+      ...{ id: 's1', title: 'Saturday', version: 'v7', devices: [{ unit, device: 'Room' }] },
+      when: [
+        { kind: 'time', time: '23:00', days: 64 },
+        { kind: 'time', time: '01:30', days: 1 },
+      ],
+    },
+  ]);
+  for (const change of [{ source: 'pending' }, { enabled: false }, { skipping: true }, { paused_until: '2027-02-01' }])
+    assert.deepEqual(await home({ ...night, ...change }), []);
   assert.equal((await ask('/climate/results')).status, 404);
   assert.equal((await results('switcher')).status, 404);
 
@@ -189,8 +209,10 @@ test('the supervisor is told what became of the schedules that the applications 
     return (await home.ask('/aircare/results', undefined, { 'x-homehub-client': 'rules' })).value;
   };
   const late = await purifiers(kept({ at: at * 1000, outcome: 'unknown' }));
-  assert.deepEqual(late.results, [{ id: key, title: 'Night', device: 'Purifier', at: at * 1000, code: 'unconfirmed' }]);
-  assert.deepEqual(late.expected[0].when, { kind: 'time', time: '22:00', days: 127 });
+  assert.deepEqual(late.results, [
+    { id: key, title: 'Night', unit: purifier, device: 'Purifier', at: at * 1000, code: 'unconfirmed' },
+  ]);
+  assert.deepEqual(late.expected[0].when, [{ kind: 'time', time: '22:00', days: 127 }]);
   assert.equal(late.expected[0].last, at * 1000);
   // A command that was just sent may still be confirmed, and a schedule that is off owes nothing.
   const fresh = await purifiers(kept({ at: Date.now(), outcome: 'unknown' }, { enabled: false }));

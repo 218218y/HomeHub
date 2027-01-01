@@ -25,6 +25,8 @@ export interface Occurrence {
   at: number;
   code: string | null;
   steps: ProblemStep[];
+  /** Only what this computer saw. It is told at once, and never replaces what is already known. */
+  hint?: boolean;
 }
 type Saved = { since: number; mark: number; problems: Problem[] };
 
@@ -70,10 +72,11 @@ export class ProblemLog {
   }
 
   /** Every occurrence of a schedule may be told here again and again. Only what is new changes the list. */
-  happened({ key, app, title, at, code, steps }: Occurrence): void {
+  happened({ key, app, title, at, code, steps, hint }: Occurrence): void {
     const now = this.#clock();
     if (at < this.#since || at < now - keep || at > now + day) return;
     const old = this.#items.get(key);
+    if (hint && old && at <= old.last) return;
     if (code === null) {
       if (!old?.open || at <= old.last) return;
       this.#put({ ...old, open: false });

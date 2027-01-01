@@ -255,6 +255,7 @@ export const outcomeWords: Record<string, string> = {
   unsupported: 'המכשיר אינו תומך בפעולה',
   conflict: 'בוטל, כי תזמון אחר ביקש פעולה סותרת באותה דקה',
   missed: 'המחשב לא פעל בשעת התזמון',
+  unserved: 'אף מחשב לא הגיע אליו',
 };
 export const refusalWords: Record<string, string> = {
   scheduleConflict: 'התזמון השתנה בינתיים. הרשימה רועננה, ואפשר לנסות שוב.',

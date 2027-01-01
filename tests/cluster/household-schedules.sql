@@ -52,8 +52,16 @@ begin
     perform test.actor(b::text);
     perform test.check(public.homehub_household_schedule_claim(h,1,'climate','aabbccddeeff',revision,extract(epoch from stamp)::double precision,rule->'action') is null,'duplicate climate execution rejected');
     perform test.actor(a::text);
+    perform public.homehub_household_schedule_finish(h,1,(accepted->>'permit')::uuid,'unreachable');
     perform public.homehub_household_schedule_finish(h,1,(accepted->>'permit')::uuid,'verified');
-    perform test.check(not has_function_privilege('anon','public.homehub_household_schedule_read(uuid,integer,text)','execute'),'anon denied');
+    perform test.actor(b::text);
+    accepted:=public.homehub_household_schedule_results(h,1,extract(epoch from stamp)::double precision-3600);
+    perform test.check((select jsonb_object_agg(run->>'adapter',jsonb_build_array(run->'device',run->'outcome')) from jsonb_array_elements(accepted) run)
+        ='{"climate":["aabbccddeeff","unreachable"],"lighting":["0x1234","verified"]}','every computer reads what the others did');
+    perform test.check((accepted->0->>'at')::bigint=floor(extract(epoch from date_trunc('minute',stamp))*1000),'the minute of the schedule');
+    perform test.check(public.homehub_household_schedule_results(h,1,extract(epoch from stamp)::double precision+3600)='[]','only what was asked for');
+    perform test.check(not has_function_privilege('anon','public.homehub_household_schedule_read(uuid,integer,text)','execute')
+        and not has_function_privilege('anon','public.homehub_household_schedule_results(uuid,integer,double precision)','execute'),'anon denied');
 end;
 $$;
 rollback;

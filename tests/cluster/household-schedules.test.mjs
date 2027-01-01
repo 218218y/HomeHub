@@ -44,7 +44,7 @@ test('household schedule edit receipts and occurrence permits are scoped to the 
     },
     async finishHouseholdSchedule(id, outcome) {
       assert.equal(id, permit);
-      assert.equal(outcome, 'verified');
+      assert.equal(outcome, 'unreachable');
       finishes++;
     },
   };
@@ -75,7 +75,7 @@ test('household schedule edit receipts and occurrence permits are scoped to the 
   await householdScheduleRequests(folder, 'lighting', api);
   assert.equal(claims, 1);
   assert.equal(JSON.parse(await readFile(join(requests, request + '.reply.json'), 'utf8')).permit, permit);
-  await writeFile(join(requests, permit + '.finish.json'), JSON.stringify({ outcome: 'verified' }));
+  await writeFile(join(requests, permit + '.finish.json'), JSON.stringify({ outcome: 'unreachable' }));
   await householdScheduleRequests(folder, 'lighting', api);
   assert.equal(finishes, 1);
 });

@@ -14,7 +14,8 @@ const rule = (change = {}) => ({
   ...{ when: { kind: 'time', time: '08:00', days: 127 }, ...change },
 });
 
-function home(value, { rank = 0, report = () => null } = {}) {
+function home(value, { rank = 0, report = () => null, dispatches = () => [] } = {}) {
+  const looked = [];
   const state = { now: start, runs: [], asked: 0, connected: true, saved: null, reports: [] };
   const rules = [{ id, revision: 1, value }];
   const told = [];
@@ -26,6 +27,7 @@ function home(value, { rank = 0, report = () => null } = {}) {
         now: () => state.now,
       },
       report: async app => report(app, state),
+      dispatches: async since => (looked.push(since), dispatches(state)),
       rank: () => rank,
       happened: ({ key, title, at, code, steps }) =>
         told.push([key, title, at, code, ...steps.map(({ name, code }) => name + ' ' + code)]),
@@ -37,7 +39,7 @@ function home(value, { rank = 0, report = () => null } = {}) {
       await watch.tick();
     }
   }
-  return { state, rules, told, computer, pass };
+  return { state, rules, told, looked, computer, pass };
 }
 const run = (at, state, outcomes, steps = [room, hall]) => ({ rule: id, name: 'Morning', state, at, steps, outcomes });
 
@@ -159,8 +161,8 @@ test('an application tells of its own schedules, and only the first computer of 
 });
 
 test('a shared schedule that left no outcome at its hour was carried out by nobody', async () => {
-  const of = { id: 'p1', title: 'Night', device: 'Purifier', version: '1:a' };
-  const when = { kind: 'time', time: '08:00', days: 127 };
+  const of = { id: 'p1', title: 'Night', devices: [{ unit: '1', device: 'Purifier' }], version: '1:a' };
+  const when = [{ kind: 'time', time: '08:00', days: 127 }];
   for (const [last, expected] of [
     [null, ['missed']],
     [eight + 1000, []],
@@ -174,4 +176,90 @@ test('a shared schedule that left no outcome at its hour was carried out by nobo
       expected,
     );
   }
+});
+
+const shared = {
+  ...{ id: 's1', title: 'Evening', version: 'v1', when: [{ kind: 'time', time: '08:00', days: 127 }] },
+  devices: [
+    { unit: 'a1', device: 'Room' },
+    { unit: 'a2', device: 'Hall' },
+  ],
+};
+const dispatch = (device, outcome, at = eight) => ({ adapter: 'climate', device, at, outcome });
+const climate = (results = []) => ({
+  report: app => (app === 'climate' ? { results, expected: [shared] } : null),
+});
+
+test('a shared schedule is judged by what every computer did, and only after it had to act', async () => {
+  for (const [rows, expected] of [
+    [[dispatch('a1', 'verified'), dispatch('a2', 'verified')], [null]],
+    [[dispatch('a1', 'verified')], ['partly', 'Hall unserved']],
+    [
+      [dispatch('a1', 'unreachable'), dispatch('a2', 'rejected')],
+      ['failed', 'Room unreachable', 'Hall rejected'],
+    ],
+    [
+      [dispatch('a1', 'unknown'), dispatch('a2', 'unknown')],
+      ['unconfirmed', 'Room unconfirmed', 'Hall unconfirmed'],
+    ],
+    [[dispatch('a1', 'superseded'), dispatch('a2', 'verified')], [null]],
+    [[], ['unserved']],
+    // The same unit an hour earlier is another schedule.
+    [[dispatch('a1', 'verified', eight - 60 * minute)], ['unserved']],
+  ]) {
+    for (const rank of [0, 2]) {
+      const world = home(rule({ enabled: false }), { ...climate(), dispatches: () => rows, rank });
+      const watch = world.computer();
+      await world.pass(watch, 11);
+      assert.deepEqual(world.looked, []);
+      await world.pass(watch, 30);
+      assert.deepEqual(world.looked, [eight]);
+      assert.deepEqual(world.told, [['schedule climate s1', 'Evening', eight, ...expected]], JSON.stringify(rows));
+    }
+  }
+});
+
+test('what this computer saw of a shared schedule fills in only what nobody asked a permit for', async () => {
+  const of = { id: 's1', title: 'Evening', at: eight };
+  const conflict = ['a1', 'a2'].map(unit => ({ ...of, unit, device: unit, code: 'conflict' }));
+  const world = home(rule({ enabled: false }), climate(conflict));
+  await world.pass(world.computer(), 20);
+  assert.deepEqual(world.told.at(-1).slice(3), ['failed', 'Room conflict', 'Hall conflict']);
+  // A computer that was off or far is no failure of a shared schedule, also not on the first one.
+  const far = ['missed', 'unreachable'].map((code, index) => ({ ...of, unit: 'a' + (index + 1), device: 'x', code }));
+  const done = [dispatch('a1', 'verified'), dispatch('a2', 'verified')];
+  const away = home(rule({ enabled: false }), { ...climate(far), dispatches: () => done });
+  await away.pass(away.computer(), 20);
+  assert.deepEqual(
+    away.told.map(([, , , code]) => code),
+    [null],
+  );
+  // A person who used the device at that moment replaced the schedule.
+  const replaced = conflict.map(result => ({ ...result, code: 'superseded' }));
+  const person = home(rule({ enabled: false }), climate(replaced));
+  await person.pass(person.computer(), 20);
+  assert.deepEqual(person.told, []);
+});
+
+test('shared schedules wait for the cloud, and a list that was cut short is read on', async () => {
+  const full = Array.from({ length: 2000 }, () => dispatch('a1', 'verified', eight));
+  let cut = true;
+  const world = home(rule({ enabled: false }), {
+    ...climate(),
+    dispatches: () => (cut ? full : [dispatch('a1', 'verified'), dispatch('a2', 'verified')]),
+  });
+  const watch = world.computer();
+  await world.pass(watch, 2);
+  world.state.connected = false;
+  await world.pass(watch, 20);
+  assert.deepEqual(world.looked, []);
+  world.state.connected = true;
+  await world.pass(watch, 6);
+  assert.deepEqual([world.looked.length > 0, world.told], [true, []]);
+  cut = false;
+  await world.pass(watch, 6);
+  assert.deepEqual(
+    world.told.map(([, , , code]) => code),
+    [null],
+  );
 });

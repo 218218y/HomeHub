@@ -108,6 +108,10 @@ several devices, a condition, a camera, a robot, or something that a device repo
   `platform/cluster/schedule-watch.mts` of every computer looks whether it was carried out, and tells of a rule that
   failed, that no computer carried out, or whose outcome was lost. It remembers until when it looked, so a computer
   that was off catches up. Rules that wait for a device have no hour and are looked up every six hours.
+- The shared schedules of climate and lighting are looked up in the same way, in one request for all that had to act
+  (`homehub_household_schedule_results`). The cloud keeps one outcome for each device and minute. A minute without one
+  was carried out by nobody, unless this computer knows that the schedules contradicted each other or that a person
+  used the device at that moment.
 
 ## Who acts first
 

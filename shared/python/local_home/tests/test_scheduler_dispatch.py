@@ -95,6 +95,29 @@ class SchedulerDispatchTests(unittest.IsolatedAsyncioTestCase):
                 [receipt] = [r for r in self.store.all("history").values() if r["schedule"] == str(reachable)]
                 self.assertEqual((receipt["status"], receipt.get("unreached")), ("canceled", mark))
 
+    async def test_a_person_who_changed_the_device_meanwhile_is_told_apart_from_a_failure(self):
+        for person, expected in ((True, "superseded"), (False, "canceled")):
+            with self.subTest(person=person):
+                finished = []
+                self.engine.household = SimpleNamespace(
+                    enabled=True,
+                    reconcile=lambda: None,
+                    claim=AsyncMock(return_value=("permit", 1e12)),
+                    finish=lambda permit, outcome, told=finished: told.append(outcome),
+                )
+
+                async def command(device, action, guard, report, acts=person):
+                    if acts:
+                        self.controller.last_override[device] = self.wall + 1
+                    return "canceled"
+
+                self.controller.command = command
+                self.controller.last_override.clear()
+                self.add(f"person-{person}")
+                self.engine.tick(self.wall)
+                await self.drain()
+                self.assertEqual(finished, [expected])
+
     async def test_profile_change_preserves_claimed_fields_and_applies_to_next_occurrence(self):
         fields = {"power": 0}
         self.engine.resolve_action = lambda _: dict(fields)

@@ -57,6 +57,17 @@ test('a schedule that failed waits until it is read, and comes back only with a 
   assert.deepEqual([waiting(log).length, waiting(log)[0].open], [1, false]);
 });
 
+test('what only this computer saw never replaces what is known', async () => {
+  const { clock, log } = await fixture();
+  clock.now += minute;
+  const at = clock.now;
+  log.happened({ ...occurrence(at, 'failed'), hint: true });
+  assert.equal(log.view().problems[0].code, 'failed');
+  log.happened(occurrence(at, 'partly'));
+  log.happened({ ...occurrence(at, 'failed'), hint: true });
+  assert.deepEqual([log.view().problems[0].code, log.view().problems[0].count], ['partly', 1]);
+});
+
 test('what was there before the list began, or came after it was read, is not marked as read', async () => {
   const { clock, log } = await fixture();
   log.happened(occurrence(clock.now - minute, 'failed'));

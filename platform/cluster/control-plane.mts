@@ -241,6 +241,11 @@ export class ControlPlane {
     );
   }
 
+  /** What became of the shared schedules since this moment, whichever computer carried them out. */
+  householdScheduleResults(since: number) {
+    return this.#rpc('household_schedule_results', { p_since: since / 1000 }, true, 512 * 1024);
+  }
+
   finishHouseholdSchedule(permit: string, outcome: string) {
     return this.#rpc('household_schedule_finish', { p_permit: permit, p_outcome: outcome });
   }

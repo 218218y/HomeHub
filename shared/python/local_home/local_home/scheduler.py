@@ -370,7 +370,9 @@ class Scheduler:
                                 report=report,
                             )
                         finally:
-                            self.household.finish(identity, outcome)
+                            # A person who changed the device in the meantime is not a failure of the schedule.
+                            replaced = outcome == "canceled" and superseded()
+                            self.household.finish(identity, "superseded" if replaced else outcome)
                     # A shared permit is consumed before sending; another
                     # computer may already have it even if we got no reply.
                     for receipt, _, fields in relevant:

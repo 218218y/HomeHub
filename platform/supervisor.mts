@@ -702,6 +702,11 @@ const watchFile = join(stateDir, 'schedule-watch.json');
 const scheduleWatch = new ScheduleWatch({
   rules: homeRules,
   report: async app => (alive(groups.get(app)?.app) && alive(groups.get('hub')?.app) ? hub.report(app) : null),
+  dispatches: async since => {
+    const api = agent.replicaApi();
+    if (!api) throw new Error('No connection to the cloud');
+    return api.householdScheduleResults(since);
+  },
   rank: () => agent.rank,
   happened: occurrence => problems.happened(occurrence),
   storage: { read: () => optional(watchFile, null), write: value => write(watchFile, value) },

@@ -5,6 +5,15 @@ import { isUuid, jsonObject, type ControlPlane } from './control-plane.mts';
 import { isRevision, previousReceipts, replicaScope, sendEdits } from './settings-replica.mts';
 
 type Adapter = 'climate' | 'lighting';
+/** What may become of a schedule that a computer was permitted to carry out. */
+export const dispatchOutcomes: readonly string[] = [
+  'unknown',
+  'verified',
+  'rejected',
+  'unreachable',
+  'unsupported',
+  'superseded',
+];
 type Api = Pick<
   ControlPlane,
   | 'origin'
@@ -69,7 +78,7 @@ export async function householdScheduleRequests(directory: string, adapter: Adap
     if (body === null) continue;
     const request = jsonObject(body);
     if (match[2] === 'finish') {
-      if (typeof request.outcome === 'string' && ['unknown', 'verified', 'rejected'].includes(request.outcome)) {
+      if (typeof request.outcome === 'string' && dispatchOutcomes.includes(request.outcome)) {
         await api.finishHouseholdSchedule(match[1], request.outcome);
       }
       await fs.rm(path, { force: true });

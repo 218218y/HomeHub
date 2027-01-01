@@ -182,19 +182,27 @@ async function robot(origin: string, signal: AbortSignal) {
   });
 }
 
-export async function nativeSchedules(app: ScheduleApp, origin: string, signal: AbortSignal): Promise<HomeSchedule[]> {
-  if (app === 'dreame') return robot(origin, signal);
-  if (app === 'switcher') return switches(origin, signal);
+/** The schedules of climate or lighting, and whether all the computers of the home have each of them. */
+export async function householdSchedules(app: 'climate' | 'lighting', origin: string, signal: AbortSignal) {
+  const shared = ({ source }: Row) => source === 'shared';
   if (app === 'lighting') {
     const [list, view] = await Promise.all([
       askNative(app, origin, '/api/lighting/schedules', signal),
       askNative(app, origin, '/api/lighting/overview', signal),
     ]);
     const { device, profiles } = object(view) ? view : {};
-    return rows(list).map(row => kept(app, row, object(device) ? text(device.id) : '', rows(profiles)));
+    const lamp = object(device) ? text(device.id) : '';
+    return rows(list).map(row => ({ schedule: kept(app, row, lamp, rows(profiles)), shared: shared(row) }));
   }
   const list = await askNative(app, origin, '/api/schedules', signal);
-  if (app === 'climate') return rows(list).map(row => kept(app, row));
+  return rows(list).map(row => ({ schedule: kept(app, row), shared: shared(row) }));
+}
+
+export async function nativeSchedules(app: ScheduleApp, origin: string, signal: AbortSignal): Promise<HomeSchedule[]> {
+  if (app === 'dreame') return robot(origin, signal);
+  if (app === 'switcher') return switches(origin, signal);
+  if (app !== 'aircare') return (await householdSchedules(app, origin, signal)).map(({ schedule }) => schedule);
+  const list = await askNative(app, origin, '/api/schedules', signal);
   return rows(object(list) && list.schedules).flatMap(purifier);
 }
 
