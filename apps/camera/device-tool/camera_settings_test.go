@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/cloud"
@@ -161,9 +162,9 @@ func TestGuardedControls(t *testing.T) {
 	for _, c := range []struct {
 		model, name string
 		value       any
-	}{{"mxiang.camera.c500os", "zoneOutline", false}, {"chuangmi.camera.061a03", "cruiseMinutes", 10}, {"mxiang.camera.moc006", "warningPattern", 1}, {"mxiang.camera.moc006", "warningLight", true}, {"mxiang.camera.moc006", "warningAudio", true}} {
+	}{{"mxiang.camera.c500os", "zoneOutline", false}, {"chuangmi.camera.061a03", "cruiseMinutes", 10}, {"chuangmi.camera.061a03", "cruiseMode", 0}, {"mxiang.camera.moc006", "warningPattern", 1}, {"mxiang.camera.moc006", "warningLight", true}, {"mxiang.camera.moc006", "warningAudio", true}} {
 		g := inactiveGuard(c.name)
-		if g == "" || writableCameraSetting(c.model, g) {
+		if g == "" || (writableCameraSetting(c.model, g) != (g == "zoneActive")) {
 			t.Fatal(c.name)
 		}
 		for _, state := range []any{nil, true, false} {
@@ -171,12 +172,43 @@ func TestGuardedControls(t *testing.T) {
 			if state != nil {
 				values[g] = state
 			}
-			if (len(cameraSettingsResponse(c.model, values).Writable) > 0) != (state == false) {
+			if slices.Contains(cameraSettingsResponse(c.model, values).Writable, c.name) != (state == false) {
 				t.Fatal(c.name, state)
 			}
 		}
 	}
 	if !writableCameraSetting("mxiang.camera.c500os", "detectSound") {
 		t.Fatal("verified sound detection unavailable")
+	}
+}
+
+func TestSavedTargets(t *testing.T) {
+	shape := `[{"index":1,"x1":"0.2","x2":"0.8","y1":"0.2","y2":"0.8"}]`
+	for _, key := range []string{"zoneActive", "virtualFence"} {
+		if !validSavedTarget(key, shape) {
+			t.Fatal(key)
+		}
+		for _, bad := range []string{"[]", "null", "[1]", `[{"index":1,"x1":"0.8","x2":"0.2","y1":"0.2","y2":"0.8"}]`} {
+			if validSavedTarget(key, bad) {
+				t.Fatal(key, bad)
+			}
+		}
+	}
+	if !validSavedTarget("cruiseMode", "[1]") || validSavedTarget("cruiseMode", "[1,1]") || validSavedTarget("cruiseMode", "[]") {
+		t.Fatal("stations")
+	}
+}
+func TestPetTrackingAvailability(t *testing.T) {
+	for _, state := range []bool{false, true} {
+		view := cameraSettingsResponse("mxiang.camera.c500os", map[string]any{"petTracking": false, "humanTracking": false, "motionTracking": false, "detectPets": state})
+		found := false
+		for _, key := range view.Writable {
+			if key == "petTracking" {
+				found = true
+			}
+		}
+		if found != state {
+			t.Fatal(state)
+		}
 	}
 }

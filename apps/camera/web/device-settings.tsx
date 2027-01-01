@@ -196,6 +196,9 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
       if (reply?.values?.[setting] !== value) throw new Error('השינוי לא אומת במצלמה.');
     } catch (error) {
       problem = (error as Error).message;
+      if (value === true && (setting === 'virtualFence' || setting === 'zoneActive'))
+        problem += ' בדקו ב־Xiaomi Home שהגבול שמור במצלמה.';
+      if (setting === 'cruiseMode' && value === 1) problem += ' בדקו שהסיור כבוי ושיש תחנות שמורות ב־Xiaomi Home.';
     }
     if (!valid(session)) return;
     session.busy = false;
@@ -342,6 +345,7 @@ const detection = new Set([
 ]);
 const patrol = new Set([
   'cruiseActive',
+  'cruiseMode',
   'cruiseMinutes',
   'warningActive',
   'warningLight',

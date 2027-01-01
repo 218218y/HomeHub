@@ -18,6 +18,19 @@ class EnergyTests(unittest.TestCase):
         with patch("energy.time.time", return_value=self.start + seconds):
             self.meter.sample("plug", watts, tick if tick is not None else seconds)
 
+    def test_continuous_load_requires_adjacent_reports(self):
+        for t, watts in [(0, 1200), (30, 1000), (60, 650), (90, 700), (150, 900), (180, None)]:
+            with patch("energy.time.time", return_value=self.start + t):
+                self.meter.track_load("a", watts, t)
+            load = self.meter.load_seconds("a", t)
+            if t == 90:
+                self.assertEqual(load, {"50": 90, "250": 90, "500": 90})
+                self.assertEqual(self.meter.load_seconds("a", 145), {})
+                self.assertEqual(self.meter.load_seconds("b", 90), {})
+            if t == 150:
+                self.assertEqual(load["500"], 0)
+        self.assertEqual(self.meter.load_seconds("a", 180), {})
+
     def test_boundary_and_units(self):
         self.assertEqual(list(intervals(50, 70, 0, 200)), [(0, 500, 10, 200), (60, 1500, 10, 200)])
         self.sample(0, 1000)

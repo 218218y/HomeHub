@@ -15,6 +15,9 @@ class EnergyStore(Protocol):
     def add_energy(self, uid: str, rows: list[tuple[int, float, float, int]]) -> None: ...
 
 
+LOAD_THRESHOLDS = (50, 250, 500, 1000, 1500, 2000)
+
+
 class Meter:
     """Only integrate adjacent broadcasts. A restart deliberately drops the last partial interval."""
 
@@ -23,6 +26,32 @@ class Meter:
         self.stale_after = stale_after
         self.previous: dict[str, tuple[float, float, int]] = {}
         self.latest: dict[str, float] = {}
+
+        self.load_since: dict[str, dict[int, float]] = {}
+        self.last_load: dict[str, tuple[float, float]] = {}
+
+    def track_load(self, uid: str, watts: int | None, tick: float) -> None:
+        now = time.time()
+        previous = self.last_load.get(uid)
+        starts = self.load_since.setdefault(uid, {})
+        if (
+            previous is None
+            or not 0 < tick - previous[0] < self.stale_after
+            or abs((now - previous[1]) - (tick - previous[0])) > 1
+        ):
+            starts.clear()
+        self.last_load[uid] = tick, now
+        for limit in LOAD_THRESHOLDS:
+            if type(watts) is int and limit <= watts <= 65535:
+                starts.setdefault(limit, tick)
+            else:
+                starts.pop(limit, None)
+
+    def load_seconds(self, uid: str, tick: float) -> dict[str, int]:
+        last = self.last_load.get(uid)
+        if last is None or not 0 <= tick - last[0] < self.stale_after:
+            return {}
+        return {str(limit): int(last[0] - start) for limit, start in self.load_since[uid].items()}
 
     def sample(self, uid: str, watts: int | None, tick: float) -> None:
         if type(watts) is not int or not 0 <= watts <= 65535:

@@ -44,6 +44,7 @@ test('card confirmation binds the action to the account, camera, lens and sample
 
 test('advanced controls require an observed inactive feature and a qualified option', () => {
   for (const [setting, guard, expected, value, label, other] of [
+    ['cruiseMode', 'cruiseActive', 0, 1, 'panorama', 'waypoints'],
     ['cruiseMinutes', 'cruiseActive', 10, 15, 'minutes', 'minutes'],
     ['warningPattern', 'warningActive', 1, 3, 'slowFlash', 'steady'],
     ['zoneOutline', 'zoneActive', true, false, null, null],
@@ -58,7 +59,7 @@ test('advanced controls require an observed inactive feature and a qualified opt
       : {};
     const reply = { values: { [setting]: expected }, writable: [setting], options };
     assert.equal(validSettingChange({ setting, expected, ...(label ? { value } : { on: value }) }), true);
-    assert.equal(validSettingChange({ setting: guard, expected: false, on: true }), false);
+    assert.equal(validSettingChange({ setting: guard, expected: false, on: true }), guard === 'zoneActive');
     assert.equal(validSettingsReply(reply), false);
     reply.values[guard] = true;
     assert.equal(validSettingsReply(reply), false);

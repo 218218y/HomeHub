@@ -84,6 +84,10 @@ func cameraSettingOptions(model, name string) []cameraOption {
 		if model == "chuangmi.camera.061a03" {
 			return []cameraOption{{0, "off"}, {1, "on"}, {2, "automatic"}}
 		}
+	case "cruiseMode":
+		if model == "chuangmi.camera.061a03" {
+			return []cameraOption{{0, "panorama"}, {1, "waypoints"}}
+		}
 	case "cruiseMinutes":
 		if model == "chuangmi.camera.061a03" {
 			return []cameraOption{{10, "minutes"}, {15, "minutes"}}
@@ -139,7 +143,7 @@ func (change *cameraSettingChange) values(model string) (any, any, bool) {
 
 func inactiveGuard(name string) string {
 	switch name {
-	case "cruiseMinutes":
+	case "cruiseMinutes", "cruiseMode":
 		return "cruiseActive"
 	case "warningPattern", "warningAudio", "warningLight":
 		return "warningActive"
@@ -150,7 +154,7 @@ func inactiveGuard(name string) string {
 }
 func writableCameraSetting(model, name string) bool {
 	switch name {
-	case "cruiseActive", "warningActive", "zoneActive", "petTracking", "virtualFence":
+	case "cruiseActive", "warningActive":
 		return false
 	}
 	_, known := cameraSettings(model)[name]
@@ -166,6 +170,14 @@ func cameraSettingsResponse(model string, values map[string]any) cameraSettingsV
 	for name := range values {
 		if _, readable := values[name]; readable && writableCameraSetting(model, name) {
 			if guard := inactiveGuard(name); guard == "" || values[guard] == false {
+				if model == "mxiang.camera.c500os" && values[name] == false {
+					if name == "petTracking" && (values["detectPets"] != true || values["humanTracking"] != false || values["motionTracking"] != false) {
+						continue
+					}
+					if name == "humanTracking" && (values["petTracking"] == true) {
+						continue
+					}
+				}
 				writable = append(writable, name)
 			}
 		}
@@ -255,6 +267,7 @@ func cameraSettings(model string) map[string]cloud.MiotProp {
 	}
 	result["imageRollover"] = cloud.MiotProp{Siid: 2, Piid: rollover}
 	if model == "chuangmi.camera.061a03" {
+		result["cruiseMode"] = cloud.MiotProp{Siid: 11, Piid: 6}
 		result["cruiseMinutes"] = cloud.MiotProp{Siid: 11, Piid: 2}
 		result["cruiseActive"] = cloud.MiotProp{Siid: 11, Piid: 1}
 		result["hdrMode"] = cloud.MiotProp{Siid: 2, Piid: 13}
@@ -349,7 +362,7 @@ func runCameraSettings(ctx context.Context, account powerProperties, did, model 
 		optional := make(map[string]cloud.MiotProp)
 		for name, property := range settings {
 			switch name {
-			case "cruiseActive", "cruiseMinutes", "warningActive", "warningPattern", "warningAudio", "warningLight", "zoneActive", "zoneOutline", "virtualFence", "petTracking":
+			case "cruiseActive", "cruiseMinutes", "cruiseMode", "warningActive", "warningPattern", "warningAudio", "warningLight", "zoneActive", "zoneOutline", "virtualFence", "petTracking":
 				optional[name] = property
 				continue
 			case "detectSound":
@@ -399,13 +412,25 @@ func writeVerifiedProperty(ctx context.Context, account powerProperties, did, mo
 	if guard != "" {
 		selected[guard] = cameraSettings(model)[guard]
 	}
+	tracking := model == "mxiang.camera.c500os" && (setting == "petTracking" || setting == "humanTracking") && desired == true
+	if tracking {
+		for _, k := range []string{"humanTracking", "motionTracking", "petTracking", "detectPets"} {
+			selected[k] = cameraSettings(model)[k]
+		}
+	}
 	before, err := readCameraSettings(ctx, account, did, model, selected)
+	if tracking && (setting == "humanTracking" && before["petTracking"] == true || setting == "petTracking" && (before["humanTracking"] != false || before["motionTracking"] != false || before["detectPets"] != true)) {
+		return nil, errSettingRejected
+	}
 	value, known := before[setting]
 	if err != nil || !known || value != expected || (guard != "" && before[guard] != false) {
 		return nil, errSettingUnknown
 	}
 	if value == desired {
 		return before, nil
+	}
+	if !savedTargetReady(ctx, account, did, setting, desired) {
+		return nil, errSettingRejected
 	}
 	property.Value = desired
 	if mode, named := desired.(string); named && setting == "recordingMode" {
