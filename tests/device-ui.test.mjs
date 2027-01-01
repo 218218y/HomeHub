@@ -359,6 +359,7 @@ const plug = {
   auth_required: false,
   state: 'off',
   watts: null,
+  load_seconds: {},
   remaining: null,
   reading_age: 0,
   source: 'udp',
@@ -890,6 +891,11 @@ async function exerciseSwitcher(page, clients, actions) {
   assert.equal(await energy.getByRole('progressbar').getAttribute('max'), '2');
   assert.equal(await energy.locator('tbody tr').count(), 2);
   await budget.fill('');
+  await energy.getByText(/התראת צריכה ממושכת/).click();
+  await energy.getByLabel('סף הספק').selectOption('500');
+  await energy.getByLabel('משך רצוף').selectOption('15');
+  await energy.getByText(/התראת צריכה ממושכת · 500/).waitFor();
+  await energy.getByLabel('סף הספק').selectOption('0');
   await button('סגירה').click();
   assert.equal(actions.length, beforeReport);
   await button('הפעלה ל־15 דק׳').click();

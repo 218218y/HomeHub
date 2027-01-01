@@ -4,6 +4,7 @@ import { decode, num, object } from '../../../shared/ui/react/device-client.ts';
 import { api, type Device } from './contracts.ts';
 import { heading } from './format.ts';
 import { lengthText } from '../../../shared/ui/react/length-text.ts';
+import { LoadSettings } from './LoadAlert.tsx';
 import { wattsText } from './words.ts';
 
 const periods = { day: '24 שעות', week: '7 ימים', month: '30 יום', custom: 'תאריכים' } as const;
@@ -187,6 +188,7 @@ export function Energy({ device, close }: { device: Device; close: () => void })
             </bdi>
           ) : null}
         </div>
+        <LoadSettings key={'load' + device.id} device={device} />
         <MonthBudget key={device.id} id={device.id} today={today} />
         <div className="energy-results" aria-busy={pending}>
           {data && <Estimate data={data} />}

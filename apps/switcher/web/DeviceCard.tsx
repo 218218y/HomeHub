@@ -1,3 +1,4 @@
+import { LoadWarning } from './LoadAlert.tsx';
 import { nearTime } from '../../../shared/ui/react/near-time.ts';
 import { labels, type Device } from './contracts.ts';
 import { DevicePicture, PowerMeter } from './DevicePicture.tsx';
@@ -54,6 +55,7 @@ export function DeviceCard(props: Props) {
         </PowerMeter>
       </div>
       <div className="device-controls">
+        {online && <LoadWarning device={device} />}
         {alert && (
           <button className="device-alert" onClick={() => open('log')}>
             <Icon name="warning" />

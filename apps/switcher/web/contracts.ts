@@ -25,6 +25,7 @@ export type Device = {
   auth_required: boolean;
   state: string | null;
   watts: number | null;
+  load_seconds?: Record<string, number>;
   energy?: boolean;
   remaining: string | null;
   reading_age: number | null;
@@ -84,6 +85,8 @@ const device = (x: unknown): x is Device =>
   bool(x.auth_required) &&
   nullable(x.state, str) &&
   nullable(x.watts, num) &&
+  (x.load_seconds === undefined ||
+    (object(x.load_seconds) && Object.values(x.load_seconds).every(v => num(v) && v >= 0))) &&
   (x.energy === undefined || bool(x.energy)) &&
   nullable(x.remaining, str) &&
   nullable(x.reading_age, num) &&

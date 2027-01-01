@@ -45,6 +45,7 @@ const numericCameraSettings = new Map([
   ['nightShot', [0, 1, 2]],
   ['imageRollover', [0, 180]],
   ['cruiseMinutes', [10, 15]],
+  ['cruiseMode', [0, 1]],
   ['warningPattern', [1, 3]],
   ['hdrMode', [0, 1, 2]],
   ['powerFrequency', [0, 1]],
@@ -59,8 +60,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
 // A change names the setting, the value the page saw, and the new value.
-const observationOnly = new Set(['cruiseActive', 'warningActive', 'zoneActive', 'virtualFence', 'petTracking']);
+const observationOnly = new Set(['cruiseActive', 'warningActive']);
 const inactiveRequired = new Map([
+  ['cruiseMode', 'cruiseActive'],
   ['cruiseMinutes', 'cruiseActive'],
   ['warningPattern', 'warningActive'],
   ['warningLight', 'warningActive'],
@@ -92,6 +94,8 @@ export function validSettingChange(request: Record<string, unknown> | null | und
 function validOptionLabel(key: string, value: unknown, label: unknown): boolean {
   if (typeof label !== 'string') return false;
   switch (key) {
+    case 'cruiseMode':
+      return label === (value === 0 ? 'panorama' : 'waypoints');
     case 'warningPattern':
       return label === (value === 1 ? 'slowFlash' : 'steady');
     case 'cruiseMinutes':
