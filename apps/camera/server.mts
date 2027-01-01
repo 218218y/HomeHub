@@ -151,7 +151,7 @@ async function answer(req: IncomingMessage, res: ServerResponse) {
       const rows = [...targets].map(([key, target]) => {
         const camera = cameras.get(target.id);
         const name = labels.get(camera?.layoutId ?? '')?.alias || camera?.label || camera?.name || '';
-        return { key, ...target, name };
+        return { key, ...target, name, detectionBatch: 1 };
       });
       return json(res, 200, rows);
     }

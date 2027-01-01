@@ -155,7 +155,7 @@ function setFrame(origin) {
   next.src = origin + '/';
   next.setAttribute(
     'allow',
-    ['microphone', 'fullscreen', 'local-network', 'local-network-access', 'loopback-network']
+    ['microphone', 'clipboard-write', 'fullscreen', 'local-network', 'local-network-access', 'loopback-network']
       .map(feature => feature + ' ' + origin)
       .join('; '),
   );

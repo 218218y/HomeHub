@@ -77,3 +77,11 @@ test('dual camera fence switches and cry levels keep separate value types', () =
   assert.equal(validSettingChange({ setting: 'fenceEntry', expected: true, on: false }), true);
   assert.equal(validSettingChange({ setting: 'fenceExit', expected: true, value: 0 }), false);
 });
+
+test('a grouped detection request cannot contain power, storage, empty or non-boolean changes', () => {
+  const change = { setting: 'ruleDetection', expected: 'do', value: { surveillance: false } };
+  assert.equal(validSettingChange(change), true);
+  for (const value of [{}, { power: false }, { localStorage: false }, { humanTracking: 0 }, { surveillance: null }])
+    assert.equal(validSettingChange({ ...change, value }), false);
+  assert.equal(validSettingChange({ ...change, expected: 'other' }), false);
+});

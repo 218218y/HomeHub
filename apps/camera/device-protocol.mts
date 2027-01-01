@@ -21,6 +21,7 @@ export const workerErrors = new Set([
   'deviceAuthResponse',
   'cameraCancelled',
   'powerUnverified',
+  'cameraDetectionNotSent',
   'cameraSettingsUnverified',
   'cameraSettingRejected',
   'cameraAnglesChanged',
@@ -40,6 +41,7 @@ export const errorStatuses: Partial<Record<string, number>> = {
   initialFrameTimeout: 504,
   cameraCancelled: 499,
   unverifiedBuild: 503,
+  cameraDetectionNotSent: 503,
   cameraSettingRejected: 409,
   cameraAnglesChanged: 409,
 };

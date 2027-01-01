@@ -18,6 +18,7 @@ type cameraSettingChange struct {
 	Value    json.RawMessage `json:"value,omitempty"`
 }
 
+var errDetectionRead = errors.New("camera detection settings unavailable before dispatch")
 var errSettingUnknown = errors.New("camera setting was not verified")
 var errSettingRejected = errors.New("camera declined the setting change")
 
@@ -295,6 +296,10 @@ func validCameraSettings(req request) bool {
 	if req.Settings == nil {
 		return len(settings) > 0
 	}
+	if req.Settings.Setting == "ruleDetection" {
+		_, _, ok := detectionRequest(req.Settings)
+		return ok
+	}
 	if isBounds(req.Settings.Setting) {
 		_, _, ok := boundsChange(req.Model, req.Settings)
 		return ok
@@ -410,6 +415,9 @@ func runCameraSettings(ctx context.Context, account powerProperties, did, model 
 		}
 		return result, nil
 	}
+	if change.Setting == "ruleDetection" {
+		return runDetection(ctx, account, did, model, change)
+	}
 	property, ok := settings[change.Setting]
 	expected, desired, valid := change.values(model)
 	if !ok || !writableCameraSetting(model, change.Setting) || !valid {
@@ -471,6 +479,91 @@ func writeVerifiedProperty(ctx context.Context, account powerProperties, did, mo
 		}
 		after, err := readCameraSettings(ctx, account, did, model, selected)
 		if observed, known := after[setting]; err == nil && known && observed == desired && (guard == "" || after[guard] == false) {
+			return after, nil
+		}
+	}
+	return nil, errSettingUnknown
+}
+
+func detectionRequest(change *cameraSettingChange) (map[string]bool, bool, bool) {
+	var mode string
+	var fields map[string]*bool
+	if len(change.On) != 0 || json.Unmarshal(change.Expected, &mode) != nil || (mode != "do" && mode != "check") || json.Unmarshal(change.Value, &fields) != nil || len(fields) == 0 {
+		return nil, false, false
+	}
+	want := make(map[string]bool)
+	for k, v := range fields {
+		switch k {
+		case "surveillance", "motionTracking", "humanTracking", "detectPets", "detectPeople", "detectMotion", "detectCrying", "detectSound":
+		default:
+			return nil, false, false
+		}
+		if v == nil {
+			return nil, false, false
+		}
+		want[k] = *v
+	}
+	return want, mode == "check", true
+}
+
+// One fresh read, at most one write, then bounded readback of the complete target.
+// Never repeat a write, even when Xiaomi lost its reply or applied only part of it.
+func runDetection(ctx context.Context, account powerProperties, did, model string, change *cameraSettingChange) (map[string]any, error) {
+	want, check, ok := detectionRequest(change)
+	if !ok {
+		return nil, errSettingRejected
+	}
+	profile := cameraSettings(model)
+	selected := make(map[string]cloud.MiotProp)
+	for k := range want {
+		if !writableCameraSetting(model, k) {
+			return nil, errSettingRejected
+		}
+		selected[k] = profile[k]
+	}
+	guard := model == "mxiang.camera.c500os" && want["humanTracking"]
+	if guard {
+		selected["petTracking"] = profile["petTracking"]
+	}
+	before, err := readCameraSettings(ctx, account, did, model, selected)
+	if err != nil || len(before) != len(selected) {
+		return nil, errDetectionRead
+	}
+	if guard && before["petTracking"] != false {
+		return nil, errSettingRejected
+	}
+	if check {
+		return before, nil
+	}
+	var changes []cloud.MiotProp
+	for k, v := range want {
+		if before[k] != v {
+			p := selected[k]
+			p.Value = v
+			changes = append(changes, p)
+		}
+	}
+	if len(changes) == 0 {
+		return before, nil
+	}
+	write, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+	_, _ = account.MiotSetContext(write, did, changes)
+	cancel()
+	for _, delay := range []time.Duration{0, 650 * time.Millisecond, 1800 * time.Millisecond} {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
+		after, err := readCameraSettings(ctx, account, did, model, selected)
+		if err != nil {
+			continue
+		}
+		matches := !guard || after["petTracking"] == false
+		for k, v := range want {
+			matches = matches && after[k] == v
+		}
+		if matches {
 			return after, nil
 		}
 	}

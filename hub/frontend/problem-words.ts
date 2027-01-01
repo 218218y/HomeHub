@@ -18,7 +18,7 @@ const check = 'בדקו את מצב המכשירים, והפעילו ידנית 
 const schedules: Readonly<Record<string, Omit<Words, 'title'>>> = {
   failed: { text: 'התזמון לא בוצע.', advice: check },
   partly: { text: 'התזמון לא הושלם בכל המכשירים.', advice: check },
-  unconfirmed: { text: 'הפקודה נשלחה, אבל לא התקבל אישור שהיא בוצעה.', advice: check },
+  unconfirmed: { text: 'לא ניתן לאמת שכל הפעולות בוצעו.', advice: check },
   unreachable: {
     text: 'התזמון לא בוצע: אף מחשב לא הצליח להגיע למכשירים.',
     advice: 'ודאו שהמכשירים מחוברים לחשמל ולרשת הביתית.',

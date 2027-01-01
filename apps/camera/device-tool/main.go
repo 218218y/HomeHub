@@ -506,6 +506,9 @@ func main() {
 			return
 		}
 		settings, err := runCameraSettings(opening, account, req.DID, req.Model, req.Settings)
+		if errors.Is(err, errDetectionRead) {
+			stop("cameraDetectionNotSent")
+		}
 		if errors.Is(err, errSettingRejected) {
 			stop("cameraSettingRejected")
 		}

@@ -81,6 +81,24 @@ export function validSettingChange(request: Record<string, unknown> | null | und
 } {
   if (!request || Object.keys(request).length !== 3) return false;
   const { setting, expected } = request as { setting: string; expected: unknown };
+  if (setting === 'ruleDetection') {
+    const keys = new Set([
+      'surveillance',
+      'motionTracking',
+      'humanTracking',
+      'detectMotion',
+      'detectPeople',
+      'detectPets',
+      'detectSound',
+      'detectCrying',
+    ]);
+    return (
+      (expected === 'check' || expected === 'do') &&
+      isRecord(request.value) &&
+      Object.keys(request.value).length > 0 &&
+      Object.entries(request.value).every(([key, v]) => keys.has(key) && typeof v === 'boolean')
+    );
+  }
   if (setting === 'zoneBounds' || setting === 'fenceBounds') return validBounds(expected) && validBounds(request.value);
   if (observationOnly.has(setting)) return false;
   if (setting === 'surveillanceWindow' || setting === 'patrolWindow' || setting === 'warningWindow') {

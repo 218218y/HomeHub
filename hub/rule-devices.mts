@@ -118,7 +118,14 @@ async function askPatiently(origin: string, path: string, signal: AbortSignal): 
 async function cameraTarget(origin: string, key: string, signal: AbortSignal) {
   const found = rows(await askCamera(origin, '/api/cameras/rule-targets', signal)).find(row => row.key === key);
   const id = text(found?.id);
-  return /^[a-f0-9]{24}$/.test(id) ? { id, power: found?.power === true, settings: found?.settings === true } : null;
+  return /^[a-f0-9]{24}$/.test(id)
+    ? {
+        id,
+        power: found?.power === true,
+        settings: found?.settings === true,
+        detectionBatch: found?.detectionBatch === 1,
+      }
+    : null;
 }
 type CameraReport = { values: Row; writable: unknown[]; choices: Map<string, Row[]> };
 function cameraAnswer(report: unknown): CameraReport {
@@ -174,6 +181,30 @@ async function cameraStep(
   }
   // A camera that is off now, and that this step turns on, tells its settings only afterwards.
   if (!fields.length || (only === 'check' && power !== undefined)) return 'verified';
+  const detection = new Set([
+    'surveillance',
+    'motionTracking',
+    'humanTracking',
+    'detectMotion',
+    'detectPeople',
+    'detectPets',
+    'detectSound',
+    'detectCrying',
+  ]);
+  if (target.detectionBatch && fields.every(([key, value]) => detection.has(key) && typeof value === 'boolean')) {
+    const payload = { setting: 'ruleDetection', expected: only, value: settings };
+    if (only === 'do') writing();
+    const response = await askCamera(origin, `/api/devices/${target.id}/settings`, signal, 'settings', payload)
+      .then(cameraAnswer)
+      .catch((error: unknown) => {
+        // Only a confirmed pre-write failure is eligible for the scheduler's retry.
+        if (error instanceof Refused && error.reason === 'cameraDetectionNotSent' && power === undefined) return null;
+        throw error;
+      });
+    if (response === null) return 'unreachable';
+    if (only === 'check') return fields.every(([key]) => response.writable.includes(key)) ? 'verified' : 'unsupported';
+    return fields.every(([key, value]) => response.values[key] === value) ? 'verified' : 'unconfirmed';
+  }
   const report = await cameraReport(origin, target.id, signal);
   const wanted = fields.map(([setting, value]) => ({
     setting,
@@ -182,15 +213,17 @@ async function cameraStep(
   if (!wanted.every(({ setting, value }) => value !== undefined && report.writable.includes(setting)))
     return 'unsupported';
   if (only === 'check') return 'verified';
-  let { values } = report;
+  const { values } = report;
   for (const { setting, value } of wanted) {
     const expected = values[setting];
     if (expected === value) continue;
     const change = { setting, expected, ...(typeof value === 'boolean' ? { on: value } : { value }) };
     const settingsPath = `/api/devices/${target.id}/settings`;
     writing();
-    values = cameraAnswer(await askCamera(origin, settingsPath, signal, 'settings', change)).values;
-    if (values[setting] !== value) return 'unconfirmed';
+    // A write receipt contains only the verified subset. Retain all other preconditions.
+    const verified = cameraAnswer(await askCamera(origin, settingsPath, signal, 'settings', change)).values;
+    if (verified[setting] !== value) return 'unconfirmed';
+    Object.assign(values, verified);
   }
   return 'verified';
 }

@@ -328,7 +328,7 @@ test('a camera takes the name of a choice in its own numbers, and only what diff
     [`GET /api/devices/${inner}/settings`]: report,
     [`POST /api/devices/${inner}/settings`]: ({ body }) => {
       values[body.setting] = body.on ?? body.value;
-      return report();
+      return [200, { values: { [body.setting]: values[body.setting] }, writable: [body.setting] }];
     },
   });
   const shown = (await ask('/camera/settings/' + camera)).value;
@@ -516,5 +516,28 @@ test('the coming hours show every occurrence of today and tomorrow, and promise 
   assert.deepEqual(
     [soon.today, soon.tomorrow].map(day => day.map(({ time, item }) => time + item.key)),
     [['23:30aircare/12345678/a'], ['23:30aircare/12345678/a']],
+  );
+});
+
+test('one camera rule checks the selected fields together and never accepts partial evidence', async t => {
+  const set = { detectPeople: false, surveillance: false, humanTracking: false };
+  let complete = true;
+  let offline = false;
+  const { step, sent } = await hub(t, {
+    'GET /api/cameras/rule-targets': [{ id: inner, key: camera, name: 'Yard', settings: true, detectionBatch: 1 }],
+    [`POST /api/devices/${inner}/settings`]: () =>
+      offline
+        ? [503, { error: 'cameraDetectionNotSent' }]
+        : [200, { values: complete ? set : { detectPeople: false }, writable: Object.keys(set) }],
+  });
+  assert.equal(await step('camera', camera, set, 'check'), 'verified');
+  assert.equal(await step('camera', camera, set), 'verified');
+  complete = false;
+  assert.equal(await step('camera', camera, set), 'unconfirmed');
+  offline = true;
+  assert.equal(await step('camera', camera, set), 'unreachable');
+  assert.deepEqual(
+    sent.map(s => s.body),
+    ['check', 'do', 'do', 'do'].map(expected => ({ setting: 'ruleDetection', expected, value: set })),
   );
 });

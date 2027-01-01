@@ -44,7 +44,14 @@ export function cloudGeneratedFiles({ cloudOrigin, gateways, preferredOrder, loc
   // The site's local assets are explicitly scoped. Network filters can append
   // their own default-src sources, so avoid a contradictory 'none' list.
   const csp = `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; connect-src ${listed}; frame-src ${listed}; font-src 'self'; media-src 'none'; worker-src 'none'; child-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'`;
-  const permissions = ['microphone', 'fullscreen', 'local-network', 'local-network-access', 'loopback-network']
+  const permissions = [
+    'microphone',
+    'clipboard-write',
+    'fullscreen',
+    'local-network',
+    'local-network-access',
+    'loopback-network',
+  ]
     .map(delegated)
     .join(', ');
   const config = Object.fromEntries(paths.map(path => [path, gateways[path]]));

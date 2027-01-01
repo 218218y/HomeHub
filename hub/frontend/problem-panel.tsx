@@ -35,12 +35,27 @@ export function ProblemPanel() {
     if (loaded && location.hash === '#problems') section.current?.scrollIntoView({ block: 'start' });
   }, [loaded]);
 
+  const [manual, setManual] = useState('');
+  const report = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (manual) {
+      report.current?.focus();
+      report.current?.select();
+    }
+  }, [manual]);
   async function copy() {
+    const text = problemReport(problems);
+    setManual('');
     try {
-      await navigator.clipboard.writeText(problemReport(problems));
+      const policy = (document as Document & { featurePolicy?: { allowsFeature(name: string): boolean } })
+        .featurePolicy;
+      if (policy && !policy.allowsFeature('clipboard-write')) throw new Error('clipboard policy');
+      await navigator.clipboard.writeText(text);
       setMessage('הרישום הועתק.');
     } catch {
-      setMessage('ההעתקה לא הצליחה בדפדפן הזה.');
+      setManual(text);
+      setMessage('להעתקה ידנית לחצו Ctrl+C או השתמשו בתפריט ההעתקה של המכשיר.');
+      report.current?.select();
     }
   }
   const seen = () =>
@@ -76,6 +91,17 @@ export function ProblemPanel() {
               : 'הרישום אינו זמין כרגע.'
             : !told.length && 'לא נרשמו תקלות ב־30 הימים האחרונים.')}
       </p>
+      {manual && (
+        <textarea
+          ref={report}
+          readOnly
+          dir="auto"
+          aria-label="רישום להעתקה ידנית"
+          rows={6}
+          value={manual}
+          onFocus={event => event.currentTarget.select()}
+        />
+      )}
       {now.length > 0 && <List problems={now} />}
       {before.length > 0 && (
         <details open={!now.length || undefined}>

@@ -704,6 +704,7 @@ html.viewer-scroll-lock { overflow:hidden; }
 .problem small { display: block; margin-block-start: 6px; color: var(--muted); }
 .problem-panel { margin-block-start: 1.6rem; scroll-margin-block-start: 1rem; }
 .problem-panel .system-freshness:empty { min-height: 0; margin: 0; }
+.problem-panel textarea { display:block; width:100%; box-sizing:border-box; resize:vertical; padding:12px; border:1px solid var(--accent); border-radius:var(--radius-md); font:inherit; color:inherit; background:transparent; }
 .problem-panel details { margin-block-start: .75rem; }
 .problem-panel summary { cursor: pointer; padding-block: 6px; font-weight: var(--weight-semibold); color: var(--accent); }
 .problem-panel details p { margin: 0 0 10px; color: var(--muted); }

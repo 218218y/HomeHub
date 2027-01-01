@@ -73,6 +73,20 @@ test('What went wrong is told at the top of the home page and kept in the log', 
     const copied = await page.evaluate(() => globalThis.copied);
     assert.match(copied, /fault climate log\.local_home\.supervision TimeoutError x41/);
     assert.match(copied, /dreame L20 Ultra: rejected/);
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async () => {
+        throw new Error('denied');
+      };
+    });
+    await panel.getByRole('button', { name: 'העתקת הרישום' }).click();
+    const manual = panel.getByRole('textbox', { name: 'רישום להעתקה ידנית' });
+    await manual.waitFor();
+    assert.equal(await manual.inputValue(), copied);
+    await page.waitForFunction(
+      () =>
+        document.activeElement instanceof HTMLTextAreaElement &&
+        document.activeElement.selectionEnd === document.activeElement.value.length,
+    );
     await panel.getByRole('button', { name: 'סימון שהכול נקרא' }).click();
     await panel.getByText('סומן כנקרא.').waitFor();
     assert.deepEqual(state.marks, [7]);

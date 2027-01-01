@@ -297,6 +297,7 @@ test('Cloud site probes both gateways together in the site order and frames only
   const frame = elements.gateway;
   assert.equal(frame.src, remote + '/');
   assert.ok(frame.allow.split('; ').includes('microphone ' + remote));
+  assert.ok(frame.allow.split('; ').includes('clipboard-write ' + remote));
   assert.ok(!frame.allow.includes(local));
   assert.equal(frame.hidden, true);
   // Only the framed gateway, from its own window, on its own path, may report readiness.

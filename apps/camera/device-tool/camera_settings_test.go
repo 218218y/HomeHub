@@ -235,3 +235,50 @@ func TestDualDetectionProfile(t *testing.T) {
 		}
 	}
 }
+
+type detectionFixture struct {
+	reads, writes, fields int
+	partial               bool
+}
+
+func (f *detectionFixture) MiotGetContext(_ context.Context, did string, props []cloud.MiotProp) (json.RawMessage, error) {
+	f.reads++
+	var reply []any
+	for _, p := range props {
+		// Detection was already off. The other two settings need changing.
+		on := p.Siid != 8 && (f.writes == 0 || f.partial && p.Siid == 5)
+		reply = append(reply, map[string]any{"did": did, "siid": p.Siid, "piid": p.Piid, "code": 0, "value": on})
+	}
+	return json.Marshal(reply)
+}
+func (f *detectionFixture) MiotSetContext(_ context.Context, _ string, props []cloud.MiotProp) (json.RawMessage, error) {
+	f.writes++
+	f.fields = len(props)
+	return nil, errors.New("lost response")
+}
+func TestDetectionBatch(t *testing.T) {
+	fixture := &detectionFixture{}
+	change := &cameraSettingChange{Setting: "ruleDetection", Expected: json.RawMessage(`"check"`), Value: json.RawMessage(`{"surveillance":false,"motionTracking":false,"detectPeople":false}`)}
+	run := func() error {
+		_, err := runCameraSettings(t.Context(), fixture, "device", "mxiang.camera.c301", change)
+		return err
+	}
+	if run() != nil || fixture.reads != 1 || fixture.writes != 0 {
+		t.Fatal("check must only read")
+	}
+	change.Expected = json.RawMessage(`"do"`)
+	if run() != nil || fixture.writes != 1 || fixture.fields != 2 || fixture.reads != 3 {
+		t.Fatal("verify a single delta write", fixture)
+	}
+	if run() != nil || fixture.writes != 1 || fixture.reads != 4 {
+		t.Fatal("no-op must only read")
+	}
+	fixture = &detectionFixture{partial: true}
+	if run() == nil || fixture.writes != 1 || fixture.reads != 4 {
+		t.Fatal("partial write must not replay or verify", fixture)
+	}
+	change.Value = json.RawMessage(`{"power":false}`)
+	if run() == nil || fixture.writes != 1 {
+		t.Fatal("invalid setting")
+	}
+}

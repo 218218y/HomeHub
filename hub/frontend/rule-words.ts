@@ -249,7 +249,7 @@ export function conditionWords(condition: Condition): string {
 export const outcomeWords: Record<string, string> = {
   verified: 'בוצע',
   sent: 'נשלח',
-  unconfirmed: 'נשלח ללא אישור מהמכשיר',
+  unconfirmed: 'לא אומת שכל השינויים בוצעו',
   rejected: 'המכשיר לא קיבל את הפעולה',
   unreachable: 'המכשיר לא היה זמין',
   unsupported: 'המכשיר אינו תומך בפעולה',

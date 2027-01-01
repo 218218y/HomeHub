@@ -246,6 +246,7 @@ test('Cloud build keeps apps in a sandboxed frame and delegates only the configu
   assert.match(headers, /default-src 'self';/);
   assert.match(headers, /worker-src 'none'/);
   assert.match(html, /<template id="gateway-template">\s*<iframe/);
+  assert.match(headers, /clipboard-write=\(self "https:\/\/lan\.example\.test:38739"\)/);
   assert.match(headers, /microphone=\(self "https:\/\/lan\.example\.test:38739"\)/);
   assert.match(headers, /loopback-network=\(self "https:\/\/lan\.example\.test:38739"\)/);
 });
