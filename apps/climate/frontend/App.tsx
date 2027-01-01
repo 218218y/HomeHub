@@ -239,6 +239,19 @@ export function App() {
       <DeviceDialogs
         selected={selected}
         timed={timed}
+        scheduleOnce={power => {
+          if (!timed || viewOnlyPage()) return;
+          setTimerDevice(null);
+          setScheduleDevice(timed.id);
+          resetScheduleRequest();
+          navigate('schedules');
+          setEditor({
+            kind: 'once',
+            devices: [timed.id],
+            name: (power ? 'הפעלה · ' : 'כיבוי · ') + timed.name,
+            action: { power },
+          });
+        }}
         close={() => {
           setActiveDevice(null);
           setTimerDevice(null);
@@ -315,6 +328,7 @@ export function App() {
 function DeviceDialogs({
   selected,
   timed,
+  scheduleOnce,
   close,
   shortcuts,
   connected,
@@ -326,6 +340,7 @@ function DeviceDialogs({
 }: {
   selected: Device | undefined;
   timed: Device | undefined;
+  scheduleOnce: (power: 0 | 1) => void;
   close: () => void;
   shortcuts: number[];
   connected: boolean;
@@ -358,6 +373,7 @@ function DeviceDialogs({
     <TimerDialog
       key={timed.id}
       device={timed}
+      scheduleOnce={scheduleOnce}
       disabled={!connected || !timed.online || pending.includes(timed.id)}
       {...{ shortcuts, close, setTimer, mutate, setMessage }}
     />

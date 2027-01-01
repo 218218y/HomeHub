@@ -30,7 +30,21 @@ export const clockWithSeconds = (value: string) => (value.length === 5 ? value +
 export const isWholeDay = ({ start, end }: SurveillanceWindow) =>
   clockWithSeconds(start) === '00:00:00' && end.startsWith('23:59');
 
+export type CameraBounds = { index: 1; x1: string; x2: string; y1: string; y2: string };
+export type BoundsKey = 'zoneBounds' | 'fenceBounds';
+export function validBounds(v: unknown): v is CameraBounds {
+  if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length !== 5) return false;
+  const { index, x1, y1, x2, y2 } = v as CameraBounds;
+  return (
+    index === 1 &&
+    [x1, x2, y1, y2].every(x => typeof x === 'string' && /^(?:0|1|0\.\d?[1-9])$/.test(x)) &&
+    Number(x1) < Number(x2) &&
+    Number(y1) < Number(y2)
+  );
+}
 export type CameraObservations = {
+  zoneBounds?: CameraBounds;
+  fenceBounds?: CameraBounds;
   patrolWindow?: string;
   warningWindow?: string;
   recordingMode?: RecordingMode;
@@ -68,6 +82,9 @@ export function validCameraObservations(value: unknown): value is CameraObservat
   }
   return Object.entries(value).every(([key, item]) => {
     switch (key) {
+      case 'zoneBounds':
+      case 'fenceBounds':
+        return validBounds(item);
       case 'warningWindow':
       case 'patrolWindow':
         return typeof item === 'string' && item.split('–').length === 2 && item.split('–').every(x => clock.test(x));

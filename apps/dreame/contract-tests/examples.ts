@@ -134,6 +134,18 @@ const edits: Examples<MapEdit, MapEdit['kind']> = {
   noGo: [{ kind: 'noGo', bounds }],
   noMop: [{ kind: 'noMop', bounds }],
   wall: [{ kind: 'wall', points: bounds }],
+  floorLayer: [
+    {
+      kind: 'floorLayer',
+      layerRevision: 'saved-layer-revision',
+      change: { action: 'add', layer: 'ramps', points: [100, 100, 600, 500], angle: 90 },
+    },
+    {
+      kind: 'floorLayer',
+      layerRevision: 'saved-layer-revision',
+      change: { action: 'remove', layer: 'savedCarpet', index: 1 },
+    },
+  ],
   removeRestriction: (['noGo', 'noMop', 'wall'] as const).map(restriction => ({
     kind: 'removeRestriction',
     restriction,

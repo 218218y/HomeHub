@@ -159,6 +159,11 @@ function AirPanel({
             : 'לא התקבלה הרשאת שליטה. בדקו שהפלטפורמה ו־AirCare מעודכנים וחזרו לדף הבית.'}
         </p>
       )}
+      {online && values.filterDoor === true && (
+        <p className="mode-note" role="alert">
+          התקבל חיווי חריג ממכסה המסנן. בדקו שהמכסה התחתון סגור והמסנן יושב במקומו.
+        </p>
+      )}
       <Metrics values={values} />
       <FilterReminder key={device.id} device={device} online={online} />
     </section>

@@ -336,6 +336,8 @@ export function editDemoMap(map: MapData, edit: MapEdit): MapData {
         ...map,
         rooms: map.rooms.map(room => (room.id === edit.roomId ? { ...room, name: edit.name, type: 0 } : room)),
       };
+    case 'floorLayer':
+      return map;
     case 'noGo':
       return { ...map, noGo: [...map.noGo, edit.bounds] };
     case 'noMop':

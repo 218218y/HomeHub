@@ -12,6 +12,7 @@ import {
 } from '../device-observations.mts';
 import { followFormat, type FormatOutcome } from '../card-format.mts';
 import { StorageControls, type StorageChange } from './storage-controls.tsx';
+import { BoundsEditor, type BoundsChange } from './BoundsEditor.tsx';
 import { SurveillanceHours, type WindowChange } from './surveillance-window.tsx';
 import { ObservationCards } from './camera-observations.tsx';
 import { CameraRestart } from './camera-restart.tsx';
@@ -56,7 +57,7 @@ type Host<Camera> = {
   settings: (
     camera: Camera,
     signal: AbortSignal,
-    change?: Change | StorageChange | WindowChange,
+    change?: Change | StorageChange | WindowChange | BoundsChange,
   ) => Promise<DeviceReply | undefined>;
   hasPower: (camera: Camera) => boolean;
   /** Whether the camera is on. */
@@ -90,6 +91,7 @@ type Actions = {
   refresh: () => void;
   change: (field: Field, value: Value) => void;
   storage: (change: StorageChange) => void;
+  bounds: (change: BoundsChange) => Promise<boolean>;
   surveillance: (change: WindowChange) => Promise<boolean>;
   switchPower: (on: boolean) => void;
   fastVideos: () => void;
@@ -121,6 +123,29 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     change: (field, value) => void change(field, value),
     storage: request => void updateStorage(request),
     surveillance: updateSurveillance,
+    async bounds(change) {
+      const session = current;
+      if (!valid(session) || session.busy) return false;
+      hold(session, { status: 'שומר ומאמת את הגבולות במצלמה…' });
+      let verified: boolean;
+      try {
+        const reply = await host.settings(session.camera, session.lifetime.signal, change);
+        const actual = reply?.observations?.[change.setting];
+        verified = !!actual && Object.entries(change.value).every(([k, v]) => actual[k as keyof typeof actual] === v);
+      } catch {
+        verified = false;
+      }
+      if (!valid(session)) return false;
+      session.busy = false;
+      await load(session);
+      if (!valid(session)) return false;
+      view.update({
+        status: verified
+          ? 'הגבולות נשמרו ואומתו במצלמה.'
+          : 'השמירה לא אומתה. בדקו שהאזור כבוי והשוו את הגבולות שנקראו מחדש לפני שינוי נוסף.',
+      });
+      return verified;
+    },
     switchPower: on => void switchPower(on),
     fastVideos: () => valid(current) && host.openFastVideos(current.camera),
   };
@@ -457,6 +482,20 @@ function DeviceSettings({
           />
         )}
         <div id="camera-device-settings-fields" className="camera-device-settings-fields">
+          {(['zoneBounds', 'fenceBounds'] as const).map(setting => {
+            const value = observations[setting];
+            return (
+              value && (
+                <BoundsEditor
+                  key={name + setting + JSON.stringify(value)}
+                  setting={setting}
+                  original={value}
+                  save={actions.bounds}
+                  busy={busy}
+                />
+              )
+            );
+          })}
           {observations.patrolWindow && (
             <SurveillanceHours
               setting="patrolWindow"

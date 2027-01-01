@@ -20,6 +20,7 @@ function Maintenance({ panel }: { panel: Panel }) {
   const { values, checkedAt } = panel.device;
   const { fault, filterHours, motorRpm, targetRpm } = values;
   const data = [
+    ['מכסה המסנן', typeof values.filterDoor === 'boolean' ? (values.filterDoor ? 'נדרשת בדיקה' : 'סגור') : undefined],
     ['אבחון עצמי', num(fault) ? (faultLabels[fault] ?? `קוד ${fault}`) : undefined],
     [
       'אתחול אחרון',

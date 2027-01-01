@@ -73,6 +73,7 @@ export type MapData = {
   thresholds?: [number, number, number, number][];
   impassableThresholds?: [number, number, number, number][];
   ramps?: { bounds: Bounds; angle: number }[];
+  layerRevision?: string;
   furnitureRevision?: string;
   furnitureItems?: FurnitureItem[];
   dock?: Pose;
@@ -400,7 +401,15 @@ export type FurnitureChange =
   | { action: 'add'; item: FurnitureItem }
   | { action: 'update'; index: number; item: FurnitureItem }
   | { action: 'remove'; index: number };
+export type FloorLayer = 'savedCarpet' | 'ignoredCarpet' | 'thresholds' | 'impassableThresholds' | 'ramps';
 export type MapEdit =
+  | {
+      kind: 'floorLayer';
+      layerRevision: string;
+      change:
+        | { action: 'add'; layer: FloorLayer; points: Bounds; angle?: number }
+        | { action: 'remove'; layer: FloorLayer; index: number };
+    }
   | { kind: 'furniture'; furnitureRevision: string; change: FurnitureChange }
   | { kind: 'renameRoom'; roomId: number; name: string }
   | { kind: 'noGo' | 'noMop'; bounds: Bounds }

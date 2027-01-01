@@ -476,7 +476,18 @@ func main() {
 			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"storageResult": outcome})
 			return
 		}
-		if req.Settings != nil && (isWindowSetting(req.Settings.Setting)) {
+		if req.Settings != nil && isBounds(req.Settings.Setting) {
+			r, err := saveBounds(opening, account, req.DID, req.Model, req.Settings)
+			if errors.Is(err, errSettingRejected) {
+				stop("cameraSettingRejected")
+			}
+			if err != nil {
+				stop(openingIssue(opening, err, "cameraSettingsUnverified"))
+			}
+			_ = json.NewEncoder(os.Stdout).Encode(cameraSettingsView{Values: map[string]any{}, Writable: []string{}, Observations: map[string]any{req.Settings.Setting: r}})
+			return
+		}
+		if req.Settings != nil && isWindowSetting(req.Settings.Setting) {
 			window, err := writeSurveillance(opening, account, req.DID, req.Model, req.Settings)
 			if errors.Is(err, errSettingRejected) {
 				stop("cameraSettingRejected")

@@ -185,6 +185,7 @@ pub fn geometry(floor: Floor) -> Value {
         "furnitureItems": map.furniture.iter().filter_map(furniture_pose).collect::<Vec<_>>(),
         "dock": map.dock.map(pose), "savedRobot": map.robot.map(pose),
     });
+    output["layerRevision"] = json!(super::edits::layer_revision(&map));
     if floor.furniture_layer
         && map
             .furniture

@@ -733,3 +733,13 @@ html[data-home-shortcut][data-presentation]:not(:has(:fullscreen)) { scrollbar-g
   .angles-window:popover-open { animation: none; }
   .angles-window .angle-target[data-going]::after { animation-duration: 2.4s; }
 }
+
+.bounds-editor { display:block; min-width:0; }
+.bounds-editor summary { cursor:pointer; font-weight:var(--weight-strong); }
+.bounds-editor p { color:var(--muted); line-height:1.5; }
+.bounds-editor svg { display:block; width:100%; touch-action:none; background-color:color-mix(in srgb,var(--accent) 6%,transparent); background-image:linear-gradient(90deg,#87969333 1px,transparent 1px),linear-gradient(#87969333 1px,transparent 1px); background-size:10% 10%; border-radius:var(--radius-lg); }
+.bounds-editor rect { fill:color-mix(in srgb,var(--accent) 20%,transparent); stroke:var(--accent); cursor:move; }
+.bounds-editor circle { stroke:var(--accent); fill:white; cursor:grab; }
+.bounds-editor fieldset { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); border:none; padding:1rem 0; gap:1rem; min-width:0; }
+.bounds-editor input { display:block; width:100%; accent-color:var(--accent); }
+.bounds-editor footer { display:flex; gap:.5rem; flex-wrap:wrap; }

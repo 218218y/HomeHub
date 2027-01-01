@@ -139,6 +139,13 @@ func cameraObservations(ctx context.Context, account powerProperties, did, model
 			result["surveillanceEnd"] = end
 		}
 	}
+	if model == "mxiang.camera.c500os" {
+		for _, key := range []string{"zoneBounds", "fenceBounds"} {
+			if r, ok := readBounds(ctx, account, did, key); ok {
+				result[key] = r
+			}
+		}
+	}
 	if model == "mxiang.camera.moc006" {
 		if found, err := readCameraProperties(ctx, account, did, warningKeys()); err == nil {
 			if window, ok := warningPeriod(found["period"]); ok {

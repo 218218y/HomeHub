@@ -68,6 +68,14 @@ export function MapLayers(props: Props) {
           : 'zone-draft';
   return (
     <>
+      {tool === 'floorLayer' &&
+        editor.removing &&
+        editor.layerItems[editor.removeIndex] &&
+        (editor.layerLine ? (
+          <WallDraft points={editor.layerItems[editor.removeIndex]!} />
+        ) : (
+          <Rectangle bounds={editor.layerItems[editor.removeIndex]!} className="zone-draft" />
+        ))}
       {removal &&
         (removal.kind === 'wall' ? (
           <WallDraft points={removal.points} />

@@ -287,6 +287,10 @@ func validCameraSettings(req request) bool {
 	if req.Settings == nil {
 		return len(settings) > 0
 	}
+	if isBounds(req.Settings.Setting) {
+		_, _, ok := boundsChange(req.Model, req.Settings)
+		return ok
+	}
 	if isWindowSetting(req.Settings.Setting) {
 		_, _, valid := windowChange(req.Settings, req.Model)
 		return valid

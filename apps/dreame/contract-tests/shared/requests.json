@@ -1058,6 +1058,40 @@
       "mapId": "7",
       "revision": "map-revision",
       "edit": {
+        "kind": "floorLayer",
+        "layerRevision": "saved-layer-revision",
+        "change": {
+          "action": "add",
+          "layer": "ramps",
+          "points": [
+            100,
+            100,
+            600,
+            500
+          ],
+          "angle": 90
+        }
+      }
+    },
+    {
+      "kind": "editMap",
+      "mapId": "7",
+      "revision": "map-revision",
+      "edit": {
+        "kind": "floorLayer",
+        "layerRevision": "saved-layer-revision",
+        "change": {
+          "action": "remove",
+          "layer": "savedCarpet",
+          "index": 1
+        }
+      }
+    },
+    {
+      "kind": "editMap",
+      "mapId": "7",
+      "revision": "map-revision",
+      "edit": {
         "kind": "removeRestriction",
         "restriction": "noGo",
         "index": 0
