@@ -1654,6 +1654,10 @@ async function exerciseRecordingControl(browser, mount = '') {
             indicatorLight: true,
             nightShot,
             detectionSensitivity: sensitivity,
+            crySensitivity: 0,
+            fenceEntry: true,
+            fenceExit: false,
+            fenceOutline: false,
             alarmInterval: 10,
             speakerVolume,
           },
@@ -1663,6 +1667,10 @@ async function exerciseRecordingControl(browser, mount = '') {
             'indicatorLight',
             'nightShot',
             'detectionSensitivity',
+            'crySensitivity',
+            'fenceEntry',
+            'fenceExit',
+            'fenceOutline',
             'alarmInterval',
             'speakerVolume',
           ],
@@ -1680,6 +1688,7 @@ async function exerciseRecordingControl(browser, mount = '') {
             detectMotion: false,
           },
           options: {
+            crySensitivity: ['low', 'medium', 'high'].map((label, value) => ({ label, value })),
             detectionSensitivity: [
               { value: 0, label: 'low' },
               { value: 2, label: 'high' },
@@ -1856,6 +1865,10 @@ async function exerciseRecordingControl(browser, mount = '') {
       () => document.querySelector('select[name=detectionSensitivity]:enabled')?.value === '2',
     );
     assert.equal(settingCommands.length, 3);
+    assert.equal(await deviceSettings.locator('select[name=crySensitivity]').inputValue(), '0');
+    assert.equal(await deviceSettings.locator('input[name=fenceEntry]').isChecked(), true);
+    assert.equal(await deviceSettings.locator('input[name=fenceExit]').isChecked(), false);
+    assert.equal(await deviceSettings.locator('input[name=fenceOutline]').isEnabled(), true);
     const peopleSwitch = deviceSettings.getByRole('switch', { name: 'זיהוי אנשים', exact: true });
     assert.equal(await peopleSwitch.isChecked(), true);
     const storage = deviceSettings.getByRole('region', { name: 'הקלטה ואחסון' });

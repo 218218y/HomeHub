@@ -1304,3 +1304,9 @@ rect.ignored-carpet {
 .map-layers-legend .ignored-carpet {
   border: 2px dashed #985719;
 }
+
+.device-discovery { min-width: 0; white-space: normal; }
+.device-discovery summary { cursor: pointer; color: var(--primary); font-weight: var(--weight-semibold); }
+.device-discovery ul { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; margin: 10px 0; list-style: none; }
+.device-discovery li { background: var(--choice-bg); color: var(--choice-text); padding: 4px 10px; border-radius: var(--radius-2xl); font-size: var(--text-md); }
+.device-discovery small { display: block; line-height: 1.6; }

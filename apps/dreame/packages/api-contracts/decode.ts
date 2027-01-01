@@ -493,6 +493,8 @@ export const decodeSnapshot: Decoder<Snapshot> = shape({
       geometryAt: optional(timestamp),
       progressAt: maybeNull(timestamp),
       capabilities: optional(boolean),
+      identified: optional(list(string)),
+      discovery: optional(choice('saved', 'current', 'partial')),
       robot: optional(string),
       httpData: optional(string),
       mqttData: optional(string),

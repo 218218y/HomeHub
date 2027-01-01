@@ -1,4 +1,5 @@
 //! Follows one robot from its selection until another is selected: reports, status reads and maps.
+mod discovery_cache;
 mod floors;
 
 use super::notifications::Notifications;
@@ -154,6 +155,72 @@ struct Worker<'a> {
     shortcuts: Channel<(u64, telemetry::ShortcutPlan)>,
 }
 
+fn project_capabilities(snapshot: &mut Value, robot: &Robot, reused: bool) {
+    use dreame_model::Feature;
+    let freshness = &mut snapshot["freshness"];
+    freshness["capabilities"] = json!(robot.capabilities().is_some());
+    let Some(caps) = robot.capabilities() else {
+        return;
+    };
+    let mut found = Vec::new();
+    if caps.feature(Feature::MultiFloorMap) {
+        found.push("identifiedMultiFloorMap");
+    }
+    if caps.feature(Feature::Shortcuts) {
+        found.push("identifiedShortcuts");
+    }
+    if caps.feature(Feature::CarpetRecognition) {
+        found.push("identifiedCarpetRecognition");
+    }
+    if caps.feature(Feature::AiDetection) {
+        found.push("identifiedAiDetection");
+    }
+    if caps.feature(Feature::SelfWashBase) {
+        found.push("identifiedSelfWashBase");
+    }
+    if caps.feature(Feature::AutoEmptyBase) {
+        found.push("identifiedAutoEmptyBase");
+    }
+    if caps.feature(Feature::MopExtend) {
+        found.push("identifiedMopExtend");
+    }
+    if caps.feature(Feature::Detergent) {
+        found.push("identifiedDetergent");
+    }
+    if caps.feature(Feature::CleaningProgress) {
+        found.push("identifiedCleaningProgress");
+    }
+    if caps.present(dreame_cloud::PropId::new(28, 28)) {
+        found.push("identified28");
+    }
+    if caps.present(dreame_cloud::PropId::new(28, 38)) {
+        found.push("identified38");
+    }
+    if caps.present(dreame_cloud::PropId::new(28, 48)) {
+        found.push("identified48");
+    }
+    if caps.present(dreame_cloud::PropId::new(28, 51)) {
+        found.push("identified51");
+    }
+    if caps.present(dreame_cloud::PropId::new(28, 60)) {
+        found.push("identified60");
+    }
+    if caps.present(dreame_cloud::PropId::new(28, 61)) {
+        found.push("identified61");
+    }
+    if caps.present(dreame_cloud::PropId::new(28, 95)) {
+        found.push("identified95");
+    }
+    freshness["identified"] = json!(found);
+    freshness["discovery"] = json!(if reused {
+        "saved"
+    } else if caps.complete() && caps.counts().2 == 0 {
+        "current"
+    } else {
+        "partial"
+    });
+}
+
 pub(crate) async fn run_worker(
     app: &App,
     epoch: u64,
@@ -162,8 +229,16 @@ pub(crate) async fn run_worker(
     info: DeviceInfo,
 ) {
     let mut robot = Robot::cloud(client.clone(), info.clone());
-    let _ =
-        tokio::time::timeout(Duration::from_secs(35), robot.discover(&Default::default())).await;
+    let remembered = discovery_cache::load(&app.data_dir, id, &robot).await;
+    let reused = remembered.is_some();
+    if let Some(caps) = remembered {
+        robot.set_capabilities(caps);
+    } else if matches!(
+        tokio::time::timeout(Duration::from_secs(35), robot.discover(&Default::default())).await,
+        Ok(Ok(_))
+    ) {
+        discovery_cache::save(&app.data_dir, id, &robot);
+    }
     let robot = Arc::new(robot);
     let started = Instant::now();
     if let Ok(Ok((status, cache))) =
@@ -186,7 +261,7 @@ pub(crate) async fn run_worker(
         if live.snapshot["connection"] == "connecting" {
             live.snapshot["connection"] = json!("stale");
         }
-        live.snapshot["freshness"]["capabilities"] = json!(robot.capabilities().is_some());
+        project_capabilities(&mut live.snapshot, &robot, reused);
     });
     if crate::drive::NavigationRecord::blocked(&app.data_dir, id) {
         crate::drive::follow_navigation(app, robot.clone(), id, epoch, None);
@@ -423,6 +498,7 @@ impl Worker<'_> {
         let Ok(_gate) = self.app.commands.try_lock() else {
             return;
         };
+        discovery_cache::save(&self.app.data_dir, self.id, &candidate);
         let candidate = Arc::new(candidate);
         let detected = maps::map_version(&candidate);
         if detected != self.version {
@@ -437,7 +513,7 @@ impl Worker<'_> {
         self.robot = candidate;
         self.app.update(self.epoch, |live| {
             live.robot = Some(self.robot.clone());
-            live.snapshot["freshness"]["capabilities"] = json!(true);
+            project_capabilities(&mut live.snapshot, &self.robot, false);
             live.snapshot["freshness"]["mqtt"] = json!("unknown");
         });
         self.timers.refresh.reset_immediately();

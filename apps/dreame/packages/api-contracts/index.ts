@@ -434,6 +434,8 @@ export type Snapshot = {
     geometryAt?: number;
     progressAt?: number | null;
     capabilities?: boolean;
+    identified?: string[];
+    discovery?: 'saved' | 'current' | 'partial';
     robot?: string;
     httpData?: string;
     mqttData?: string;

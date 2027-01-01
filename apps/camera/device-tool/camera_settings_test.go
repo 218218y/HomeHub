@@ -212,3 +212,26 @@ func TestPetTrackingAvailability(t *testing.T) {
 		}
 	}
 }
+
+func TestDualDetectionProfile(t *testing.T) {
+	const dual = "mxiang.camera.c500os"
+	for name, prop := range map[string][2]int{"fenceEntry": {17, 3}, "fenceExit": {17, 4}, "fenceOutline": {18, 4}, "crySensitivity": {8, 23}} {
+		wire := cameraSettings(dual)[name]
+		if wire.Siid != prop[0] || wire.Piid != prop[1] || !writableCameraSetting(dual, name) || writableCameraSetting("mxiang.camera.moc006", name) {
+			t.Fatalf("wrong mapping %s", name)
+		}
+		if name != "crySensitivity" {
+			fixture := &settingsFixture{}
+			result, err := runCameraSettings(t.Context(), fixture, "camera", dual, &cameraSettingChange{Setting: name, Expected: json.RawMessage("false"), On: json.RawMessage("true")})
+			if err != nil || fixture.writes != 1 || result[name] != true {
+				t.Fatalf("readback %s: %v", name, err)
+			}
+		}
+	}
+	for _, v := range []int{-1, 0, 1, 2, 3} {
+		_, ok := parseCameraSetting(dual, "crySensitivity", json.RawMessage(fmt.Sprint(v)))
+		if ok != (v >= 0 && v <= 2) {
+			t.Fatal(v)
+		}
+	}
+}

@@ -67,3 +67,13 @@ test('advanced controls require an observed inactive feature and a qualified opt
     assert.equal(validSettingsReply(reply), true);
   }
 });
+
+test('dual camera fence switches and cry levels keep separate value types', () => {
+  const values = { fenceEntry: true, fenceExit: false, fenceOutline: false, crySensitivity: 0 };
+  const options = { crySensitivity: ['low', 'medium', 'high'].map((label, value) => ({ value, label })) };
+  assert.equal(validSettingsReply({ values, options, writable: Object.keys(values) }), true);
+  assert.equal(validSettingChange({ setting: 'crySensitivity', expected: 0, value: 3 }), false);
+  assert.equal(validSettingChange({ setting: 'crySensitivity', expected: 0, value: 2 }), true);
+  assert.equal(validSettingChange({ setting: 'fenceEntry', expected: true, on: false }), true);
+  assert.equal(validSettingChange({ setting: 'fenceExit', expected: true, value: 0 }), false);
+});

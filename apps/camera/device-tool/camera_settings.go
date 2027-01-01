@@ -55,6 +55,10 @@ func detectionLevels(model string) []cameraOption {
 // Keep their wire ids and declared values together, and accept only known values.
 func cameraSettingOptions(model, name string) []cameraOption {
 	switch name {
+	case "crySensitivity":
+		if model == "mxiang.camera.c500os" {
+			return []cameraOption{{0, "low"}, {1, "medium"}, {2, "high"}}
+		}
 	case "detectionSensitivity":
 		return detectionLevels(model)
 	case "alarmInterval":
@@ -239,6 +243,10 @@ func cameraSettings(model string) map[string]cloud.MiotProp {
 		result["zoneOutline"] = cloud.MiotProp{Siid: 8, Piid: 18}
 		result["zoneActive"] = cloud.MiotProp{Siid: 8, Piid: 22}
 		result["petTracking"] = cloud.MiotProp{Siid: 8, Piid: 21}
+		result["fenceEntry"] = cloud.MiotProp{Siid: 17, Piid: 3}
+		result["fenceExit"] = cloud.MiotProp{Siid: 17, Piid: 4}
+		result["fenceOutline"] = cloud.MiotProp{Siid: 18, Piid: 4}
+		result["crySensitivity"] = cloud.MiotProp{Siid: 8, Piid: 23}
 		result["virtualFence"] = cloud.MiotProp{Siid: 17, Piid: 1}
 		result["detectSound"] = cloud.MiotProp{Siid: 8, Piid: 20}
 		result["dualHDR"] = cloud.MiotProp{Siid: 2, Piid: 13}
@@ -366,7 +374,7 @@ func runCameraSettings(ctx context.Context, account powerProperties, did, model 
 		optional := make(map[string]cloud.MiotProp)
 		for name, property := range settings {
 			switch name {
-			case "cruiseActive", "cruiseMinutes", "cruiseMode", "warningActive", "warningPattern", "warningAudio", "warningLight", "zoneActive", "zoneOutline", "virtualFence", "petTracking":
+			case "cruiseActive", "cruiseMinutes", "cruiseMode", "warningActive", "warningPattern", "warningAudio", "warningLight", "zoneActive", "zoneOutline", "virtualFence", "petTracking", "fenceEntry", "fenceExit", "fenceOutline", "crySensitivity":
 				optional[name] = property
 				continue
 			case "detectSound":

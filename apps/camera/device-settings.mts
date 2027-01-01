@@ -37,10 +37,14 @@ const cameraSettingNames = new Set([
   'warningAudio',
   'zoneActive',
   'virtualFence',
+  'fenceEntry',
+  'fenceExit',
+  'fenceOutline',
   'zoneOutline',
   'petTracking',
 ]);
 const numericCameraSettings = new Map([
+  ['crySensitivity', [0, 1, 2]],
   ['detectionSensitivity', [0, 1, 2, 3]],
   ['alarmInterval', Array.from({ length: 30 }, (_, index) => index + 1)],
   ['nightShot', [0, 1, 2]],
@@ -103,6 +107,8 @@ function validOptionLabel(key: string, value: unknown, label: unknown): boolean 
     case 'cruiseMinutes':
     case 'alarmInterval':
       return label === 'minutes';
+    case 'crySensitivity':
+      return label === ['low', 'medium', 'high'][Number(value)];
     case 'detectionSensitivity':
       return /^(low|medium|high)$/.test(label);
     case 'powerFrequency':
