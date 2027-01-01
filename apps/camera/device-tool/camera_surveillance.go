@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/spec8472/xiaomi-viewer/bridge/internal/cloud"
@@ -46,10 +47,37 @@ func sameWindow(left, right surveillanceWindow) bool {
 	return seconds(left.Start) == seconds(right.Start) && seconds(left.End) == seconds(right.End)
 }
 
+func isWindowSetting(name string) bool {
+	return name == "surveillanceWindow" || name == "patrolWindow" || name == "warningWindow"
+}
+func warningKeys() map[string]cloud.MiotProp {
+	return map[string]cloud.MiotProp{"period": {Siid: 18, Piid: 2}, "warningActive": {Siid: 2, Piid: 15}}
+}
+func warningPeriod(raw json.RawMessage) (surveillanceWindow, bool) {
+	var period string
+	if json.Unmarshal(raw, &period) != nil || len(period) != 17 {
+		return surveillanceWindow{}, false
+	}
+	start, end, ok := strings.Cut(period, "-")
+	if !ok || len(start) != 8 || len(end) != 8 {
+		return surveillanceWindow{}, false
+	}
+	for _, bound := range []string{start, end} {
+		t, err := time.Parse("15:04:05", bound)
+		if err != nil || t.Format("15:04:05") != bound {
+			return surveillanceWindow{}, false
+		}
+	}
+	return surveillanceWindow{start, end}, true
+}
+
 func windowChange(change *cameraSettingChange, model string) (surveillanceWindow, surveillanceWindow, bool) {
 	before, beforeOK := readWindowChange(change.Expected)
 	desired, desiredOK := readWindowChange(change.Value)
-	supported := supportsSurveillanceWindow(model)
+	supported := change.Setting == "surveillanceWindow" && supportsSurveillanceWindow(model)
+	if change.Setting == "warningWindow" {
+		supported = model == "mxiang.camera.moc006"
+	}
 	if change.Setting == "patrolWindow" {
 		supported = model == "chuangmi.camera.061a03"
 	}
@@ -67,6 +95,12 @@ func readSurveillance(ctx context.Context, account powerProperties, did string, 
 	found, err := readCameraProperties(ctx, account, did, properties)
 	if err != nil {
 		return surveillanceWindow{}, false
+	}
+	if _, warning := properties["period"]; warning {
+		if string(found["warningActive"]) != "false" {
+			return surveillanceWindow{}, false
+		}
+		return warningPeriod(found["period"])
 	}
 	if _, patrol := properties["cruiseActive"]; patrol && string(found["cruiseActive"]) != "false" {
 		return surveillanceWindow{}, false
@@ -87,6 +121,9 @@ func writeSurveillance(ctx context.Context, account powerProperties, did, model 
 			"surveillanceStart": {Siid: 11, Piid: 3}, "surveillanceEnd": {Siid: 11, Piid: 4},
 			"cruiseActive": {Siid: 11, Piid: 1},
 		}
+	}
+	if change.Setting == "warningWindow" {
+		keys = warningKeys()
 	}
 	before, known := readSurveillance(ctx, account, did, keys)
 	if !known || !sameWindow(before, expected) {
@@ -109,6 +146,10 @@ func writeSurveillance(ctx context.Context, account powerProperties, did, model 
 	}
 	if seconds(before.End) != seconds(desired.End) {
 		properties = append(properties, end)
+	}
+	if period, ok := keys["period"]; ok {
+		period.Value = seconds(desired.Start) + "-" + seconds(desired.End)
+		properties = []cloud.MiotProp{period}
 	}
 	// Send one batch and reconcile both bounds. A device may apply only one
 	// bound. An uncertain or partial result is never written a second time.

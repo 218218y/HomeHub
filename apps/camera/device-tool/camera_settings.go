@@ -274,7 +274,7 @@ func validCameraSettings(req request) bool {
 	if req.Settings == nil {
 		return len(settings) > 0
 	}
-	if req.Settings.Setting == "surveillanceWindow" || req.Settings.Setting == "patrolWindow" {
+	if isWindowSetting(req.Settings.Setting) {
 		_, _, valid := windowChange(req.Settings, req.Model)
 		return valid
 	}

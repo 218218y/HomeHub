@@ -3,13 +3,13 @@ import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import { clockWithSeconds, isWholeDay, type SurveillanceWindow } from '../device-observations.mts';
 
 export type WindowChange = {
-  setting: 'surveillanceWindow' | 'patrolWindow';
+  setting: 'surveillanceWindow' | 'patrolWindow' | 'warningWindow';
   expected: SurveillanceWindow;
   value: SurveillanceWindow;
 };
 type Draft = SurveillanceWindow & { wholeDay: boolean };
 type Props = {
-  patrol?: boolean;
+  setting?: WindowChange['setting'];
   window: SurveillanceWindow;
   writable: boolean;
   disabled: boolean;
@@ -28,8 +28,10 @@ function changed(window: SurveillanceWindow, draft: Draft): SurveillanceWindow {
   };
 }
 
-export function SurveillanceHours({ window, writable, disabled, save, patrol = false }: Props) {
-  const title = patrol ? 'שעות סיור' : 'שעות ניטור ביתי';
+export function SurveillanceHours({ window, writable, disabled, save, setting = 'surveillanceWindow' }: Props) {
+  const patrol = setting === 'patrolWindow';
+  const warning = setting === 'warningWindow';
+  const title = warning ? 'שעות אזהרה' : patrol ? 'שעות סיור' : 'שעות ניטור ביתי';
   const [draft, setDraft] = useState<Draft>();
   return (
     <section className="camera-observation camera-surveillance" aria-label={title}>
@@ -45,7 +47,15 @@ export function SurveillanceHours({ window, writable, disabled, save, patrol = f
             {minutes(window.start)}–{minutes(window.end)}
           </strong>
         )}
-        {!writable && <small>{patrol ? 'לעריכה יש לכבות את הסיור ולרענן' : 'קריאה בלבד במצלמה זו'}</small>}
+        {!writable && (
+          <small>
+            {warning
+              ? 'לעריכה יש לכבות את האזהרה האוטומטית ולרענן'
+              : patrol
+                ? 'לעריכה יש לכבות את הסיור ולרענן'
+                : 'קריאה בלבד במצלמה זו'}
+          </small>
+        )}
       </div>
       {writable &&
         (draft ? (
@@ -55,8 +65,7 @@ export function SurveillanceHours({ window, writable, disabled, save, patrol = f
             edit={setDraft}
             disabled={disabled}
             save={async value => {
-              if (await save({ setting: patrol ? 'patrolWindow' : 'surveillanceWindow', expected: window, value }))
-                setDraft(undefined);
+              if (await save({ setting, expected: window, value })) setDraft(undefined);
             }}
           />
         ) : (
@@ -68,7 +77,7 @@ export function SurveillanceHours({ window, writable, disabled, save, patrol = f
               setDraft({ start: minutes(window.start), end: minutes(window.end), wholeDay: isWholeDay(window) })
             }
           >
-            {patrol ? 'עריכת שעות סיור' : 'עריכת שעות ניטור'}
+            {warning ? 'עריכת שעות אזהרה' : patrol ? 'עריכת שעות סיור' : 'עריכת שעות ניטור'}
           </button>
         ))}
     </section>
