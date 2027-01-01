@@ -1835,9 +1835,7 @@ async function exerciseRecordingControl(browser, mount = '') {
     assert.ok(switchSize && switchSize.width >= 40 && switchSize.width <= 46 && switchSize.height <= 28);
     assert.equal(await power.getAttribute('role'), 'switch');
     await trackingSwitch.click();
-    await page.waitForFunction(
-      () => document.querySelector('#camera-device-settings-fields input:enabled')?.checked === true,
-    );
+    await trackingSwitch.and(page.locator('input:enabled:checked')).waitFor();
     assert.equal(settingCommands.length, 1);
     assert.equal(await deviceSettings.getByRole('switch', { name: /Home Surveillance/ }).count(), 0);
     assert.equal(await deviceSettings.getByRole('switch', { name: 'מעקב אחר תנועה' }).isDisabled(), true);
