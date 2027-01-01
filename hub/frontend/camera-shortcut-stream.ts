@@ -76,6 +76,7 @@ export type Zoom = ReturnType<typeof attachZoom>;
 
 export function useFullscreen(
   stage: RefObject<HTMLDivElement | null>,
+  screen: RefObject<HTMLDivElement | null>,
   fullscreen: RefObject<HTMLButtonElement | null>,
   viewer: RefObject<Viewer | undefined>,
   zoom: RefObject<Zoom | undefined>,
@@ -83,21 +84,22 @@ export function useFullscreen(
   const [expanded, setExpanded] = useState(false);
   useEffect(() => {
     const host = stage.current,
+      picture = screen.current,
       button = fullscreen.current;
-    if (!host || !button) return;
+    if (!host || !picture || !button) return;
     const lifetime = new AbortController();
     const controls = bindFullscreen(host, button, full => {
       zoom.current?.setMode(full ? 'fullscreen' : 'page');
       setExpanded(full);
     });
-    bindPlaybackActivity(host, { signal: lifetime.signal });
+    bindPlaybackActivity(picture, { signal: lifetime.signal });
     viewer.current = controls;
     return () => {
       lifetime.abort();
       viewer.current = undefined;
       void controls.close(false);
     };
-  }, [stage, fullscreen, viewer, zoom]);
+  }, [stage, screen, fullscreen, viewer, zoom]);
   return expanded;
 }
 
@@ -122,7 +124,7 @@ export function useSavedLayout(gateway: boolean) {
 }
 
 /** The quality that was chosen for this camera, shared with the camera page. */
-export function useSavedQuality(id: string, onChange: () => void) {
+export function useSavedQuality(id: string, layer: RefObject<HTMLDivElement | null>) {
   const [preference] = useState(() => {
     try {
       return createLiveQualityPreference(localStorage);
@@ -131,14 +133,12 @@ export function useSavedQuality(id: string, onChange: () => void) {
     }
   });
   const [quality, setQuality] = useState<Quality>(() => asQuality(preference.valueFor(id)));
-  const changed = useEffectEvent(onChange);
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if (event.key !== liveQualityKey && event.key !== null) return;
       try {
         if (event.storageArea === localStorage && preference.sync(localStorage.getItem(liveQualityKey))) {
           setQuality(asQuality(preference.valueFor(id)));
-          changed();
         }
       } catch {
         /* Browser storage is optional. */
@@ -147,7 +147,18 @@ export function useSavedQuality(id: string, onChange: () => void) {
     window.addEventListener('storage', sync);
     return () => window.removeEventListener('storage', sync);
   }, [id, preference]);
-  return { quality, preference, setQuality };
+  return {
+    quality,
+    setQuality(value: Quality) {
+      setQuality(value);
+      preference.setCamera(id, value);
+    },
+    /** What the camera is asked for. By itself it follows the size of the tile. */
+    profile(value: Quality) {
+      if (value !== 'auto') return value;
+      return (layer.current?.clientWidth ?? 0) * Math.min(2, window.devicePixelRatio || 1) <= 520 ? 'low' : 'high';
+    },
+  };
 }
 
 /** The camera's name, power and abilities, read again and again while the tile is seen. */
@@ -179,22 +190,22 @@ export function useCameraReading({
 
 /**
  * Whether the tile has its place on the screen, and whether it is seen there: another browser tab hides it and takes
- * nothing from its place. `onHide` runs when it loses the place, `onLeave` when it leaves the page.
+ * nothing from its place. `onHide` runs when it loses the place, and hears whether the whole page is left.
  */
-export function useOnScreen(layer: RefObject<HTMLDivElement | null>, onHide: () => void, onLeave: () => void) {
+export function useOnScreen(layer: RefObject<HTMLDivElement | null>, onHide: (leaving: boolean) => void) {
   const [placed, setPlaced] = useState(false);
   const [visible, setVisible] = useState(false);
   const hidden = useEffectEvent(onHide);
-  const left = useEffectEvent(onLeave);
   useEffect(() => {
     const node = layer.current;
     if (!node) return;
     let inView = false;
-    const hide = () => {
-      hidden();
+    const hide = (leaving = false) => {
+      hidden(leaving);
       setPlaced(false);
       setVisible(false);
     };
+    const leave = () => hide(true);
     const update = () => {
       if (!inView) return hide();
       setPlaced(true);
@@ -209,13 +220,12 @@ export function useOnScreen(layer: RefObject<HTMLDivElement | null>, onHide: () 
     );
     observer.observe(node);
     document.addEventListener('visibilitychange', update);
-    window.addEventListener('pagehide', hide);
+    window.addEventListener('pagehide', leave);
     window.addEventListener('pageshow', update);
     return () => {
-      left();
       observer.disconnect();
       document.removeEventListener('visibilitychange', update);
-      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('pagehide', leave);
       window.removeEventListener('pageshow', update);
     };
   }, [layer]);
@@ -335,16 +345,14 @@ export function openStream({
     sound: (value: boolean) => void;
     status: (value: string) => void;
     resolution: (value: string) => void;
-    failed: () => void;
+    failed: (reason: string | undefined) => void;
   };
 }) {
   const playback = startLiveSession<Player>({
     open: (visible, fail) =>
       createMsePlayer(Source, node, attempt.url, visible, fail, attempt.stream.mode === 'xiaomi', attempt.sound),
     visible: () => !document.hidden,
-    failed() {
-      report.failed();
-    },
+    failed: report.failed,
     playing() {
       playback.setDeadline();
       report.playing(true);

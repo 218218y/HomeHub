@@ -1,9 +1,22 @@
 import test from 'node:test';
 import { savedDualView, savedLiveEngine, savedStreamPolicy } from '../public/layout-preference.js';
 import assert from 'node:assert/strict';
-import { exclusiveLens, liveEngine, recoverNative, suspendLive } from '../public/live-policy.js';
+import {
+  engineRetryDelay,
+  exclusiveLens,
+  liveEngine,
+  nativeRetryDelay,
+  recoverNative,
+  suspendLive,
+} from '../public/live-policy.js';
 
 const camera = { preference: 'go2rtc', control: false, supported: true, go2rtcAvailable: true };
+test('a lost picture waits longer after every try, and never more than a minute or so', () => {
+  const direct = [0, 1, 2, 3, 4, 9].map(retries => nativeRetryDelay('connectionClosed', retries));
+  const floors = [750, 1500, 3000, 24000, 48000, 60000];
+  direct.forEach((wait, n) => assert.ok(wait >= floors[n] && wait <= floors[n] + 1000, n + ': ' + wait));
+  assert.deepEqual([0, 1, 2, 3, 4, 9].map(engineRetryDelay), [750, 2000, 15000, 30000, 60000, 60000]);
+});
 test('enlargement does not request a new engine; only the explicit control or grid preference does', () => {
   assert.equal(liveEngine(camera).engine, 'go2rtc');
   assert.equal(liveEngine({ ...camera, control: true }).engine, 'xiaomi');

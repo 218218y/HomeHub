@@ -112,7 +112,7 @@ foreach ($id in $components) {
                 Set-Content -LiteralPath (Join-Path $bundle 'node-version.txt') -Value $nodeVersion -Encoding ASCII
             }
             'hub' {
-                Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/server.mts","$root/hub/shortcut-http.mts","$root/hub/rules-http.mts","$root/hub/rule-devices.mts","$root/hub/native-schedules.mts","$root/hub/schedule-results.mts","$root/hub/app-requests.mts","$root/platform/rpc.mts","$root/platform/record.mts" -Destination $bundle
+                Copy-Item -LiteralPath "$root/hub/server.mjs","$root/hub/server.mts","$root/hub/shortcut-http.mts","$root/hub/shortcut-upstream.mts","$root/hub/camera-device-relay.mts","$root/hub/rules-http.mts","$root/hub/rule-devices.mts","$root/hub/native-schedules.mts","$root/hub/schedule-results.mts","$root/hub/app-requests.mts","$root/platform/rpc.mts","$root/platform/record.mts" -Destination $bundle
                 Copy-Item -LiteralPath "$root/platform/upstream-websocket.mts" -Destination "$bundle/stream-relay.mts"
                 Copy-Item -LiteralPath "$root/shared/contracts/home-rules.mts" -Destination "$bundle/home-rules-contract.mts"
                 Copy-Item -LiteralPath "$root/shared/contracts/rest-days.mts" -Destination $bundle

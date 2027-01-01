@@ -616,27 +616,25 @@ input.shortcut-slider:disabled { opacity:.6; cursor:default; }
 
 .camera-shortcut { margin:0 10px 10px; min-width:0; }
 .camera-shortcut-stage {
-  --tile-key:clamp(26px,8.9cqw,42px);
-  --tile-inset:clamp(6px,2.2cqw,14px);
-  width:100%; border:1px solid var(--shortcut-border); border-radius:var(--radius-2xl);
+  position:relative; min-width:0; overflow:hidden; isolation:isolate; container-type:inline-size;
+  border:1px solid var(--shortcut-border); border-radius:var(--radius-2xl); background:#000;
 }
+.camera-shortcut-stage > .tile-screen { --tile-key:clamp(26px,8.9cqw,42px); --tile-inset:clamp(6px,2.2cqw,14px); background:#000; }
 .camera-shortcut-stage .tile-stack { gap:clamp(2px,1cqw,6px); }
-.camera-shortcut-stage { background:#000; }
 .camera-shortcut-video { position:absolute; inset:0; }
 .camera-shortcut-video video { display:block; width:100%; height:100%; object-fit:contain; }
 .camera-shortcut-stage:focus-visible { outline:2px solid var(--shortcut-color,#e6bd87); outline-offset:2px; }
 
-.camera-shortcut-stage.viewer-fullscreen { width:100%; height:100%; aspect-ratio:auto; border:0; border-radius:0; }
-.camera-shortcut-stage.viewer-fullscreen-fallback { position:fixed; inset:0; z-index:1000; width:100dvw; height:100dvh; }
+.camera-shortcut-stage.viewer-fullscreen { position:fixed; border:0; border-radius:0; }
 .camera-shortcut:has(.viewer-fullscreen-fallback)::after { content:''; display:block; aspect-ratio:16/9; }
 html.viewer-scroll-lock { overflow:hidden; }
-.camera-shortcut-stage.viewer-fullscreen { --tile-inset:max(12px,3cqw,env(safe-area-inset-top),env(safe-area-inset-left)); }
+.camera-shortcut-stage.viewer-fullscreen > .tile-screen { --tile-inset:max(12px,3cqw,env(safe-area-inset-top),env(safe-area-inset-left)); }
 .camera-shortcut .tile-button > svg, .camera-shortcut .ptz-arrows svg {
   fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round;
 }
 .camera-shortcut-stage :is(.tile-button,.playback,.tile-stack,.tile-quality)[hidden] { display:none; }
-.camera-shortcut[data-state="idle"] .tile-screen > :is(.tile-corners,.tile-quality),
-.camera-shortcut[data-state="idle"] .tile-screen > :is(.tile-corners,.tile-quality,.tile-stack) > button,
+.camera-shortcut-stage[data-state="idle"]:not(.archive-handoff) > .tile-screen > :is(.tile-corners,.tile-quality),
+.camera-shortcut-stage[data-state="idle"]:not(.archive-handoff) > .tile-screen > :is(.tile-corners,.tile-quality,.tile-stack) > button,
 .camera-shortcut-stage .tile-stack > .action-record[aria-pressed="true"] {
   opacity:1; pointer-events:auto;
 }
@@ -645,7 +643,7 @@ html.viewer-scroll-lock { overflow:hidden; }
   max-width:45%; margin:0; padding:4px 8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   border-radius:var(--radius-md); color:#fff; background:#111820c9; font-size:clamp(13px,4cqw,17px); font-weight:var(--weight-strong); pointer-events:none;
 }
-.camera-shortcut[data-state="live"] .tile-name, .camera-shortcut-stage[data-archive="true"] .tile-name,
+.camera-shortcut-stage[data-state="live"] .tile-name,
 .camera-shortcut-live-label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); padding:0; }
 .camera-shortcut-status, .camera-shortcut-power-status, .camera-shortcut-stage .talk-status {
   position:absolute; z-index:4; margin:0; padding:4px 8px; border-radius:var(--radius-md);
@@ -656,6 +654,8 @@ html.viewer-scroll-lock { overflow:hidden; }
   top:calc(50% + var(--tile-play-key) / 2 + 6px); left:50%; transform:translateX(-50%);
 }
 .camera-shortcut-status:empty { display:none; }
+/* An open timeline lies over the lower half of a small picture. */
+.timeline-open:not(.viewer-fullscreen) .camera-shortcut-status { top:var(--tile-inset); max-width:50%; }
 /* The notices stand over the button of the recordings; what is said beside a recording stands in a second row. */
 .camera-shortcut-stage .tile-stack { --note-row:calc(var(--viewer-handle) - var(--tile-inset) + 4px); --note-second-row:calc(var(--note-row) + var(--tile-key) + 9px); }
 .camera-shortcut-power-status { left:calc(100% + 8px); bottom:var(--note-row); max-width:min(55cqw,260px); }
@@ -670,12 +670,8 @@ html.viewer-scroll-lock { overflow:hidden; }
 .camera-shortcut-dialog { max-inline-size:min(90vw,420px); border:1px solid var(--edge); border-radius:var(--radius-3xl); padding:18px; background:var(--surface); color:var(--text); }
 .camera-shortcut-dialog::backdrop { background:#101417b8; }
 .camera-shortcut-compatibility { position:absolute; z-index:5; bottom:var(--tile-inset); right:var(--tile-inset); }
-.camera-shortcut-stage[data-archive="true"] > .tile-corners { z-index:9; }
-.camera-shortcut-archive { position:absolute; inset:0; z-index:2; color:#fff; background:#080b0e; container-type:inline-size; overflow:hidden; }
-.camera-shortcut-archive > .tile-screen { width:100%; height:100%; border:0; border-radius:0; }
-.camera-shortcut-archive { --tile-key:clamp(26px,8.9cqw,42px); --tile-inset:clamp(6px,2.2cqw,14px); }
-.camera-shortcut-archive .camera-archive-dock[hidden] { display:none; }
-.camera-shortcut-stage[data-archive="true"] .tile-name { display:none; }
+.timeline-open .camera-shortcut-compatibility { bottom:calc(var(--viewer-timeline-height,0px) + var(--tile-inset)); }
+.archive-handoff :is(.camera-shortcut-status,.camera-shortcut-compatibility) { visibility:hidden; }
 /* The sign that something went wrong, and its list, here and in the management page. */
 #home-problems:empty { display: none; }
 .home-tools .icon-button.home-alert { position: relative; color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, var(--edge)); }

@@ -33,6 +33,8 @@ export type CameraShortcut = {
   liveRecording: boolean;
   go2rtcRecording: boolean;
   archiveRecording: boolean;
+  eventMetadata: boolean;
+  catalogWarmup: boolean;
 };
 
 const object = (value: unknown): value is Record<string, unknown> =>
@@ -59,6 +61,8 @@ const flags = [
   'liveRecording',
   'go2rtcRecording',
   'archiveRecording',
+  'eventMetadata',
+  'catalogWarmup',
 ] as const;
 
 export function projectCameraShortcut(layoutId: string, payload: unknown): CameraShortcut | null {
@@ -105,6 +109,8 @@ export function projectCameraShortcut(layoutId: string, payload: unknown): Camer
     liveRecording: direct && features?.liveRecording === true,
     go2rtcRecording: go2rtc && features?.go2rtcRecording === true,
     archiveRecording: features?.archiveRecording === true,
+    eventMetadata: features?.eventMetadata === true,
+    catalogWarmup: features?.catalogWarmup === true,
   };
 }
 
@@ -163,6 +169,8 @@ export function decodeCameraShortcut(layoutId: string, input: unknown): CameraSh
     liveRecording: row.liveRecording === true,
     go2rtcRecording: row.go2rtcRecording === true,
     archiveRecording: row.archiveRecording === true,
+    eventMetadata: row.eventMetadata === true,
+    catalogWarmup: row.catalogWarmup === true,
   };
 }
 

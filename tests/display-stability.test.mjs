@@ -824,7 +824,7 @@ test(
       await page.evaluate(() => document.activeElement?.blur());
       await picture.hover({ position: { x: 65, y: 80 } });
       await page.waitForFunction(() =>
-        document.querySelector('.camera-shortcut-stage').classList.contains('playback-active'),
+        document.querySelector('.camera-shortcut-stage > .tile-screen').classList.contains('playback-active'),
       );
       await page.waitForFunction(() => {
         const playback = document.querySelector('.camera-shortcut-stage .playback');
@@ -938,7 +938,14 @@ test(
       await card.getByText('תוצאת פקודת התנועה אינה ידועה.').waitFor();
       await card.getByText('תוצאת פקודת התנועה אינה ידועה.').waitFor({ state: 'hidden' });
       assert.equal(controls.length, 3);
-      await page.evaluate(() => window.fixtureSessions[0].fail('format'));
+      // A picture that is lost returns by itself, and a pause while it waits is a pause.
+      const fail = reason => page.evaluate(reason => window.fixtureSessions.at(-1).fail(reason), reason);
+      await fail('connectionClosed');
+      await video.waitFor({ state: 'detached' });
+      await card.getByText('בשידור חי', { exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => window.fixtureSessions.length), 2);
+      // A format that the browser cannot play needs another view.
+      await fail('format');
       await card.getByRole('button', { name: 'תצוגת תאימות' }).click();
       const iframe = card.locator('iframe');
       await iframe.scrollIntoViewIfNeeded();
@@ -1158,7 +1165,7 @@ test(
 // A provider/browser can insert its own frame, with its own layout. HomeHub
 // must never resize it when the local gateway goes full viewport.
 test(
-  'Camera shortcut confirms power, releases the microphone, saves recording and returns from the archive',
+  'Camera shortcut confirms power, records, moves to saved angles and shows its recordings beside the live picture',
   { timeout: 60000 },
   async t => {
     const { chromium } = await import(pathToFileURL(process.env.PLAYWRIGHT_PATH));
@@ -1224,7 +1231,7 @@ test(
             freshness: 'current',
             power: on ? 'allowed' : 'off',
             powerControl: true,
-            move: false,
+            move: true,
             shared: false,
             qualities: false,
             recordings: true,
@@ -1232,6 +1239,9 @@ test(
             liveRecording: true,
             go2rtcRecording: false,
             archiveRecording: false,
+            eventMetadata: false,
+            catalogWarmup: true,
+            addressStatus: 'ready',
           },
         },
       }),
@@ -1272,11 +1282,27 @@ test(
       start = Date.parse(date + 'T10:00:00+02:00') / 1000;
     const archiveFile = await readFile(new URL('fixtures/archive-av-red.mp4', import.meta.url));
     const archiveReads = [];
-    await page.route(endpoint + '/archive/**', route => {
+    const warmed = [],
+      turns = [];
+    const corner = { id: 'e'.repeat(24), name: 'פינת הכניסה', angle: 40, elevation: 10 };
+    let showList;
+    const listWaits = new Promise(resolve => (showList = resolve));
+    await page.route(endpoint + '/api/devices/' + id + '/**', async route => {
       const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/catalog-warmup')) {
+        warmed.push(await page.locator('.camera-shortcut-video video').count());
+        return route.fulfill({ json: { status: 'refreshed', retryInMs: 300000 } });
+      }
+      if (url.pathname.endsWith('/angles')) return route.fulfill({ json: { angles: [corner] } });
+      if (url.pathname.endsWith('/angle')) {
+        const { target } = route.request().postDataJSON();
+        if (target) turns.push(target);
+        return route.fulfill({ json: target ?? { angle: 0, elevation: 0 } });
+      }
       archiveReads.push(url);
       if (url.pathname.endsWith('/session')) return route.fulfill({ contentType: 'text/plain', body: '' });
-      if (url.pathname.endsWith('/catalog')) {
+      if (url.pathname.endsWith('/archive')) {
+        await listWaits;
         const requested = url.searchParams.get('date');
         const at = Number(url.searchParams.get('at'));
         const clip = { start, duration: 4 };
@@ -1363,31 +1389,45 @@ test(
     assert.equal(download.suggestedFilename(), 'fixture.mp4');
     assert.equal(recordings.filter(data => data.action === 'start').length, 1);
     assert.ok(recordings.every(data => data.id === recordings[0].id && data.generation === receipt));
+    // The saved angles lie beside the picture, which goes on while the camera turns.
+    const playing = await live.elementHandle();
+    await clickControl(card.getByRole('button', { name: 'זוויות שמורות – מצלמת בדיקה' }));
+    await page.getByRole('button', { name: corner.name, exact: true }).click();
+    while (!turns.length) await page.waitForTimeout(20);
+    assert.deepEqual(turns, [{ angle: corner.angle, elevation: corner.elevation }]);
+    await page.keyboard.press('Escape');
+    // The list was read beside the live picture, before anybody asked for it.
+    while (!warmed.length) await page.waitForTimeout(20);
+    assert.ok(warmed.every(pictures => pictures === 1));
+    const sameLive = () => live.evaluate((video, before) => video === before && !video.paused, playing);
     await clickControl(card.getByRole('button', { name: 'ציר הקלטות', exact: true }));
-    const archive = card.getByRole('region', { name: 'הקלטות מכרטיס זיכרון' });
-    await live.waitFor({ state: 'detached' });
-    const timeline = archive.locator('.archive-day-rail');
+    while (!archiveReads.some(url => url.pathname.endsWith('/archive'))) await page.waitForTimeout(20);
+    assert.equal(await sameLive(), true, 'the picture goes on while the list is read');
+    showList();
+    const timeline = card.locator('.archive-day-rail');
     await timeline.waitFor();
     const rail = timeline.locator('.day-rail-track input');
-    while (!archiveReads.some(url => url.searchParams.has('refresh'))) await page.waitForTimeout(20);
+    assert.equal(await sameLive(), true, 'the picture goes on beside the list');
     await rail.evaluate((input, seconds) => {
       input.value = String(seconds);
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.dispatchEvent(new Event('change', { bubbles: true }));
     }, start);
-    await page.waitForFunction(() => document.querySelector('.camera-shortcut-archive video').currentTime > 0);
-    const opened = archiveReads.find(url => url.pathname.endsWith('/catalog'));
-    const fromCard = archiveReads.find(url => url.searchParams.has('refresh'));
+    await page.waitForFunction(
+      () => document.querySelector('.camera-shortcut-stage.archive-handoff .archive-screen video')?.currentTime > 0,
+    );
+    assert.equal(await live.count(), 0, 'a recording that is chosen takes the camera');
+    const opened = archiveReads.find(url => url.pathname.endsWith('/archive'));
     assert.equal(opened.searchParams.get('cacheOnly'), '1', 'the saved list is shown before the card is read');
-    assert.equal(fromCard.searchParams.get('date'), opened.searchParams.get('date'));
     const expanded = page.locator('.camera-shortcut-stage.viewer-fullscreen');
     await picture.dblclick({ position: { x: 120, y: 60 } });
     await expanded.waitFor();
     await picture.dblclick({ position: { x: 120, y: 160 } });
     await expanded.waitFor({ state: 'detached' });
-    assert.equal(await archive.count(), 1);
-    await archive.getByRole('button', { name: 'חזרה לשידור חי' }).click();
-    await archive.waitFor({ state: 'detached' });
+    // The timeline folds with the full screen, and its button opens it again.
+    await card.getByRole('button', { name: 'ציר הקלטות', exact: true }).click();
+    await card.getByRole('button', { name: 'חזרה לשידור חי' }).click();
+    await card.locator('.archive-handoff').waitFor({ state: 'detached' });
     await card.getByText('בשידור חי', { exact: true }).waitFor();
     assert.equal(await card.locator('iframe').count(), 0);
   },

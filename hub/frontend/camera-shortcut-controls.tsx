@@ -1,5 +1,6 @@
 // The buttons over the picture of a camera tile.
 import { Icon } from '../../shared/ui/react/Icon.tsx';
+import { cardTimeline } from '../../apps/camera/web/archive-workspace.tsx';
 import { CameraShortcutPower } from './camera-shortcut-power.tsx';
 import { CameraShortcutMedia } from './camera-shortcut-media.tsx';
 import { fault } from './camera-shortcut-stream.ts';
@@ -26,27 +27,32 @@ export function CornerButtons({ tile }: { tile: CameraTile }) {
   );
 }
 
-/** Opens the recordings, from the same place as on the camera page. */
+/** Opens the recordings, from the same place and in the same way as on the camera page. */
 export function RecordingsButton({ tile }: { tile: CameraTile }) {
-  const { camera, group, inArchive, shownCurrent, powerBlocked, press } = tile;
-  if (!camera?.recordings || !group || inArchive) return null;
+  const { camera, group, shownCurrent, press } = tile;
+  const { engaged, timelineOpen, approachTimeline } = tile.review;
   return (
     <button
       type="button"
       className="archive-timeline-trigger"
       aria-label="ציר הקלטות"
-      aria-expanded="false"
+      aria-expanded={timelineOpen}
+      aria-controls={timelineOpen && camera ? cardTimeline(camera.id) : undefined}
       data-no-reorder=""
-      disabled={camera.power !== 'allowed' || !shownCurrent || powerBlocked}
+      hidden={!camera?.recordings || !group}
+      disabled={!engaged && !timelineOpen && (camera?.power !== 'allowed' || !shownCurrent)}
+      onPointerEnter={event => {
+        if (event.pointerType === 'mouse') approachTimeline();
+      }}
       onClick={() => press({ kind: 'archive' })}
     />
   );
 }
 
 export function PlayButton({ tile }: { tile: CameraTile }) {
-  const { inArchive, pause, attempt, ready, shownCurrent, visible, powerBlocked, press } = tile;
+  const { pause, attempt, ready, shownCurrent, visible, powerBlocked, press } = tile;
   return (
-    <div className="playback" hidden={inArchive} data-no-reorder="">
+    <div className="playback" data-no-reorder="">
       <button
         className="tile-button play-control camera-shortcut-play"
         type="button"
@@ -65,7 +71,6 @@ export function PlayButton({ tile }: { tile: CameraTile }) {
 
 export function DeviceButtons({ tile }: { tile: CameraTile }) {
   const {
-    inArchive,
     playing,
     sound,
     toggleSound,
@@ -91,7 +96,7 @@ export function DeviceButtons({ tile }: { tile: CameraTile }) {
     setStatus,
   } = tile;
   return (
-    <div className="tile-stack tile-controls" hidden={inArchive} data-no-reorder="">
+    <div className="tile-stack tile-controls" data-no-reorder="">
       {playing && (
         <button
           className="tile-button"

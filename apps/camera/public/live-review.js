@@ -2,12 +2,14 @@
 import { createArchive } from './archive-dialog.js';
 import { claimArchives } from './archive-presence.js';
 import { bindCardReview } from './camera-card-review.js';
+import { mountCardWorkspace } from './camera-shell.js';
 import { canUseNativeActions, samePhysical, shownIn } from './live-choice.js';
 import { releaseControl } from './live-focus.js';
 import { byId, devices, page, preferences } from './live-page.js';
 import { syncCameraSessions } from './live-player.js';
 import { updateToolbar } from './live-tile.js';
 import { scheduleCatalogueRefresh } from './live-warmup.js';
+import { mount } from './runtime.js';
 
 /**
  * @typedef {import('./live-page.js').Camera} Camera
@@ -84,6 +86,8 @@ export function syncCardReviewFullscreen() {
 
 /** @type {Parameters<typeof bindCardReview<Camera>>[1]} */
 const cardReviewHost = {
+  mount,
+  workspace: mountCardWorkspace,
   zoomMode: shownIn,
   recordAudio: page.canControl ? () => page.recordAudio : undefined,
   siblings: camera => [...devices.values()].filter(item => samePhysical(camera, item)),

@@ -103,6 +103,7 @@ export function buildCard(id, name, layoutId, presentation) {
       camera.angleState = next;
       if (!camera.controlsLifetime.signal.aborted) updateTile(camera);
     },
+    { mount },
   );
   camera.cancelMove = () => {
     movement.cancel();

@@ -6,7 +6,9 @@ import { devices, page } from './live-page.js';
 import { clearPlayback, reconcile } from './live-player.js';
 import {
   canVerifyRejectedAddress,
+  engineRetryDelay,
   nativeBusy,
+  nativeRetryDelay,
   recoverNative,
   repairedEnginePeers,
   reserveAddressLookup,
@@ -56,7 +58,7 @@ export function retryAfter(camera, delay) {
 /** @param {Camera} camera */
 function waitForCamera(camera, message = disconnected) {
   camera.error = message;
-  retryAfter(camera, Math.min(60000, 15000 * 2 ** Math.min(2, Math.max(0, camera.retries - 3))));
+  retryAfter(camera, engineRetryDelay(Math.max(2, camera.retries - 1)));
 }
 
 /** @param {Camera} camera @param {Player | null} player @param {string} [failure] */
@@ -91,12 +93,12 @@ export function recoverPlayback(camera, player, failure) {
       if (canLocate && camera.features?.locate) void locateCamera(camera, { checkNetwork: true, direct: true });
       else {
         if (message) camera.error = message;
-        retryAfter(camera, nativeBusy(failure) ? 2000 : 750 * 2 ** retries + Math.floor(Math.random() * 250));
+        retryAfter(camera, nativeRetryDelay(failure, retries));
       }
     } else if (action === 'backoff') {
       camera.nativeRetries = Math.min(7, retries + 1);
       camera.error = nativeBusy(failure) ? 'ממתין לשחרור המצלמה. המערכת תנסה שוב.' : (message ?? disconnected);
-      retryAfter(camera, Math.min(60000, 1500 * 2 ** camera.nativeRetries) + Math.floor(Math.random() * 1000));
+      retryAfter(camera, nativeRetryDelay(failure, retries));
     } else {
       camera.nativeFailed = true;
       camera.recoveryBlocked = true;
@@ -133,8 +135,8 @@ export function recoverPlayback(camera, player, failure) {
     retryAfter(camera, 500);
     return;
   }
-  const delay = [750, 2000][camera.retries++];
-  if (delay) retryAfter(camera, delay);
+  const retries = camera.retries++;
+  if (retries < 2) retryAfter(camera, engineRetryDelay(retries));
   else if (canLocate) {
     clearPlayback(camera, true);
     void locateCamera(camera, { checkNetwork });

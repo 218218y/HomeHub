@@ -13,7 +13,6 @@ import {
 } from './frontend/dreame-shortcut-contract.mts';
 import {
   cameraControlIntent,
-  cameraInventoryPath,
   cameraMovePath,
   cameraPowerIntent,
   cameraPowerPath,
@@ -25,80 +24,15 @@ import {
   cameraStreamPath,
   cameraTalkIntent,
   decodeCameraPower,
-  projectCameraShortcut,
 } from './frontend/camera-shortcut-contract.mts';
+import { cameraDeviceRequest, relayCameraDevice } from './camera-device-relay.mts';
+import { incoming, mediaStream, readCameraShortcut, upstreamJson, uuid, type SendJson } from './shortcut-upstream.mts';
 import { relayWebSocket } from './stream-relay.mts';
 import { traceHeaders } from './request-log.mts';
-import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import type { IncomingMessage as RequestMessage } from 'node:http';
 import type { ServerResponse as Reply } from 'node:http';
-type SendJson = (res: Reply, code: number, value: unknown) => void;
-
-// Only fixed loopback endpoints. Never forward incoming headers, cookies,
-// redirects or arbitrary URLs. Credentials live only within one exchange.
-const MAX_RESPONSE = 1024 * 1024;
-
-// Node fetch returns a node:stream/web stream. The DOM declarations disagree
-// with Node on the optional value of the terminal read result.
-function mediaStream(body: NonNullable<Response['body']>) {
-  return Readable.fromWeb(body as import('node:stream/web').ReadableStream<Uint8Array>);
-}
-async function boundedBody(response: Response, limit: number) {
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('Missing response');
-  const chunks = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > limit) throw new Error('Response too large');
-      chunks.push(value);
-    }
-    return Buffer.concat(chunks);
-  } finally {
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
-}
-export async function incoming(req: RequestMessage, limit: number = 1024) {
-  if (
-    req.headers['content-type'] !== 'application/json' ||
-    req.headers['transfer-encoding'] ||
-    !/^\d{1,5}$/.test(req.headers['content-length'] ?? '') ||
-    Number(req.headers['content-length']) > limit
-  )
-    throw new Error('Invalid request');
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limit) throw new Error('Invalid request');
-    chunks.push(chunk);
-  }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-}
-async function upstreamJson(response: Response) {
-  if (!/^application\/json\b/i.test(response.headers.get('content-type') ?? '')) {
-    await response.body?.cancel();
-    throw new Error('Invalid response');
-  }
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await boundedBody(response, MAX_RESPONSE)));
-}
-
-async function readCameraShortcut(upstream: string, id: string, signal: AbortSignal) {
-  const response = await fetch(upstream + cameraInventoryPath(id), { signal, redirect: 'error' });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error('Camera inventory unavailable');
-  }
-  const value = projectCameraShortcut(id, await upstreamJson(response));
-  signal.throwIfAborted();
-  return value;
-}
 
 async function cameraExchange(
   upstream: string,
@@ -243,7 +177,6 @@ async function cameraTalkExchange(
 
 const recordings: Map<string, { expires: number }> = new Map();
 const downloads: Map<string, { layoutId: string; upstream: string; expires: number }> = new Map();
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const prune = <T extends { expires: number }>(map: Map<string, T>, now: number) => {
   for (const [key, entry] of map) if (entry.expires <= now) map.delete(key);
 };
@@ -333,98 +266,6 @@ async function cameraRecordingDownload(
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
   });
-  await pipeline(mediaStream(response.body), res, { signal });
-}
-
-async function cameraArchive(
-  res: Reply,
-  upstream: string,
-  layoutId: string,
-  endpoint: string,
-  params: URLSearchParams,
-  json: SendJson,
-  signal: AbortSignal,
-) {
-  const expected = params.get('camera');
-  const view = params.get('view');
-  const session = endpoint === 'session';
-  const catalog = endpoint === 'catalog';
-  // The list of a day is read without holding the camera. Playing from it needs the page's own view.
-  const listOnly = catalog && !params.has('at') && view === null;
-  const allowed = session
-    ? ['camera', 'view']
-    : catalog
-      ? ['camera', 'view', 'date', 'refresh', 'at', 'cacheOnly']
-      : ['camera', 'view', 'offset', 'speed', 'stream', 'receipt', 'continuous'];
-  if (
-    !/^[a-f0-9]{24}$/.test(expected ?? '') ||
-    (view !== null && !uuid.test(view)) ||
-    [...params.keys()].some(key => params.getAll(key).length !== 1 || !allowed.includes(key)) ||
-    (session && !view) ||
-    (catalog &&
-      ((params.has('date') && !/^\d{4}-\d\d-\d\d$/.test(params.get('date') ?? '')) ||
-        (params.has('at') && (!/^[1-9]\d{0,9}$/.test(params.get('at') ?? '') || params.has('date'))) ||
-        (params.has('refresh') && params.get('refresh') !== '1') ||
-        (params.has('cacheOnly') && (params.get('cacheOnly') !== '1' || params.has('refresh') || view !== null)))) ||
-    (!session &&
-      !catalog &&
-      (params.get('stream') !== '1' ||
-        (params.has('continuous') && params.get('continuous') !== '1') ||
-        params.get('receipt') !== '1' ||
-        (params.has('offset') && !/^\d{1,10}$/.test(params.get('offset') ?? '')) ||
-        (params.has('speed') && !['4', '16'].includes(params.get('speed') ?? ''))))
-  ) {
-    return json(res, 400, { error: 'invalidRequest' });
-  }
-  const camera = await readCameraShortcut(upstream, layoutId, AbortSignal.any([signal, AbortSignal.timeout(9000)]));
-  if (
-    camera?.id !== expected ||
-    !camera.recordings ||
-    camera.power !== 'allowed' ||
-    camera.freshness !== 'current' ||
-    (!listOnly && camera.direct !== Boolean(view))
-  )
-    return json(res, 409, { error: 'shortcutUnavailable' });
-  const query = new URLSearchParams(params);
-  query.delete('camera');
-  if (session) query.set('mode', 'archive');
-  const path = '/api/devices/' + camera.id + (session ? '/session' : catalog ? '/archive' : '/archive/' + endpoint);
-  const response = await fetch(upstream + path + '?' + query, { signal, redirect: 'error' });
-  if (!response.ok) {
-    const value = await upstreamJson(response).catch(() => null);
-    return json(res, response.status, { error: typeof value?.error === 'string' ? value.error : 'upstreamRejected' });
-  }
-  if (catalog) return json(res, 200, await upstreamJson(response));
-  const type = response.headers.get('content-type') ?? '';
-  if (
-    !response.body ||
-    !(session ? type === 'text/plain' : /^(?:application\/octet-stream|video\/mp4)(?:;[^\r\n]{1,120})?$/i.test(type))
-  ) {
-    await response.body?.cancel();
-    return json(res, 503, { error: 'unavailable' });
-  }
-  const headers: Record<string, string> = {
-    'Content-Type': type,
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-  };
-  for (const name of [
-    'x-camera-video-type',
-    'x-camera-start-offset',
-    'x-camera-media-speed',
-    'x-camera-rate-mode',
-    'x-camera-source-clock',
-    'x-camera-run-end',
-    'x-camera-next-window',
-    'x-camera-archive-receipt-version',
-    'x-camera-archive-media-trial',
-    'x-camera-native-borders',
-  ]) {
-    const value = response.headers.get(name);
-    if (value !== null) headers[name] = value;
-  }
-  res.writeHead(200, headers);
-  res.flushHeaders();
   await pipeline(mediaStream(response.body), res, { signal });
 }
 
@@ -574,27 +415,28 @@ export async function handleShortcut(
     return json(res, status, { error });
   };
   const match =
-    /^\/api\/v1\/shortcuts\/([a-z]+)\/([A-Za-z0-9_:-]{1,96})(?:\/receipts\/([a-f0-9-]{36})|\/(power|talk|recording)|\/recording\/download\/([a-f0-9-]{36})|\/archive\/(session|catalog|\d{1,10}))?$/.exec(
+    /^\/api\/v1\/shortcuts\/([a-z]+)\/([A-Za-z0-9_:-]{1,96})(?:\/receipts\/([a-f0-9-]{36})|\/(power|talk|recording)|\/recording\/download\/([a-f0-9-]{36})|(\/api\/devices\/[a-f0-9/a-z-]{1,90}))?$/.exec(
       url.pathname,
     );
   if (!match || !match[1] || !match[2] || (url.search && !match[6]) || !Object.hasOwn(ports, match[1]))
     return refuse(404, 'notFound');
-  const [, app, id, receiptId, cameraAction, ticket, archive] = match;
+  const [, app, id, receiptId, cameraAction, ticket, devicePath] = match;
   const dreame = app === 'dreame';
   const camera = app === 'camera';
+  const device = devicePath === undefined ? undefined : cameraDeviceRequest(devicePath, req.method, url.searchParams);
   if (
     !(camera ? cameraShortcutIdentity(id) : dreame ? dreameIdentity(id) : validTarget(app, id)) ||
     (receiptId && (!dreame || !dreameIdentity(receiptId) || req.method !== 'GET')) ||
     (cameraAction && (!camera || req.method !== 'POST')) ||
     (ticket && (!camera || !uuid.test(ticket) || req.method !== 'GET')) ||
-    (archive && (!camera || req.method !== 'GET'))
+    (devicePath && (!camera || !device))
   )
     return refuse(404, 'notFound');
   if (
     req.headers.host !== new URL(origin).host ||
     (req.headers.origin && req.headers.origin !== origin) ||
     !['GET', 'POST'].includes(req.method ?? '') ||
-    (!ticket && req.headers['x-homehub-client'] !== 'shortcut') ||
+    (!ticket && !device?.picture && req.headers['x-homehub-client'] !== 'shortcut') ||
     (req.method === 'POST' && req.headers.origin !== origin) ||
     ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site'])
   )
@@ -605,7 +447,8 @@ export async function handleShortcut(
   let exchange: ((signal: AbortSignal) => Promise<{ status: number; value: unknown }>) | undefined;
   let native;
   try {
-    if (camera) {
+    if (device) device.body = device.limit ? await incoming(req, device.limit) : undefined;
+    else if (camera) {
       const payload = req.method === 'POST' ? await incoming(req, cameraAction === 'talk' ? 11000 : 1024) : undefined;
       if (cameraAction === 'power') {
         const intent = cameraPowerIntent(payload);
@@ -641,7 +484,7 @@ export async function handleShortcut(
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(req.method === 'GET' ? 7000 : 40000)]);
   try {
     if (ticket) return await cameraRecordingDownload(res, upstream, id, ticket, json, controller.signal);
-    if (archive) return await cameraArchive(res, upstream, id, archive, url.searchParams, json, controller.signal);
+    if (device) return await relayCameraDevice(res, upstream, id, device, json, controller.signal);
     if (exchange) {
       const { status, value } = await exchange(signal);
       signal.throwIfAborted();

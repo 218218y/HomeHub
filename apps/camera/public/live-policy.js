@@ -80,6 +80,16 @@ export function recoverNative(failure, retries) {
   return 'blocked';
 }
 
+/** How long to wait before the next try over the direct connection. @param {string | undefined} failure @param {number} retries */
+export function nativeRetryDelay(failure, retries) {
+  if (recoverNative(failure, retries) === 'backoff')
+    return Math.min(60000, 1500 * 2 ** Math.min(7, retries + 1)) + Math.floor(Math.random() * 1000);
+  return nativeBusy(failure) ? 2000 : 750 * 2 ** retries + Math.floor(Math.random() * 250);
+}
+
+/** The same over go2rtc, which retries every failure. @param {number} retries */
+export const engineRetryDelay = retries => [750, 2000][retries] ?? 15000 * 2 ** Math.min(2, retries - 2);
+
 /**
  * @param {{
  *   policy: string, archiveOwner?: unknown, archived?: unknown, conflictingDevice?: unknown,

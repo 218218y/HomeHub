@@ -1,10 +1,11 @@
-// The saved angles of a motor camera on its card: the list, the way to one of them, and the picture that shows it.
+// The saved angles of a motor camera on its card: the list, the way to one of them, and the picture that shows it. The
+// camera page and the home page share it.
 import { readJson } from './bounded-json.js';
 import { cameraErrors, checked } from './camera-http.js';
-import { mount } from './runtime.js';
 
 /**
- * @typedef {import('./live-page.js').Camera} Camera
+ * @typedef {{id: string, owner: string, player?: {video: HTMLVideoElement} | null | undefined}} Camera
+ * `owner` is the connection of the open picture, which also moves the camera.
  * @typedef {import('./camera-shell.js').SavedAngle} SavedAngle
  * @typedef {import('./camera-shell.js').Angle} Angle
  * @typedef {import('./camera-shell.js').AnglesView} AnglesView
@@ -30,8 +31,9 @@ function takePicture(video) {
  * @param {Camera} camera
  * @param {() => unknown} allowed
  * @param {(state: AnglesView) => void} update
+ * @param {{mount: string, request?: typeof fetch}} service
  */
-export function cameraAngles(camera, allowed, update) {
+export function cameraAngles(camera, allowed, update, { mount, request = fetch }) {
   let lifetime = new AbortController();
   let state = noAngles;
   /** Only the newest movement may say where the camera looks. */
@@ -47,7 +49,7 @@ export function cameraAngles(camera, allowed, update) {
   async function ask(path, action, timeout, body) {
     const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(timeout)]);
     const response = await checked(
-      fetch(`${mount}/api/devices/${camera.id}/${path}`, {
+      request(`${mount}/api/devices/${camera.id}/${path}`, {
         signal,
         cache: 'no-store',
         ...(body && {

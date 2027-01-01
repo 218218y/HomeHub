@@ -40,14 +40,15 @@ Camera מגיש שידור חי, כיוון והקלטות מכרטיס הזיכ
 - `live-player` ו־`live-recovery` – פתיחה וסגירה של שידורים, ומה קורה אחרי ניתוק.
 - `live-catalog`, ‏`live-card`, ‏`live-tile` – רשימת המצלמות, חיבור הכרטיס למצלמה, ומה הכרטיס מציג עכשיו (`tileView`).
 - `live-order`, ‏`live-names`, ‏`live-focus`, ‏`live-power`, ‏`live-settings`, ‏`live-review`, ‏`live-warmup`, ‏`live-report` – נושא אחד בכל קובץ.
+- `catalog-warmup` – הבקשה שקוראת את רשימת ההקלטות ברקע, לצד השידור. הדף הזה וכרטיס המצלמה בדף הבית משתמשים בה, וכל אחד מהם מחליט מתי.
 
 **ההקלטות:** סביבת צפייה אחת (`web/archive-workspace.tsx`) עומדת בשלושה מקומות: באריח של דף ההקלטות (`web/recordings.tsx`), בחלון הארכיון (`web/archive-dialog.tsx`) ובכרטיס של מצלמה (`web/archive-dock.tsx`). מה שהיא מציגה מתואר ב־`archive-view.js`.
 
-- `recordings.js` מנהל את הדף, `archive-dialog.js` את החלון ו־`camera-card-review.js` את הכרטיס. ‏`live-review.js` מחליט מי מהם פתוח במסך החי.
+- `recordings.js` מנהל את הדף, `archive-dialog.js` את החלון ו־`camera-card-review.js` את הכרטיס. ‏`live-review.js` מחליט מי מהם פתוח במסך החי. כרטיס המצלמה בדף הבית משתמש באותו `camera-card-review.js` (`hub/frontend/camera-shortcut-review.ts`), ולכן גם שם השידור ממשיך עד שנבחרת הקלטה.
 - `archive-controller.js` מנהל מצלמה אחת: `archive-requests` פונה לשרת, ‏`archive-timeline` הוא הציר, ‏`archive-events` מחפש סימונים של אדם, ‏`archive-export` מוריד קטע, ‏`archive-presentation` מנהל מסך מלא ופאנלים, ו־`archive-native` את הנגן המקומי של VLC.
 - `recording-player.js` הוא הנגן: `recording-source` קורא מהכרטיס, ‏`recording-recovery` מטפל בפערים ובקפיאות, ‏`recording-playback` במהירות ובקול, ‏`recording-picture` בתמונה שנשארת בזמן פתיחה, ‏`recording-seek` במעבר לרגע אחר ו־`recording-capture` בהקלטת הצפייה. המצב המשותף שלהם נמצא ב־`recording-state`.
 
-**הזוויות:** `web/camera-angles.tsx` הוא החלון ו־`public/live-angles.js` מחבר אותו לשרת. `camera-angles.mts` מחזיק את הרשימות והתמונות ו־`camera-angle-routes.mts` עונה לדף. התנועה עצמה היא פקודה בחיבור של התמונה הפתוחה: `device-tool/camera_angle.go` קורא מהמצלמה לאן היא מביטה גם תוך כדי תנועה, ועוצר בזמן בלי לחזור לאחור. את הרשימה של Xiaomi כותב `device-tool/camera_positions.go`.
+**הזוויות:** `web/camera-angles.tsx` הוא החלון ו־`public/live-angles.js` מחבר אותו לשרת, כאן ובדף הבית. `camera-angles.mts` מחזיק את הרשימות והתמונות ו־`camera-angle-routes.mts` עונה לדף. התנועה עצמה היא פקודה בחיבור של התמונה הפתוחה: `device-tool/camera_angle.go` קורא מהמצלמה לאן היא מביטה גם תוך כדי תנועה, ועוצר בזמן בלי לחזור לאחור. את הרשימה של Xiaomi כותב `device-tool/camera_positions.go`.
 
 **הסרטון המהיר:** `web/fast-videos.tsx` הוא החלון ו־`public/live-fast-videos.js` מחבר אותו לשרת. בשרת `fast-video-rules.mts` מחזיק את כללי השעות והתזמונים (משותף לדף ולשירות), `fast-videos.mts` את הרשימה והעבודה, `fast-video-reader.mts` קורא תמונות מהכרטיס, `fast-video-file.mts` כותב את הקובץ ו־`fast-video-routes.mts` עונה לדף. ‏`idle-camera.mts` מחליט מתי מצלמה פנויה, גם לסרטונים וגם לקריאת הקטלוג ברקע.
 

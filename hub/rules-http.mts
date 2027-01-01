@@ -4,7 +4,7 @@ import { scheduleResults } from './schedule-results.mts';
 import { changeNative, nativeSchedules, scheduleChange } from './native-schedules.mts';
 import { homeRule, isRuleApp } from './home-rules-contract.mts';
 import { object } from './app-requests.mts';
-import { incoming } from './shortcut-http.mts';
+import { incoming } from './shortcut-upstream.mts';
 
 type Json = (res: ServerResponse, code: number, value: unknown) => void;
 type Call = (command: string, args: string[], timeout?: number) => Promise<unknown>;

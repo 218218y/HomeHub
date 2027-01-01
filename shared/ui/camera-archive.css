@@ -1,4 +1,4 @@
-/* Playback controls, timeline and dock shared by Camera and its Home shortcuts. */
+/* Playback controls, timeline, dock and saved angles shared by Camera and its Home shortcuts. */
 .archive-screen :is(video, .archive-held-frame) { pointer-events: none; }
 .tile-screen.is-zoomed, .archive-screen.is-zoomed { cursor: grab; }
 .tile-screen.is-zoomed:active, .archive-screen.is-zoomed:active { cursor: grabbing; }
@@ -113,6 +113,7 @@
 .archive-selected .camera-archive-mode { color: #ffedd5; }
 .archive-selected .camera-archive-mode::before { background: #e8b576; }
 .archive-handoff :is(.tile-name, .tile-screen-status, .ptz-controls, .angles-corner, .tile-stack, .playback, .open-camera, .tile-recovery, .tile-screen > .zoom-reset) { visibility: hidden; }
+.archive-handoff .tile-quality { display: none; }
 .camera-card.archive-handoff:not(.viewer-fullscreen) {
   --archive-action-key: clamp(21px, 7.5cqw, 32px);
   --transport-key: clamp(20px, 8.5cqw, 32px);
@@ -343,15 +344,15 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 :is(.camera-archive-dock, .review-archive-dock) .day-rail-ticks .day-tick-label { top: 7px; font-size: var(--text-2xs); line-height: 12px; }
 :is(.camera-archive-dock, .review-archive-dock) .day-rail-person-step { width: var(--dock-key); height: var(--dock-key); min-height: 0; border-radius: var(--radius-sm); padding: 0; }
 :is(.camera-archive-dock, .review-archive-dock) .day-rail-person-step svg { width: 14px; height: 14px; }
-:is(.camera-card, .camera-shortcut-stage) > .archive-timeline-trigger {
+.camera-card > .archive-timeline-trigger {
   left: 50%; right: auto; transform: translateX(-50%); width: 88px; height: var(--viewer-handle);
   min-height: 0; padding: 0 6px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: #121b24d9;
   color: #f6f8fa; font-size: var(--text-2xs); font-weight: var(--weight-semibold);
 }
-:is(.camera-card, .camera-shortcut-stage) > .archive-timeline-trigger::before { content: 'הקלטות'; width: auto; height: auto; background: none; box-shadow: none; }
+.camera-card > .archive-timeline-trigger::before { content: 'הקלטות'; width: auto; height: auto; background: none; box-shadow: none; }
 .camera-card > .archive-timeline-trigger[aria-expanded="true"] { width: 88px; height: var(--viewer-handle); background: transparent; }
 .camera-card > .archive-timeline-trigger[aria-expanded="true"]::before { content: ''; width: 32px; height: 3px; background: #d8e1e8; }
-:is(.camera-card, .camera-shortcut-stage) > .archive-timeline-trigger:not([aria-expanded="true"]):hover::before { background: none; }
+.camera-card > .archive-timeline-trigger:not([aria-expanded="true"]):hover::before { background: none; }
 @container (max-width: 360px) {
   .camera-card:not(.viewer-fullscreen) > .camera-archive-dock { --dock-key: 23px; --dock-gap: 2px; --dock-pad: 4px; }
   .camera-archive-dock .camera-archive-mode { font-size: 0; gap: 0; min-width: 6px; }
@@ -404,3 +405,82 @@ html[data-presentation].viewer-scroll-lock { scrollbar-gutter: auto; overflow: h
 .archive-event-thumbnail.image-failed .archive-event-image-fallback { display: block; }
 .archive-person-list button:disabled { opacity: 1; }
 .archive-person-list button:disabled .archive-event-label { opacity: .55; }
+
+/* The saved angles: a button in the very corner of the picture, and a window with a picture of each angle. */
+.angles-corner { position: absolute; z-index: 4; right: 0; bottom: 0; cursor: default; }
+.camera-card:not(.viewer-fullscreen) .tile-screen:has(.angles-corner):not(:has(.tile-recovery button:not([hidden]))) .ptz-controls {
+  right: calc(var(--tile-inset) + 2.4cqw); bottom: calc(var(--tile-inset) + 2.4cqw);
+}
+.viewer-fullscreen .angles-corner { bottom: max(0px, calc(var(--viewer-controls-offset) - var(--viewer-handle))); }
+.angles-button {
+  display: grid; place-items: center; width: var(--corner); height: var(--corner); min-height: 0;
+  --corner: clamp(28px, 10.5cqw, 48px); padding: calc(var(--corner) * .2) 0 0 calc(var(--corner) * .2);
+  border: solid #e8f2ff36; border-width: 1px 0 0 1px; border-radius: 100% 0 0;
+  color: #fff; background: #09152342; transition: background-color .16s ease, border-color .16s ease;
+}
+.angles-button svg { filter: drop-shadow(0 1px 2px #000b); width: calc(var(--corner) * .56); height: calc(var(--corner) * .56); }
+.angles-button:hover:not(:disabled) { border-color: #ffffffaa; background: #25374899; }
+.angles-button[aria-expanded="true"] { border-color: #a2e6f9; background: #263e4cb3; }
+.angles-button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.angles-button:disabled { opacity: .52; }
+.tile-screen:has(.tile-recovery button:not([hidden])) .angles-corner { display: none; }
+@media (pointer: coarse) { .angles-button { --corner: clamp(36px, 12cqw, 52px); } }
+.angles-window:popover-open {
+  position: fixed; inset: auto; margin: 0; box-sizing: border-box; direction: rtl;
+  display: grid; gap: 10px; width: min(340px, calc(100vw - 16px)); max-height: min(560px, calc(100dvh - 16px)); overflow-y: auto;
+  padding: 12px; border: 1px solid #526674; border-radius: var(--radius-4xl);
+  background: #14212bf5; color: #f0f7fb; box-shadow: 0 14px 40px #000a; cursor: default; user-select: none;
+  animation: angles-in .16s ease-out;
+}
+/* Over a picture that fills the window: small, and one can see through it. */
+.angles-window[data-over]:popover-open { width: 178px; max-height: min(46dvh, 420px); gap: 6px; padding: 8px; background: #14212bcc; }
+.angles-window[data-over] ul { grid-template-columns: minmax(0, 1fr); }
+.angles-window[data-over] .angle-target { min-height: 56px; aspect-ratio: auto; }
+@keyframes angles-in { from { opacity: 0; transform: translateY(6px); } }
+.angles-window header { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.angles-window header strong { flex: 1; font-size: var(--text-md); font-weight: var(--weight-strong); }
+.angles-window p { margin: 0; color: #becdd6; font-size: var(--text-sm); line-height: 1.5; }
+.angles-window p:empty { display: none; }
+.angles-window svg { width: 18px; height: 18px; }
+.angles-window ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.angles-window li { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.angles-window button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 4px 10px;
+  border: 1px solid #ffffff24; border-radius: var(--radius-lg); background: #ffffff12; color: inherit;
+  font: var(--weight-semibold) var(--text-sm)/1.2 var(--font); cursor: pointer;
+}
+.angles-window button:hover:enabled { border-color: #92c2d7; background: #ffffff20; }
+.angles-window button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.angles-window button:disabled { opacity: .5; cursor: default; }
+.angles-window button.primary { border-color: #c9effa; background: #b7e5f3; color: #17323d; }
+.angles-window button.danger { border-color: #ff9aa8; color: #ffc2ca; }
+.angles-window .angle-target {
+  position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; padding: 0; overflow: hidden;
+  border-radius: var(--radius-xl); background: linear-gradient(150deg, #2b404d, #1a2a35);
+}
+.angles-window .angle-target > svg { width: 26px; height: 26px; margin-block-end: 16px; opacity: .55; }
+.angles-window .angle-target img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.angles-window .angle-target bdi {
+  position: absolute; inset: auto 0 0; padding: 16px 9px 7px; overflow: hidden; text-align: start; text-overflow: ellipsis; white-space: nowrap;
+  color: #fff; background: linear-gradient(transparent, #050b10d9);
+}
+.angles-window .angle-target[aria-pressed="true"] { border-color: #a2e6f9; box-shadow: 0 0 0 2px #a2e6f9; }
+.angles-window .angle-target[aria-pressed="true"]::after, .angles-window .angle-target[data-going]::after {
+  content: ''; position: absolute; top: 7px; left: 7px; width: 9px; height: 9px; border-radius: 50%;
+  background: #a2e6f9; box-shadow: 0 0 0 3px #0b161da6;
+}
+.angles-window .angle-target[data-going]::after { width: 14px; height: 14px; border: 2px solid #a2e6f9; border-top-color: transparent; background: none; animation: angle-going .8s linear infinite; }
+@keyframes angle-going { to { transform: rotate(1turn); } }
+.angle-tools { display: flex; gap: 6px; }
+.angles-window .angle-tools button { flex: 1; min-width: 0; padding-inline: 4px; }
+.angle-name { display: grid; gap: 6px; }
+.angles-window .angle-name input {
+  width: 100%; min-width: 0; min-height: 36px; padding: 4px 10px; box-sizing: border-box; border: 1px solid #ffffff3d; border-radius: var(--radius-lg);
+  background: #0a1319; color: inherit; font: inherit; font-size: var(--text-md); user-select: text;
+}
+.angle-name small { color: #ffd48a; font-size: var(--text-xs); }
+.angles-window .angles-add { min-height: 40px; border-style: dashed; }
+@media (prefers-reduced-motion: reduce) {
+  .angles-window:popover-open { animation: none; }
+  .angles-window .angle-target[data-going]::after { animation-duration: 2.4s; }
+}

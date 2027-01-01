@@ -28,6 +28,7 @@ export function CardDock({
     <div
       id={id}
       className="archive-overlay camera-archive-dock"
+      data-no-reorder=""
       data-catalog-ready={flag(dock.ready)}
       data-catalog-working={flag(dock.working)}
       hidden={!dock.shown}

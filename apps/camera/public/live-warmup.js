@@ -1,5 +1,5 @@
 // Reads the list of recordings of a visible camera ahead of time, one camera at a time, beside its live picture.
-import { readJson } from './bounded-json.js';
+import { settledMs, warmCatalog } from './catalog-warmup.js';
 import { canUseNativeActions, isArchived, isDisplayed, samePhysical } from './live-choice.js';
 import { cameraPower, devices, page, shortcut } from './live-page.js';
 import { reserveCatalogConnectionRetry } from './live-policy.js';
@@ -44,7 +44,7 @@ function pictureSettledAt(lenses) {
   for (const lens of lenses) {
     if (!lens.wanted && !lens.player) continue;
     if (!lens.live) return undefined;
-    at = Math.max(at, (lens.liveSince ?? 0) + 1500);
+    at = Math.max(at, (lens.liveSince ?? 0) + settledMs);
   }
   return at;
 }
@@ -92,37 +92,12 @@ async function warmCatalogue() {
   const { camera } = candidate;
   const controller = new AbortController();
   page.catalogueWarmup = { controller, camera };
-  let retry = 30000;
-  let cacheChanged = false;
   camera.review?.backgroundChanged();
-  try {
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(58000)]);
-    const response = await fetch(mount + '/api/devices/' + camera.id + '/catalog-warmup', {
-      method: 'POST',
-      headers: { 'X-Camera-Action': 'catalog-warmup' },
-      signal,
-    });
-    const result = /** @type {{status?: string, retryInMs?: number, reason?: string}} */ (
-      await readJson(response, signal, 1024 * 1024)
-    );
-    if (
-      response.ok &&
-      ['refreshed', 'fresh', 'deferred'].includes(result.status ?? '') &&
-      result.retryInMs !== undefined &&
-      Number.isFinite(result.retryInMs)
-    ) {
-      retry = Math.min(300000, Math.max(1000, result.retryInMs));
-      cacheChanged = result.status !== 'deferred';
-      if (result.status === 'deferred' && result.reason === 'connectionCooldown') {
-        reserveCatalogConnectionRetry(camera, [...devices.values()], performance.now() + retry);
-      }
-    }
-  } catch {
-    /* The catalogue panel keeps its saved data and manual refresh. */
-  } finally {
-    camera.catalogAfter = Math.max(camera.catalogAfter ?? 0, performance.now() + retry + Math.random() * 1000);
-    page.catalogueWarmup = undefined;
-    camera.review?.backgroundChanged(cacheChanged);
-    scheduleCatalogueRefresh(350);
-  }
+  const { updated, busy, retryMs } = await warmCatalog(mount, camera.id, controller.signal);
+  const retryAt = performance.now() + retryMs;
+  if (busy) reserveCatalogConnectionRetry(camera, [...devices.values()], retryAt);
+  camera.catalogAfter = Math.max(camera.catalogAfter ?? 0, retryAt + Math.random() * 1000);
+  page.catalogueWarmup = undefined;
+  camera.review?.backgroundChanged(updated);
+  scheduleCatalogueRefresh(350);
 }

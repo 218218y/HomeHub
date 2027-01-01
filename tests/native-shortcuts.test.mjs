@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createCameraGroups } from '../hub/frontend/camera-shortcut-groups.ts';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
@@ -412,7 +413,8 @@ test(
       powerReplyLost = false,
       boundId = id,
       stale = false,
-      talkPCMA = false;
+      talkPCMA = false,
+      move = true;
     const port = await listen(t, async (req, res) => {
       const url = new URL(req.url, 'http://localhost');
       if (url.pathname === '/api/cameras')
@@ -432,6 +434,9 @@ test(
                 talkPCMA,
                 recordings: true,
                 liveRecording: true,
+                move,
+                eventMetadata: true,
+                catalogWarmup: true,
               },
             },
           ],
@@ -475,6 +480,13 @@ test(
       if (url.pathname.endsWith('/archive')) {
         assert.equal(url.searchParams.get('camera'), null);
         return json(res, 200, { date: url.searchParams.get('date'), days: [], clips: [] });
+      }
+      if (url.pathname.endsWith('/events')) return json(res, 200, { query: url.search, events: [] });
+      if (url.pathname.endsWith('/catalog-warmup')) return json(res, 200, { status: 'fresh', retryInMs: 300000 });
+      if (url.pathname.endsWith('/angles')) return json(res, 200, { angles: [] });
+      if (url.pathname.endsWith('/angle')) return json(res, 200, { moved: url.searchParams.get('view') === view });
+      if (/\/(?:event-image|angles\/[a-f0-9]{24})$/.test(url.pathname)) {
+        return res.writeHead(200, { 'Content-Type': 'image/jpeg' }).end('picture' + url.search);
       }
       assert.equal(url.pathname, '/api/devices/' + id + '/archive/1760000000');
       return res
@@ -547,29 +559,55 @@ test(
     assert.equal(await (await fetch(download)).text(), 'mp4');
     assert.equal((await fetch(download)).status, 404);
 
-    const archive = endpoint + '/archive/';
-    const params = '?camera=' + id + '&view=' + view;
-    assert.equal((await fetch(archive + 'session' + params)).status, 403);
+    const device = endpoint + '/api/devices/' + id;
+    const archive = device + '/archive';
+    const params = '?view=' + view;
+    const session = device + '/session' + params + '&mode=archive';
+    assert.equal((await fetch(session)).status, 403);
     const abort = new AbortController();
-    const ready = await fetch(archive + 'session' + params, { headers: header, signal: abort.signal });
+    const ready = await fetch(session, { headers: header, signal: abort.signal });
     assert.equal(ready.status, 200);
     abort.abort();
-    assert.equal(
-      (await fetch(archive + 'catalog' + params + '&date=2026-11-24&refresh=1', { headers: header })).status,
-      200,
-    );
-    const list = archive + 'catalog?camera=' + id;
-    assert.equal((await fetch(list + '&refresh=1', { headers: header })).status, 200, 'the list needs no view');
-    assert.equal((await fetch(list + '&at=1760000000', { headers: header })).status, 409);
-    const lookup = archive + 'catalog' + params + '&at=1760000000';
+    assert.equal((await fetch(archive + params + '&date=2026-11-24&refresh=1', { headers: header })).status, 200);
+    assert.equal((await fetch(archive + '?refresh=1', { headers: header })).status, 200, 'the list needs no view');
+    assert.equal((await fetch(archive + '?at=1760000000', { headers: header })).status, 409);
+    const lookup = archive + params + '&at=1760000000';
     assert.equal((await fetch(lookup, { headers: header })).status, 200);
-    assert.equal((await fetch(lookup + '&date=2026-11-24', { headers: header })).status, 400);
-    assert.equal((await fetch(lookup + '&at=1760000001', { headers: header })).status, 400);
-    const stream = archive + '1760000000' + params + '&stream=1&receipt=1&offset=4&continuous=1';
-    assert.equal((await fetch(stream + '&download=1', { headers: header })).status, 400);
+    assert.equal((await fetch(lookup + '&date=2026-11-24', { headers: header })).status, 404);
+    assert.equal((await fetch(lookup + '&at=1760000001', { headers: header })).status, 404);
+    const stream = archive + '/1760000000' + params + '&stream=1&receipt=1&offset=4&continuous=1';
+    assert.equal((await fetch(stream + '&download=1', { headers: header })).status, 404);
     const file = await fetch(stream, { headers: header });
     assert.equal(file.headers.get('x-camera-start-offset'), '4');
     assert.equal(await file.text(), 'window');
+    const read = address => fetch(address, { headers: header });
+    assert.equal((await read(archive + '?cacheOnly=1')).status, 200, 'the saved list is read without the camera');
+    assert.equal((await read(archive + '?cacheOnly=1&refresh=1')).status, 404);
+    assert.equal((await read(endpoint + '/api/devices/' + 'c'.repeat(24) + '/archive')).status, 409);
+    assert.equal((await read(device + '/events?begin=1&end=2')).status, 200);
+    assert.equal((await read(device + '/events?begin=1&end=2&secret=3')).status, 404);
+    // A picture of the page names no client, and is still given to this page only.
+    const image = device + '/event-image?ref=' + 'd'.repeat(64);
+    assert.equal(await (await fetch(image)).text(), 'picture?ref=' + 'd'.repeat(64));
+    assert.equal((await fetch(image, { headers: { Origin: 'https://other.invalid' } })).status, 403);
+    const angle = 'e'.repeat(24);
+    assert.equal(await (await fetch(device + '/angles/' + angle + '?1760000000')).text(), 'picture');
+    assert.deepEqual(await (await read(device + '/angles')).json(), { angles: [] });
+    const onDevice = (path, value) => post('/api/devices/' + id + path, value);
+    assert.equal((await onDevice('/angles', { name: 'x'.repeat(170 * 1024) })).status, 400);
+    assert.equal((await onDevice('/angles', { action: 'save' })).status, 200);
+    assert.deepEqual([calls.at(-1).action, calls.at(-1).body], ['angles', { action: 'save' }]);
+    assert.equal((await onDevice('/angle', { id: angle })).status, 404, 'a movement names the view that it belongs to');
+    assert.deepEqual(await (await onDevice('/angle' + params, { id: angle })).json(), { moved: true });
+    assert.equal(calls.at(-1).action, 'angle');
+    assert.equal((await post('/api/devices/' + id + '/angle' + params, {}, 'https://other.invalid')).status, 403);
+    move = false;
+    assert.equal((await onDevice('/angle' + params, { id: angle })).status, 409);
+    const warm = { method: 'POST', headers: { ...header, Origin: origin } };
+    assert.equal((await (await fetch(device + '/catalog-warmup', warm)).json()).status, 'fresh');
+    assert.equal(calls.at(-1).action, 'catalog-warmup');
+    for (const path of ['/step', '/settings', '/archive/1760000000/delete'])
+      assert.ok((await onDevice(path, {})).status >= 400, path + ' is not passed on');
     const readonly = { apps: ['camera'], role: 'view' };
     for (const action of ['power', 'talk'])
       assert.equal(appPolicy('/apps/camera/api/devices/' + id + '/' + action, 'POST', readonly), null);
@@ -577,6 +615,89 @@ test(
     assert.ok(appPolicy('/apps/camera/api/devices/' + id + '/archive/1760000000', 'GET', readonly));
   },
 );
+
+test('The camera tiles of a page share one camera, one open timeline and one reader of lists', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const clock = t.mock.method(performance, 'now', () => now);
+  let now = 10_000;
+  globalThis.document = { hidden: false };
+  t.after(() => {
+    delete globalThis.document;
+    clock.mock.restore();
+  });
+  const pass = async ms => {
+    now += ms;
+    t.mock.timers.tick(ms);
+    for (let n = 0; n < 5; n++) await Promise.resolve();
+  };
+  const groups = createCameraGroups();
+  const told = [];
+  for (const lens of ['left', 'right'])
+    groups.register({
+      stop: (group, resume) => told.push([lens, group, resume]),
+      refresh: group => told.push([lens, group]),
+    });
+  const release = groups.claim('pair');
+  assert.equal(groups.claim('pair'), undefined, 'a camera is taken once');
+  groups.stop('pair', true);
+  assert.deepEqual(told.splice(0), [
+    ['left', 'pair', true],
+    ['right', 'pair', true],
+  ]);
+  release();
+  assert.equal(groups.blocked('pair'), false);
+
+  const closed = [];
+  const review = (name, state) => {
+    const value = { group: 'pair', engaged: false, loading: false, ...state };
+    groups.openReview(value, () => {
+      closed.push(name);
+      groups.closedReview(value);
+    });
+    return value;
+  };
+  review('first');
+  const playing = review('playing', { engaged: true });
+  const last = review('last');
+  assert.deepEqual(closed, ['first'], 'a recording that plays stays beside another timeline');
+  groups.leaveRecording('pair', last);
+  assert.deepEqual(closed, ['first', 'playing']);
+  assert.ok(playing.engaged);
+
+  const reads = [];
+  const list = (name, patch) => ({
+    liveSince: () => 10_000,
+    timelineOpen: () => false,
+    allowed: () => true,
+    changed() {},
+    read: () => new Promise(resolve => reads.push({ name, done: () => resolve({ updated: true, retryMs: 300_000 }) })),
+    ...patch,
+  });
+  const remove = [
+    list('live'),
+    list('open', { timelineOpen: () => true }),
+    list('unseen', { liveSince: () => undefined }),
+    list('off', { allowed: () => false }),
+  ].map(groups.lists.add);
+  const names = () => reads.map(({ name }) => name);
+  groups.lists.wake(0);
+  await pass(0);
+  assert.deepEqual(names(), [], 'a picture settles before its list is read');
+  await pass(1600);
+  assert.deepEqual(names(), ['open'], 'an open timeline goes first');
+  groups.lists.wake(0);
+  await pass(1000);
+  assert.deepEqual(names(), ['open'], 'one list at a time');
+  reads[0].done();
+  await pass(0);
+  await pass(400);
+  assert.deepEqual(names(), ['open', 'live']);
+  reads[1].done();
+  await pass(0);
+  await pass(60_000);
+  assert.deepEqual(names(), ['open', 'live'], 'a fresh list is not asked for again');
+  for (const end of remove) end();
+});
 
 const dreameId = dreameShortcutFixtureId;
 const otherDreame = '00000000-0000-4000-8000-000000000002';

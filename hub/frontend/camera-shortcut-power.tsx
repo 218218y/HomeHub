@@ -4,45 +4,7 @@ import { boundedJson } from '../../shared/ui/react/bounded-json.mts';
 import { shortcutFetch } from './shortcut-request.mts';
 import { useHeldPress } from './shortcut-reading.ts';
 import { cameraPowerPath, decodeCameraPower } from './camera-shortcut-contract.mts';
-
-export function createCameraGroups() {
-  const locks = new Set<string>();
-  const listeners = new Set<() => void>();
-  const cards = new Map<(group: string) => void, (group: string) => void>();
-  const notify = () => {
-    for (const listener of listeners) listener();
-  };
-  return {
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    register(card: (group: string) => void, refresh: (group: string) => void) {
-      cards.set(card, refresh);
-      return () => {
-        cards.delete(card);
-      };
-    },
-    blocked(group?: string) {
-      return !!group && locks.has(group);
-    },
-    claim(group: string) {
-      if (locks.has(group)) return;
-      locks.add(group);
-      notify();
-      return () => {
-        for (const refresh of cards.values()) refresh(group);
-        locks.delete(group);
-        notify();
-      };
-    },
-    stop(group: string) {
-      for (const card of cards.keys()) card(group);
-    },
-  };
-}
+import type { CameraGroups } from './camera-shortcut-groups.ts';
 
 type Target = { id: string; group: string; name: string; off: boolean };
 type Props = {
@@ -53,7 +15,7 @@ type Props = {
   /** The camera is read again, and a press waits for the answer. */
   kept: boolean;
   blocked: boolean;
-  groups: ReturnType<typeof createCameraGroups>;
+  groups: CameraGroups;
 };
 
 async function readPower(

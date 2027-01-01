@@ -99,6 +99,7 @@ export function archiveController(
   // The presentation reports whether the timeline is visible while it is being created.
   archive.events = archiveEvents({
     mount,
+    request: fetcher,
     show: patch => view.updatePart('events', patch),
     closePanel: () => archive.presentation.closeMenu('events'),
     rail: () => archive.rail,

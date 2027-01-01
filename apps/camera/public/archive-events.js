@@ -30,7 +30,7 @@ export const noEvents = {
 /**
  * @template {Target} T
  * @param {{
- *   mount?: string,
+ *   mount?: string, request?: typeof fetch | undefined,
  *   show: (patch: Partial<EventsView>) => void, closePanel: () => void,
  *   rail: () => ReturnType<typeof import('./archive-timeline.js').archiveTimeline>, signal: AbortSignal,
  *   camera: () => T | undefined, catalog: () => Catalog | undefined, visible: () => boolean, blocked: () => boolean,
@@ -42,6 +42,7 @@ export const noEvents = {
  */
 export function archiveEvents({
   mount = '',
+  request = fetch,
   show,
   closePanel,
   rail,
@@ -143,7 +144,7 @@ export function archiveEvents({
     const query = new URLSearchParams({ begin: String(begin), end: String(until) });
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(15500)]);
     const response = await checked(
-      fetch(mount + '/api/devices/' + target.id + '/events?' + query, { signal: deadline }),
+      request(mount + '/api/devices/' + target.id + '/events?' + query, { signal: deadline }),
     );
     const result = await readArchiveJson(response, deadline, value => decodeArchiveEvents(value, begin, until));
     deadline.throwIfAborted();

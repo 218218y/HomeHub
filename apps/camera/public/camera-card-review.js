@@ -1,11 +1,10 @@
 // Recordings review inside a live camera card: its timeline, its cached catalogue
 // and the hand-over from live playback to the recording and back. The page knows which
-// cards are under review and announces the cameras they hold; `host` is that boundary.
+// cards are under review and announces the cameras they hold; `host` is that boundary. The cards of the home page
+// open their recordings here too.
 import { archiveController } from './archive-controller.js';
 import { localParts } from './archive-timeline.js';
 import { emptyWorkspace } from './archive-view.js';
-import { mountCardWorkspace } from './camera-shell.js';
-import { mount } from './runtime.js';
 
 /**
  * @typedef {import('./archive-contracts.js').Catalog} Catalog
@@ -54,15 +53,16 @@ const checkedAt = new Intl.DateTimeFormat('he-IL', {
  * @template {ReviewCamera} T
  * @param {T} camera
  * @param {{
+ *   mount: string, fetcher?: typeof fetch, workspace: typeof import('../web/archive-workspace.tsx').mountCardWorkspace,
  *   zoomMode: (camera: T) => 'page' | 'focus' | 'fullscreen', recordAudio: (() => boolean) | undefined,
  *   siblings: (camera: T) => T[], cancelFocusRequest: () => void, releaseControl: (camera: T) => Promise<void>,
  *   defaultVolume: () => number, warmingUp: (camera: T) => boolean, phaseChanged: () => void,
  *   scheduleCatalogueRefresh: (delay: number) => void, claim: (camera: T) => void,
  *   release: () => void, browse: (camera: T) => void
- * }} host
+ * }} host `mount` and `fetcher` reach the service of the camera, and `workspace` draws the recordings on the card.
  */
 export function bindCardReview(camera, host) {
-  const view = mountCardWorkspace(
+  const view = host.workspace(
     { id: camera.id, card: camera.card, screen: camera.tile.screen },
     closedDock,
     {
@@ -93,7 +93,8 @@ export function bindCardReview(camera, host) {
   /** @type {string | undefined} */
   let today;
   const controller = archiveController(view, {
-    mount,
+    mount: host.mount,
+    ...(host.fetcher && { fetcher: host.fetcher }),
     active: false,
     externalFullscreen: true,
     zoomMode: () => host.zoomMode(camera),
