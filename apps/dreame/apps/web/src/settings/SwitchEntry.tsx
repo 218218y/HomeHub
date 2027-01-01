@@ -1,3 +1,5 @@
+import { Hint } from '../../../../../../shared/ui/react/Hint';
+import { settingHelp } from './settingHelp';
 import { Clock, LockKeyhole, RotateCw, SlidersHorizontal, Volume2, Waves, Wind } from 'lucide-react';
 import {
   carpetSensitivityLevels,
@@ -209,26 +211,31 @@ export function switchEntries({ settings, disabled, idle, t, save }: RobotSettin
       whenIdle,
       content: (
         <>
-          <div className="robot-setting-row">
-            <span className="small-icon">
-              <Icon size={17} />
-            </span>
-            <div>
-              <strong>{t(label)}</strong>
-              <small>{t(detail)}</small>
-            </div>
-            <button
-              type="button"
-              className="settings-switch"
-              role="switch"
-              aria-label={t(label)}
-              aria-checked={settings[key] === true}
-              disabled={disabled || (whenIdle && !idle) || mountingLocked}
-              onClick={() => void save({ kind: key, value: settings[key] !== true })}
-            >
-              <span />
-            </button>
-          </div>
+          <Hint as="div" text={t(settingHelp(key, detail))}>
+            {description => (
+              <div className="robot-setting-row">
+                <span className="small-icon">
+                  <Icon size={17} />
+                </span>
+                <div>
+                  <strong>{t(label)}</strong>
+                  <small>{t(detail)}</small>
+                </div>
+                <button
+                  {...description}
+                  type="button"
+                  className="settings-switch"
+                  role="switch"
+                  aria-label={t(label)}
+                  aria-checked={settings[key] === true}
+                  disabled={disabled || (whenIdle && !idle) || mountingLocked}
+                  onClick={() => void save({ kind: key, value: settings[key] !== true })}
+                >
+                  <span />
+                </button>
+              </div>
+            )}
+          </Hint>
           {more?.content}
         </>
       ),

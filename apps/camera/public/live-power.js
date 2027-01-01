@@ -42,6 +42,7 @@ const askPower = async (camera, signal, change) => decodePowerState(await ask(ca
 export const deviceSettings = mountDeviceSettings(byId('camera-device-controls'), {
   allowed: (/** @type {Camera} */ camera) =>
     Boolean(page.active && devices.get(camera.id) === camera && canUseNativeActions(camera)),
+  liveVideo: camera => (camera.live && !camera.archivePaused ? camera.player?.video : undefined),
   adjustable: camera => Boolean(page.canControl && camera.features?.settings),
   hasFastVideos: camera => camera.features?.recordings === true,
   openFastVideos: camera => fastVideos.open(camera, page.canControl),

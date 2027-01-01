@@ -17,15 +17,17 @@ function place(note: HTMLElement, control: HTMLElement) {
 }
 
 export function Hint({
+  as: Container = 'span',
   text,
   children,
 }: {
+  as?: 'div' | 'span';
   text: string;
   /** Draws the control. It takes these properties, so that a screen reader reads the explanation too. */
   children: (described: { 'aria-describedby': string }) => ReactNode;
 }) {
   const id = useId();
-  const box = useRef<HTMLSpanElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const note = useRef<HTMLSpanElement>(null);
   const timer = useRef<number | undefined>(undefined);
   const longPress = useRef(false);
@@ -69,7 +71,7 @@ export function Hint({
     setOpen(false);
   };
   return (
-    <span
+    <Container
       ref={box}
       className="hint"
       onPointerEnter={event => {
@@ -104,6 +106,6 @@ export function Hint({
       <span ref={note} id={id} role="tooltip" popover="manual" dir="auto" className="hint-text">
         {text}
       </span>
-    </span>
+    </Container>
   );
 }

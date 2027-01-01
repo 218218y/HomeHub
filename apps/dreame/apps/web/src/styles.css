@@ -970,7 +970,7 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
 .robot-settings-chevron { color: var(--control-text); }
 .robot-settings-group-toggle[aria-expanded="true"] .robot-settings-chevron { transform: rotate(180deg); }
 .robot-settings-group-body { min-width: 0; padding: 0 10px 5px; border-block-start: 1px solid var(--edge); }
-.robot-settings-group-body > .robot-setting-row:first-child { border-block-start: 0; }
+.robot-settings-group-body > .hint:first-child > .robot-setting-row, .robot-settings-group-body > .robot-setting-row:first-child { border-block-start: 0; }
 .robot-settings-group-body > h3 { font-size: var(--text-md); margin: 12px 0 4px; }
 .robot-settings .robot-setting-row { grid-template-columns: auto minmax(0,1fr) auto; min-width: 0; gap: 9px; padding-block: 10px; }
 .robot-settings .robot-setting-row > :nth-child(2) { min-width: 0; overflow-wrap: anywhere; }

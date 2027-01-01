@@ -28,7 +28,7 @@ if (app !== 'camera') {
       rollupOptions: {
         input: join(root, 'client.tsx'),
         preserveEntrySignatures: 'strict',
-        output: { entryFileNames: 'camera-shell.js', codeSplitting: false },
+        output: { entryFileNames: 'camera-shell.js', assetFileNames: 'camera-shell[extname]', codeSplitting: false },
       },
     },
   });

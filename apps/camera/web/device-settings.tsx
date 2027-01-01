@@ -1,3 +1,4 @@
+import { Hint } from '../../../shared/ui/react/Hint.tsx';
 // The settings that a camera keeps itself. A field always shows what the camera reported: a change is sent, the
 // camera is read again, and only then the field moves.
 import { createRef, useLayoutEffect, useRef, useState, type RefObject } from 'react';
@@ -47,6 +48,7 @@ export type DeviceReply = {
 type Change = { setting: string; expected: Value } & ({ on: boolean } | { value: number });
 type Field = { key: string; label: string; detail: string; value: Value; options: Option[]; writable: boolean };
 type Host<Camera> = {
+  liveVideo: (camera: Camera) => HTMLVideoElement | undefined;
   allowed: (camera: Camera) => boolean;
   /** Whether this person may change the settings of the camera itself. */
   adjustable: (camera: Camera) => boolean;
@@ -87,6 +89,7 @@ type View = {
   power: { on: boolean | undefined } | undefined;
 };
 type Actions = {
+  liveVideo: () => HTMLVideoElement | undefined;
   closed: () => void;
   refresh: () => void;
   change: (field: Field, value: Value) => void;
@@ -115,9 +118,11 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
   const dialog = createRef<HTMLDialogElement>();
   let current: Session<Camera> | undefined;
   const actions: Actions = {
+    liveVideo: () => (valid(current) ? host.liveVideo(current.camera) : undefined),
     closed() {
       current?.lifetime.abort();
       current = undefined;
+      view.update(blank);
     },
     refresh: () => void load(current),
     change: (field, value) => void change(field, value),
@@ -491,6 +496,7 @@ function DeviceSettings({
                   setting={setting}
                   original={value}
                   save={actions.bounds}
+                  liveVideo={actions.liveVideo}
                   busy={busy}
                 />
               )
@@ -649,38 +655,63 @@ function PowerSwitch({ on, busy, change }: { on: boolean | undefined; busy: bool
   );
 }
 
+const extraHelp: Record<string, string> = {
+  surveillance: 'שעות הניטור קובעות מתי המצלמה מחפשת אירועים. את ההקלטה הרציפה לכרטיס מגדירים בנפרד באחסון.',
+  humanTracking: 'כדי לקבל התראה בלי להזיז את העדשה, הפעילו זיהוי אנשים והשאירו את המעקב כבוי.',
+  motionTracking:
+    'גם תנועה של ענפים או מכוניות עלולה להסיט את המצלמה מהכניסה. למעקב ממוקד יותר אפשר לבחור מעקב אחרי אנשים בדגמים תומכים.',
+  detectionSensitivity: 'אם צללים ותנועות קטנות יוצרים התראות מיותרות, נסו להוריד דרגה ובדקו שוב באותה תאורה.',
+  alarmInterval: 'לדוגמה, במרווח של עשר דקות ייתכן שכמה תנועות רצופות יגרמו להתראה אחת בלבד.',
+  cruiseActive: 'במהלך סיור זווית הצילום משתנה. למעקב קבוע אחרי דלת או שער, כבו את הסיור וכוונו את העדשה לשם.',
+  cruiseMode: 'בסיור בין תחנות המצלמה עוברת בין זוויות ששמרתם. אפשר לשמור זוויות נוספות בנגן.',
+  zoneActive: 'סמנו רק את השטח שמעניין אתכם, למשל שביל הכניסה בלי הרחוב. לעריכת המסגרת כבו תחילה את האזור.',
+  virtualFence: 'הגדר מיועדת לזיהוי חציית הגבול. כדי לשנות את מיקומו כבו את הגדר ופתחו את עורך הגבולות.',
+  zoneOutline: 'הצגת קו המתאר עוזרת לבדוק את מיקום האזור. אזור הזיהוי עצמו מופעל במתג נפרד.',
+  aiFrame: 'המסגרת עוקבת בתמונה אחרי מה שזוהה. כדי לקבוע היכן לחפש תנועה השתמשו באזור הזיהוי.',
+  warningActive: 'בדקו את בחירת האור והצליל לפני ההפעלה. האזהרה מתרחשת במצלמה עצמה.',
+  nightShot: 'כאשר מצלמים דרך חלון, תאורת הלילה עלולה להשתקף בזכוכית. אם יש תאורה בחוץ נסו לכבות אותה במצלמה.',
+  speakerMute: 'השינוי משפיע על הקול הנשמע ליד המצלמה. לשינוי השמע במחשב השתמשו בסמל הרמקול בנגן.',
+};
 function SettingField({ field, busy, change }: { field: Field; busy: boolean; change: (value: Value) => void }) {
   const { key, label, detail, value, options, writable } = field;
   const choice = typeof value === 'number';
-  const control = {
-    name: key,
-    'aria-label': label,
-    'aria-describedby': `camera-setting-${key}-detail`,
-    disabled: busy || !writable,
-  };
   return (
-    <label className={choice ? 'setting-switch setting-select' : 'setting-switch'} data-readonly={!writable}>
-      <span className="setting-switch-copy">
-        <strong>{label}</strong>
-        <small id={control['aria-describedby']}>{detail}</small>
-      </span>
-      {choice ? (
-        <select {...control} value={value} onChange={event => change(Number(event.currentTarget.value))}>
-          {options.map(option => (
-            <option key={option.value} value={option.value}>
-              {choiceLabel(option)}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <input
-          {...control}
-          type="checkbox"
-          role="switch"
-          checked={value}
-          onChange={event => change(event.currentTarget.checked)}
-        />
-      )}
-    </label>
+    <Hint text={extraHelp[key] ?? detail}>
+      {described => {
+        const control = {
+          name: key,
+          'aria-label': label,
+          'aria-describedby': [`camera-setting-${key}-detail`, extraHelp[key] ? described['aria-describedby'] : '']
+            .join(' ')
+            .trim(),
+          disabled: busy || !writable,
+        };
+        return (
+          <label className={choice ? 'setting-switch setting-select' : 'setting-switch'} data-readonly={!writable}>
+            <span className="setting-switch-copy">
+              <strong>{label}</strong>
+              <small id={`camera-setting-${key}-detail`}>{detail}</small>
+            </span>
+            {choice ? (
+              <select {...control} value={value} onChange={event => change(Number(event.currentTarget.value))}>
+                {options.map(option => (
+                  <option key={option.value} value={option.value}>
+                    {choiceLabel(option)}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                {...control}
+                type="checkbox"
+                role="switch"
+                checked={value}
+                onChange={event => change(event.currentTarget.checked)}
+              />
+            )}
+          </label>
+        );
+      }}
+    </Hint>
   );
 }

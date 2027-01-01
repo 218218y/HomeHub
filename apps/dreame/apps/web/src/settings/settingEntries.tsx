@@ -1,3 +1,4 @@
+import { Hint } from '../../../../../../shared/ui/react/Hint';
 import { RotateCw, SlidersHorizontal, Waves, Wind } from 'lucide-react';
 import {
   autoEmptyModes,
@@ -55,26 +56,31 @@ function emptyingEntries(props: RobotSettingsProps): SettingEntry[] {
           </p>
         ) : (
           <>
-            <div className="robot-setting-row">
-              <span className="small-icon">
-                <Wind size={17} />
-              </span>
-              <div>
-                <strong>{t('autoEmptyEnabled')}</strong>
-                <small>{t('autoEmptyHint')}</small>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                className="settings-switch"
-                aria-label={t('autoEmptyEnabled')}
-                aria-checked={mode !== 'off'}
-                disabled={row.disabled}
-                onClick={() => void save({ kind: 'autoEmptyMode', value: mode === 'off' ? 'standard' : 'off' })}
-              >
-                <span />
-              </button>
-            </div>
+            <Hint as="div" text={t('autoEmptyModeHelp')}>
+              {description => (
+                <div className="robot-setting-row">
+                  <span className="small-icon">
+                    <Wind size={17} />
+                  </span>
+                  <div>
+                    <strong>{t('autoEmptyEnabled')}</strong>
+                    <small>{t('autoEmptyHint')}</small>
+                  </div>
+                  <button
+                    {...description}
+                    type="button"
+                    role="switch"
+                    className="settings-switch"
+                    aria-label={t('autoEmptyEnabled')}
+                    aria-checked={mode !== 'off'}
+                    disabled={row.disabled}
+                    onClick={() => void save({ kind: 'autoEmptyMode', value: mode === 'off' ? 'standard' : 'off' })}
+                  >
+                    <span />
+                  </button>
+                </div>
+              )}
+            </Hint>
             <LevelRow
               {...row}
               id="auto-empty-mode"

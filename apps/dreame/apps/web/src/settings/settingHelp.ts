@@ -1,0 +1,26 @@
+import type { TextKey } from '../../../../packages/i18n';
+const tips: Partial<Record<TextKey, TextKey>> = {
+  autoMountMop: 'autoMountMopHelp',
+  carpetBoost: 'carpetBoostHelp',
+  cleanCarpetsFirst: 'cleanCarpetsFirstHelp',
+  sideBrushCarpetRotate: 'sideBrushCarpetRotateHelp',
+  resumeCleaning: 'resumeCleaningHelp',
+  customizedCleaning: 'customizedCleaningHelp',
+  selfClean: 'selfCleanHelp',
+  smartMopWashing: 'smartMopWashingHelp',
+  autoDry: 'autoDryHelp',
+  silentDrying: 'silentDryingHelp',
+  mopExtend: 'mopExtendHelp',
+  sideReach: 'sideReachHelp',
+  collisionAvoidance: 'collisionAvoidanceHelp',
+  autoRecleaning: 'autoRecleaningHelp',
+  autoRewashing: 'autoRewashingHelp',
+  autoEmptyMode: 'autoEmptyModeHelp',
+  dryingTime: 'dryingTimeHelp',
+  waterTemperature: 'waterTemperatureHelp',
+  mopWashLevel: 'mopWashLevelHelp',
+  batteryChargeLimit: 'batteryChargeLimitHelp',
+  carpetStrategy: 'carpetStrategyHelp',
+  volume: 'volumeHelp',
+};
+export const settingHelp = (key: TextKey, fallback: TextKey) => tips[key] ?? fallback;
