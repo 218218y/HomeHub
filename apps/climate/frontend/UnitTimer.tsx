@@ -48,6 +48,7 @@ export function TimerDialog({
   disabled,
   close,
   setTimer,
+  scheduleOnce,
   mutate,
   setMessage,
 }: {
@@ -56,6 +57,7 @@ export function TimerDialog({
   disabled: boolean;
   close: () => void;
   /** Zero cancels the timer that runs. */
+  scheduleOnce: (power: 0 | 1) => void;
   setTimer: (id: string, minutes: number) => Promise<void>;
   /** A change of a setting. It tells its own failure. */
   mutate: (path: string, method: string, body: unknown) => Promise<unknown>;
@@ -98,6 +100,20 @@ export function TimerDialog({
             הטיימר האחרון לא הצליח לכבות את המזגן. כדאי לבדוק את החיבור שלו ולכבות אותו ידנית.
           </p>
         )}
+        <details className="unit-timer-once">
+          <summary>תזמון חד־פעמי לפי תאריך ושעה</summary>
+          <p className="note">
+            התזמון נשמר ב־HomeHub ודורש מחשב זמין בשעת הביצוע. טיימר שהוגדר בשלט עשוי לפעול בנפרד גם אם אינו מופיע כאן.
+          </p>
+          <div className="row-actions">
+            <button type="button" className="secondary" disabled={disabled} onClick={() => scheduleOnce(1)}>
+              בחירת שעת הפעלה
+            </button>
+            <button type="button" className="secondary" disabled={disabled} onClick={() => scheduleOnce(0)}>
+              בחירת שעת כיבוי
+            </button>
+          </div>
+        </details>
         <section aria-labelledby="unit-timer-times">
           <div className="unit-timer-head">
             <h3 id="unit-timer-times">{left ? 'שינוי הזמן' : on ? 'כיבוי בעוד' : 'הפעלה, וכיבוי אחרי'}</h3>

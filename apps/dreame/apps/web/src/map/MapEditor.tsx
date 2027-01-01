@@ -25,6 +25,7 @@ export function MapEditor({ editor, map, demo, canSave, furnitureOnly, t }: Prop
     'noMop',
     'wall',
     'removeRestriction',
+    ...(!demo && map.layerRevision ? (['floorLayer'] as const) : []),
     ...(editor.topological ? (['splitRoom'] as const) : []),
     ...(editor.topological && map.rooms.some(room => room.neighbours?.length) ? (['mergeRooms'] as const) : []),
   ] as const;
@@ -73,6 +74,66 @@ export function MapEditor({ editor, map, demo, canSave, furnitureOnly, t }: Prop
 function EditorFields({ editor, map, demo, t }: Omit<Props, 'canSave'>) {
   const { tool, room, neighbours, restrictions } = editor;
   if (tool === 'furniture') return <FurnitureFields state={editor.furniture} t={t} />;
+  if (tool === 'floorLayer') {
+    const { layer, removing, selectLayer, layerItems, angle, setAngle, layerLine } = editor;
+    return (
+      <>
+        <select
+          aria-label={t('layerType')}
+          value={layer}
+          onChange={e => selectLayer(e.target.value as typeof layer, false)}
+        >
+          {(['savedCarpet', 'ignoredCarpet', 'thresholds', 'impassableThresholds', 'ramps'] as const).map(key => (
+            <option key={key} value={key}>
+              {t(key)}
+            </option>
+          ))}
+        </select>
+        <div className="segments" role="group" aria-label={t('floorLayer')}>
+          <button type="button" aria-pressed={!removing} onClick={() => selectLayer(layer, false)}>
+            {t('addItem')}
+          </button>
+          <button
+            type="button"
+            disabled={!layerItems.length}
+            aria-pressed={removing}
+            onClick={() => selectLayer(layer, true)}
+          >
+            {t('deleteItem')} · {layerItems.length}
+          </button>
+        </div>
+        {removing ? (
+          <select
+            aria-label={t('pickRestriction')}
+            value={editor.removeIndex}
+            onChange={e => editor.setRemoveIndex(Number(e.target.value))}
+          >
+            <option value="-1">{t('pickRestriction')}</option>
+            {layerItems.map((_, i) => (
+              <option key={i} value={i}>
+                {t(layer)} · {i + 1}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <>
+            {layer === 'ramps' && (
+              <select aria-label={t('rampAngle')} value={angle} onChange={e => setAngle(Number(e.target.value))}>
+                {[0, 90, 180, 270].map(a => (
+                  <option key={a} value={a}>
+                    {a}°
+                  </option>
+                ))}
+              </select>
+            )}
+            <span className="editor-hint">
+              {t(layerLine ? 'wallDraw' : 'drawLayerArea')} {layer === 'ramps' && t('rampNote')}
+            </span>
+          </>
+        )}
+      </>
+    );
+  }
   if (tool === 'removeRestriction')
     return (
       <select
@@ -146,37 +207,49 @@ export function EditConfirmation({ editor, demo, canSave, t }: Omit<Props, 'map'
         <p>{t(demo ? 'demoEditCopy' : 'liveEditCopy')}</p>
         {(confirm.kind === 'mergeRooms' || confirm.kind === 'splitRoom') && <p>{t('topologyConfirmation')}</p>}
         <strong>
-          {confirm.kind === 'furniture'
+          {confirm.kind === 'floorLayer'
             ? [
-                t(
-                  confirm.change.action === 'remove'
-                    ? 'deleteItem'
-                    : confirm.change.action === 'add'
-                      ? 'addItem'
-                      : 'updateItem',
-                ),
-                itemName(
-                  confirm.change.action === 'remove'
-                    ? (editor.furniture.original?.kind ?? 0)
-                    : confirm.change.item.kind,
-                  t,
-                ),
+                t(confirm.change.action === 'remove' ? 'deleteItem' : 'addItem'),
+                t(confirm.change.layer),
                 confirm.change.action === 'remove'
-                  ? ''
-                  : confirm.change.item.width / editor.furniture.unit +
-                    ' × ' +
-                    confirm.change.item.height / editor.furniture.unit +
-                    ' · ' +
-                    confirm.change.item.angle +
-                    '°',
+                  ? String(confirm.change.index + 1)
+                  : confirm.change.angle !== undefined
+                    ? confirm.change.angle + '°'
+                    : '',
               ]
                 .filter(Boolean)
                 .join(' · ')
-            : confirm.kind === 'renameRoom'
-              ? confirm.name
-              : confirm.kind === 'removeRestriction'
-                ? `${t(confirm.kind)} · ${t(confirm.restriction)} ${confirm.index + 1}`
-                : t(confirm.kind)}
+            : confirm.kind === 'furniture'
+              ? [
+                  t(
+                    confirm.change.action === 'remove'
+                      ? 'deleteItem'
+                      : confirm.change.action === 'add'
+                        ? 'addItem'
+                        : 'updateItem',
+                  ),
+                  itemName(
+                    confirm.change.action === 'remove'
+                      ? (editor.furniture.original?.kind ?? 0)
+                      : confirm.change.item.kind,
+                    t,
+                  ),
+                  confirm.change.action === 'remove'
+                    ? ''
+                    : confirm.change.item.width / editor.furniture.unit +
+                      ' × ' +
+                      confirm.change.item.height / editor.furniture.unit +
+                      ' · ' +
+                      confirm.change.item.angle +
+                      '°',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : confirm.kind === 'renameRoom'
+                ? confirm.name
+                : confirm.kind === 'removeRestriction'
+                  ? `${t(confirm.kind)} · ${t(confirm.restriction)} ${confirm.index + 1}`
+                  : t(confirm.kind)}
         </strong>
         <div className="edit-confirm-actions">
           <button

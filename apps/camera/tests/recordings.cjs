@@ -1580,6 +1580,7 @@ async function exerciseRecordingControl(browser, mount = '') {
     let cardOn = true;
     const cardReadings = [];
     let settingReads = 0;
+    let zoneBounds = { index: 1, x1: '0.2', y1: '0.2', x2: '0.8', y2: '0.8' };
     let freeKiB = 175000;
     let playedDuringWork;
     const livePictures = () => page.locator('.camera-card .tile-screen video').count();
@@ -1589,6 +1590,11 @@ async function exerciseRecordingControl(browser, mount = '') {
       if (route.request().method() === 'POST') {
         assert.equal(route.request().headers()['x-camera-action'], 'settings');
         const change = route.request().postDataJSON();
+        if (change.setting === 'zoneBounds') {
+          assert.deepEqual(change.expected, zoneBounds);
+          zoneBounds = change.value;
+          return route.fulfill({ json: { values: {}, writable: [], observations: { zoneBounds } } });
+        }
         if (change.setting === 'surveillanceWindow') {
           assert.deepEqual(change.expected, { start: surveillanceStart, end: surveillanceEnd });
           surveillanceChanges.push(change.value);
@@ -1665,6 +1671,7 @@ async function exerciseRecordingControl(browser, mount = '') {
           storageActions: settingsOnly ? [] : ['recordingMode', 'localStorage', 'format', 'restart'],
           recordingModes: settingsOnly ? [] : ['continuous', 'motion', 'off'],
           observations: {
+            zoneBounds,
             recordingMode: 'motion',
             localStorage: cardOn,
             ...card,
@@ -1828,9 +1835,7 @@ async function exerciseRecordingControl(browser, mount = '') {
     assert.ok(switchSize && switchSize.width >= 40 && switchSize.width <= 46 && switchSize.height <= 28);
     assert.equal(await power.getAttribute('role'), 'switch');
     await trackingSwitch.click();
-    await page.waitForFunction(
-      () => document.querySelector('#camera-device-settings-fields input:enabled')?.checked === true,
-    );
+    await trackingSwitch.and(page.locator('input:enabled:checked')).waitFor();
     assert.equal(settingCommands.length, 1);
     assert.equal(await deviceSettings.getByRole('switch', { name: /Home Surveillance/ }).count(), 0);
     assert.equal(await deviceSettings.getByRole('switch', { name: 'מעקב אחר תנועה' }).isDisabled(), true);
@@ -1904,6 +1909,11 @@ async function exerciseRecordingControl(browser, mount = '') {
     await page.locator('.camera-card .tile-screen video').waitFor({ state: 'attached' });
     await deviceSettings.getByRole('button', { name: 'רענון' }).click();
     await storage.waitFor();
+    await deviceSettings.locator('summary').filter({ hasText: 'גבולות אזור הזיהוי' }).click();
+    await deviceSettings.locator('.bounds-editor input').first().press('ArrowRight');
+    await deviceSettings.getByRole('button', { name: 'שמירת גבולות' }).click();
+    await deviceSettings.getByText('הגבולות נשמרו ואומתו במצלמה.').waitFor();
+    assert.equal(zoneBounds.x1, '0.21');
     const report = deviceSettings.getByRole('region', { name: 'שעות ניטור ביתי' });
     await report.waitFor();
     assert.ok(await report.evaluate(el => el.nextElementSibling.classList.contains('camera-observations')));

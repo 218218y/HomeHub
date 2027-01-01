@@ -130,7 +130,11 @@ function useMapScene(props: Props) {
     Boolean(markArea),
     Boolean(resize),
     editor.tool,
-    editor.tool === 'furniture' ? map?.furnitureRevision : undefined,
+    editor.tool === 'floorLayer'
+      ? [editor.layer, editor.removing, map?.layerRevision].join('/')
+      : editor.tool === 'furniture'
+        ? map?.furnitureRevision
+        : undefined,
   ].join('|');
   const [selectedId, selectArea] = useState<string>();
   useLayoutEffect(() => selectArea(undefined), [context]);

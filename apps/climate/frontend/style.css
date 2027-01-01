@@ -373,3 +373,7 @@ input[type="checkbox"] { min-height: auto; accent-color: var(--accent); width: 1
 }
 
 /* Same card and tone system as the device grid, without navigation chrome. */
+
+.unit-timer-once { padding: 12px 14px; border-radius: var(--radius-2xl); background: var(--accent-soft); }
+.unit-timer-once summary { cursor: pointer; font-weight: var(--weight-strong); }
+.unit-timer-once .note { margin-block: 10px; line-height: 1.5; }

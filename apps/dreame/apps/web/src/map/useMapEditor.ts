@@ -1,5 +1,12 @@
 import { useEffect, useState } from 'react';
-import type { Bounds, MapData, MapEdit, Receipt, RestrictionKind } from '../../../../packages/api-contracts';
+import type {
+  FloorLayer,
+  Bounds,
+  MapData,
+  MapEdit,
+  Receipt,
+  RestrictionKind,
+} from '../../../../packages/api-contracts';
 import type { TextKey } from '../../../../packages/i18n';
 import { useFurnitureEditor } from './useFurnitureEditor';
 import { localizedRoom } from './roomNames';
@@ -35,6 +42,11 @@ export function useMapEditor({ map, mapKey, demo, canSave, saveEdit, t }: Input)
   const [otherRoom, setOtherRoom] = useState(0);
   const [name, setName] = useState('');
   const [removeIndex, setRemoveIndex] = useState(-1);
+  const [layer, setLayer] = useState<FloorLayer>('savedCarpet');
+  const [angle, setAngle] = useState(0);
+  const [removing, setRemoving] = useState(false);
+  const layerItems = layer === 'ramps' ? (map?.ramps?.map(r => r.bounds) ?? []) : (map?.[layer] ?? []);
+  const layerLine = layer === 'thresholds' || layer === 'impassableThresholds';
   const [mark, setMark] = useState<Bounds>();
   const [confirm, setConfirm] = useState<CanvasEdit>();
   const [saving, setSaving] = useState(false);
@@ -46,7 +58,8 @@ export function useMapEditor({ map, mapKey, demo, canSave, saveEdit, t }: Input)
     setRoom(0);
     setOtherRoom(0);
     setName('');
-  }, [mapKey, map?.revision, map?.furnitureRevision, resetFurniture]);
+    setRemoveIndex(-1);
+  }, [mapKey, map?.layerRevision, map?.revision, map?.furnitureRevision, resetFurniture]);
 
   const neighbours =
     map?.rooms.filter(
@@ -57,6 +70,17 @@ export function useMapEditor({ map, mapKey, demo, canSave, saveEdit, t }: Input)
 
   function draftEdit(): CanvasEdit | undefined {
     switch (tool) {
+      case 'floorLayer': {
+        if (!map?.layerRevision) return undefined;
+        const base = { kind: tool, layerRevision: map.layerRevision } as const;
+        if (removing)
+          return layerItems[removeIndex]
+            ? { ...base, change: { action: 'remove', layer, index: removeIndex } }
+            : undefined;
+        return (
+          mark && { ...base, change: { action: 'add', layer, points: mark, ...(layer === 'ramps' ? { angle } : {}) } }
+        );
+      }
       case 'furniture':
         return furniture.revision && furniture.change
           ? { kind: tool, furnitureRevision: furniture.revision, change: furniture.change }
@@ -88,6 +112,8 @@ export function useMapEditor({ map, mapKey, demo, canSave, saveEdit, t }: Input)
   function selectTool(next?: EditTool) {
     furniture.reset();
     setTool(next);
+    setRemoving(false);
+    setAngle(0);
     setMark(undefined);
     setRoom(0);
     setOtherRoom(0);
@@ -97,6 +123,20 @@ export function useMapEditor({ map, mapKey, demo, canSave, saveEdit, t }: Input)
   }
   return {
     furniture,
+    layer,
+    angle,
+    setAngle,
+    removing,
+    layerItems,
+    layerLine,
+    selectLayer(next: FloorLayer, remove: boolean) {
+      setMark(undefined);
+      setConfirm(undefined);
+      setRemoveIndex(-1);
+      setLayer(next);
+      setRemoving(remove);
+      setAngle(0);
+    },
     tool,
     room,
     otherRoom,
@@ -112,8 +152,13 @@ export function useMapEditor({ map, mapKey, demo, canSave, saveEdit, t }: Input)
     topological: !demo && Boolean(map?.gridSize) && Boolean(map?.rooms.length),
     ready: draftEdit() !== undefined,
     /** This tool draws a line or a rectangle on the map. */
-    draws: tool === 'wall' || tool === 'noGo' || tool === 'noMop' || (tool === 'splitRoom' && room > 0),
-    drawsLine: tool === 'wall' || tool === 'splitRoom',
+    draws:
+      (tool === 'floorLayer' && !removing) ||
+      tool === 'wall' ||
+      tool === 'noGo' ||
+      tool === 'noMop' ||
+      (tool === 'splitRoom' && room > 0),
+    drawsLine: (tool === 'floorLayer' && layerLine) || tool === 'wall' || tool === 'splitRoom',
     selectTool,
     chooseRoom,
     setOtherRoom,

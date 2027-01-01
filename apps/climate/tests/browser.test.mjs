@@ -1333,5 +1333,11 @@ test('A unit gets its timer in one press, keeps shortcuts, and can end every run
   await page.getByRole('button', { name: 'טיימר כיבוי · סלון' }).waitFor();
   assert.deepEqual(writes.at(-1)[2], { minutes: 0 });
   assert.equal(salon.state.power, 1, 'a cancelled timer leaves the unit on');
+  const calls = writes.length;
+  await page.getByRole('button', { name: 'טיימר כיבוי · סלון' }).click();
+  await dialog.getByText('תזמון חד־פעמי לפי תאריך ושעה').click();
+  await dialog.getByRole('button', { name: 'בחירת שעת כיבוי' }).click();
+  await page.locator('input[type="datetime-local"][required]').waitFor();
+  assert.equal(writes.length, calls);
   assert.deepEqual(errors, []);
 });

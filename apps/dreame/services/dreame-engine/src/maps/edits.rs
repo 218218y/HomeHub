@@ -19,6 +19,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
     deny_unknown_fields
 )]
 pub enum MapEdit {
+    FloorLayer {
+        layer_revision: String,
+        change: layers::LayerChange,
+    },
     RenameRoom {
         room_id: u32,
         name: String,
@@ -88,6 +92,10 @@ impl RestrictionKind {
 }
 
 pub enum VerifyEdit {
+    Layer {
+        carpets: bool,
+        expected: Value,
+    },
     Applied(Edit),
     Furniture(String),
     Removed(RestrictionKind, Vec<[i64; 4]>),
@@ -367,6 +375,7 @@ impl MapEdit {
                 );
                 Edit::SplitRoom { id: *room_id, line }
             }
+            Self::FloorLayer { .. } => anyhow::bail!("layer requires revision"),
             Self::Furniture { .. } => anyhow::bail!("furniture requires a complete layer"),
             Self::RoomProfile { .. } => {
                 anyhow::bail!("room profiles require a live settings frame")
@@ -558,12 +567,34 @@ fn split_samples(map: &Map, room: u32, line: Line) -> anyhow::Result<[Point; 2]>
     Ok([a, b])
 }
 
+mod layers;
+pub(super) use layers::layer_revision;
 pub async fn prepare_edit(
     robot: &Robot,
     id: i64,
     revision: &str,
     change: &MapEdit,
 ) -> anyhow::Result<(Command, VerifyEdit)> {
+    if let MapEdit::FloorLayer {
+        layer_revision,
+        change,
+    } = change
+    {
+        let (map, live) = super::read_active_current_impl(robot, id, true, false).await?;
+        anyhow::ensure!(super::map_revision(&map) == revision, "map changed");
+        let (input, verify) = change.prepare(&map, live.as_ref(), layer_revision)?;
+        anyhow::ensure!(
+            robot.cloud_link().busy().await?.is_none(),
+            "robot task is active"
+        );
+        return Ok((
+            Command::Action {
+                id: ActionId::new(6, 2),
+                input: vec![input],
+            },
+            verify,
+        ));
+    }
     if let MapEdit::Furniture {
         furniture_revision,
         change,
@@ -798,6 +829,9 @@ pub async fn verify_edit(robot: &Robot, id: i64, edit: &VerifyEdit) -> anyhow::R
     let frame = Frame::decode(&map.envelope, None, None)?;
     let map = Map::from_frame(&frame, map_version(robot), true)?;
     Ok(match edit {
+        VerifyEdit::Layer { carpets, expected } => {
+            layers::matches(&map, &frame, *carpets, expected)
+        }
         VerifyEdit::Furniture(expected) => {
             frame.trailer.funiture_info.is_some() && furniture_revision(&map) == *expected
         }
@@ -858,6 +892,72 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn layer_edits_keep_other_entries_and_fence_stale_revisions() {
+        use layers::{Layer, LayerChange};
+        let map = Map::from_frame(
+            &Frame {
+                header: Header {
+                    map_id: 1,
+                    frame_id: 0,
+                    frame_type: FrameType::I,
+                    robot: Pose::new(0, 0, 0),
+                    charger: Pose::new(0, 0, 0),
+                    grid_size: 50,
+                    width: 20,
+                    height: 20,
+                    left: 25,
+                    top: 25,
+                },
+                pixels: vec![1; 400],
+                aes: None,
+                trailer: Trailer::from_value(
+                    json!({"seg_inf":{"1":{"type":0}},"vw":{"rect":[[50,50,200,200,0]],"vendorSetting":9,"addcpt":[[500,500,200,200,1,1,7],[250,250,400,400,2,0,7,90]]},"vws":{"vwsl":[[100,100,300,300,4]],"vendorSetting":7}}),
+                )
+                .unwrap(),
+            },
+            2,
+            true,
+        )
+        .unwrap();
+
+        let rev = layer_revision(&map);
+        let remove = LayerChange::Remove {
+            layer: Layer::SavedCarpet,
+            index: 0,
+        };
+        assert!(remove.prepare(&map, None, "stale").is_err());
+        let (_, VerifyEdit::Layer { expected, .. }) = remove.prepare(&map, None, &rev).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(expected["cpt"]["addcpt"].as_array().unwrap().len(), 1);
+        assert_eq!(expected["cpt"]["addcpt"][0][5], 1);
+        for layer in [
+            Layer::Thresholds,
+            Layer::ImpassableThresholds,
+            Layer::Ramps,
+            Layer::SavedCarpet,
+            Layer::IgnoredCarpet,
+        ] {
+            let add = LayerChange::Add {
+                layer,
+                points: [450., 450., 800., 800.],
+                angle: (layer == Layer::Ramps).then_some(90),
+            };
+            let (_, VerifyEdit::Layer { expected, carpets }) =
+                add.prepare(&map, None, &rev).unwrap()
+            else {
+                panic!()
+            };
+            if carpets {
+                assert_eq!(expected["cpt"]["addcpt"][1][7], 90)
+            } else {
+                assert_eq!(expected["vws"]["vendorSetting"], 7);
+                assert_eq!(expected["vws"]["vwsl"][0][4], 4)
+            }
+        }
+    }
     #[test]
     fn furniture_writes_preserve_unrelated_entries_and_reject_stale_or_outside_placements() {
         let mut map = Map::from_frame(

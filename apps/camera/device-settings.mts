@@ -7,6 +7,7 @@ import {
   isPercentage,
   isRecordingMode,
   validCameraObservations,
+  validBounds,
   validSurveillanceWindow,
   type RecordingMode,
 } from './device-observations.mts';
@@ -76,6 +77,7 @@ export function validSettingChange(request: Record<string, unknown> | null | und
 } {
   if (!request || Object.keys(request).length !== 3) return false;
   const { setting, expected } = request as { setting: string; expected: unknown };
+  if (setting === 'zoneBounds' || setting === 'fenceBounds') return validBounds(expected) && validBounds(request.value);
   if (observationOnly.has(setting)) return false;
   if (setting === 'surveillanceWindow' || setting === 'patrolWindow' || setting === 'warningWindow') {
     const { value } = request;
