@@ -101,6 +101,10 @@ const settingWords: Record<RuleApp, Record<string, Words>> = {
         stop: 'סיום הניקוי',
       },
     },
+    childLock: {
+      label: 'נעילת ילדים',
+      hint: 'נועל את הכפתורים שעל השואב. השליטה מהאפליקציות ומהתזמונים ממשיכה לעבוד.',
+    },
   },
 };
 export const settingLabel = (app: RuleApp, field: string) => settingWords[app][field]?.label ?? field;
@@ -249,6 +253,8 @@ export const outcomeWords: Record<string, string> = {
   rejected: 'המכשיר לא קיבל את הפעולה',
   unreachable: 'המכשיר לא היה זמין',
   unsupported: 'המכשיר אינו תומך בפעולה',
+  conflict: 'בוטל, כי תזמון אחר ביקש פעולה סותרת באותה דקה',
+  missed: 'המחשב לא פעל בשעת התזמון',
 };
 export const refusalWords: Record<string, string> = {
   scheduleConflict: 'התזמון השתנה בינתיים. הרשימה רועננה, ואפשר לנסות שוב.',

@@ -69,12 +69,15 @@ import { RestoreCoordinator } from './restore-coordinator.mts';
 import { TransactionManager } from './transaction-manager.mts';
 import { event, eventJournal, events, onEvent } from './events.mts';
 import { openActivityLog, readActivity } from './activity.mts';
+import { ProblemLog } from './problem-log.mts';
+import { systemConditions } from './system-conditions.mts';
 import { beginTransaction, endTransaction, init, metadata, readTransaction, state, token } from './state.mts';
 import { ShadowAgent } from './cluster/agent.mts';
 import { DreameReplica, dreameReplicaEndpoint } from './cluster/dreame-replica.mts';
 import { DreameHistoryWorker } from './cluster/dreame-history-run.mts';
 import { applicationTasks } from './cluster/application-tasks.mts';
 import { HomeRules, homeRuleCommands, hubDevices } from './cluster/home-rules.mts';
+import { ScheduleWatch } from './cluster/schedule-watch.mts';
 import { readSafety } from './cluster/sync-gate.mts';
 
 import { componentPort, componentSpec } from './runtime-contract.mts';
@@ -111,9 +114,19 @@ const activityLog = openActivityLog(error => {
   if (error === undefined) incidents.succeeded('system', 'activity-log');
   else incidents.failed('system', 'activity-log', error);
 });
+const problemsFile = join(stateDir, 'problems.json');
+const problems = new ProblemLog({
+  read: () => optional(problemsFile, null),
+  write: value => write(problemsFile, value),
+});
+/** One line of the activity log. An error is also counted for whoever repairs the software. */
+function logged(from: Parameters<typeof activityLog.record>[0], activity: unknown) {
+  const accepted = activityLog.record(from, activity);
+  if (accepted) problems.fault(from, accepted);
+}
 const source = (id: string) => (id === 'go2rtc' || ids.includes(id) ? id : 'platform');
-onEvent((id, action, code, level) => activityLog.record(source(id), { level, action, code }));
-onActivity((id, activity) => activityLog.record(id, activity));
+onEvent((id, action, code, level) => logged(source(id), { level, action, code }));
+onActivity(logged);
 // A reader that Windows restarts may fail for a moment without being a fault.
 const readerPatience = 15_000;
 const healthState = new HealthMonitor();
@@ -389,7 +402,7 @@ const lan = gatewayListeners({
       lanAccess,
       {
         webUi,
-        activity: activity => activityLog.record('gateway', activity),
+        activity: activity => logged('gateway', activity),
         target: async id => (await inspect(id, await portRows())).target,
         homeComputer: (): boolean => lan.paths().some(({ path }) => path === 'remote'),
         // HomeHub always runs as the user who installed it (its scheduled task), never as SYSTEM.
@@ -668,6 +681,7 @@ async function shutdown() {
   await agent.close();
   await Promise.all(ids.map(id => stop(id).catch(error => event(id, 'shutdown', faultCode(error), 'error'))));
   closePortReader();
+  await incidents.watch('system', 'problem-list', () => problems.flush(true));
   const eventsPending = await eventJournal.drain();
   await activityLog.flush();
   if (eventsPending) process.stderr.write(`HomeHub shutdown: ${eventsPending} events could not be saved.\n`);
@@ -675,19 +689,40 @@ async function shutdown() {
   return { supervisor: false, ...(eventsPending && { eventsPending }) };
 }
 
+const hub = hubDevices(componentPort(registry, 'hub'));
 const homeRules = new HomeRules({
   api: () => (agent.shadow ? null : agent.replicaApi()),
   gate: agent.gate,
   rank: () => agent.rank,
-  devices: hubDevices(componentPort(registry, 'hub')),
+  devices: hub,
   failed: (action, error) => void incidents.failed('system', action, error, 0),
+  acted: () => scheduleWatch.acted(),
 });
+const watchFile = join(stateDir, 'schedule-watch.json');
+const scheduleWatch = new ScheduleWatch({
+  rules: homeRules,
+  report: async app => (alive(groups.get(app)?.app) && alive(groups.get('hub')?.app) ? hub.report(app) : null),
+  rank: () => agent.rank,
+  happened: occurrence => problems.happened(occurrence),
+  storage: { read: () => optional(watchFile, null), write: value => write(watchFile, value) },
+});
+let nextConditions = 0;
+/** Looks at this computer twice a minute, and writes what became known. */
+async function checkConditions() {
+  if (performance.now() >= nextConditions) {
+    nextConditions = performance.now() + 30_000;
+    problems.conditions(systemConditions(await status(), homeRules.clockError()));
+  }
+  await problems.flush();
+}
 const dispatch = createSupervisorDispatcher(
   {
     ping: () => ({ supervisor: true }),
     status,
     support,
     events: () => events(),
+    problems: () => problems.view(),
+    'problems-seen': ([mark]) => problems.seen(Number(mark)),
     ...clusterCommands({
       agent,
       dreame: dreameReplica,
@@ -737,7 +772,7 @@ async function checkMaintenanceJournal() {
       (action, args) => dispatch(action, args, 'web'),
       reportFailure,
       ({ id, action, args: [target = ''] }, code) =>
-        activityLog.record(source(target), {
+        logged(source(target), {
           level: ['started', 'completed'].includes(code) ? 'info' : 'error',
           action,
           code,
@@ -756,6 +791,9 @@ await dreameReplica.load();
 await dreameHistory.load();
 await lightingPreparation.load();
 await events();
+// A list that cannot be read begins anew.
+await incidents.watch('system', 'problem-list', () => problems.load());
+await incidents.watch('system', 'schedule-watch', () => scheduleWatch.load());
 try {
   automaticBackup.configure(await optional(join(data, 'backup-policy.json'), null));
 } catch {
@@ -809,6 +847,14 @@ const turn = new SupervisorTurn(
       { name: 'dreame-history', run: () => worker('dreame-history', dreameHistory.tick(historyContext())) },
       ...applicationSync.steps(),
       { name: 'home-rules', detached: true, run: () => homeRules.tick() },
+      {
+        name: 'schedule-watch',
+        detached: true,
+        run: () => {
+          if (!agent.shadow) return scheduleWatch.tick();
+        },
+      },
+      { name: 'conditions', detached: true, run: checkConditions },
       {
         name: 'web-ui',
         run: () => {

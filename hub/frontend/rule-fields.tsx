@@ -310,9 +310,10 @@ const seldom: Partial<Record<RuleApp, string[]>> = {
     ...['speakerMute', 'speakerVolume'],
   ],
 };
-const robotRuns = ['start', 'pause', 'resume', 'dock', 'stop'].map(
-  run => [run, valueLabel('dreame', 'run', run)] as const,
-);
+const robotRuns = [
+  ...['start', 'pause', 'resume', 'dock', 'stop'].map(run => [run, valueLabel('dreame', 'run', run)] as const),
+  ['same', 'ללא שינוי'] as const,
+];
 const channels = ['power', 'main_power', 'ambient_power'];
 
 export function ActionFields({
@@ -457,9 +458,9 @@ export function ActionFields({
               <Choice
                 key="run"
                 label="פעולת השואב"
-                value={typeof value === 'string' ? value : undefined}
+                value={typeof value === 'string' ? value : 'same'}
                 options={robotRuns}
-                choose={value => write('run', value)}
+                choose={value => write('run', value === 'same' ? undefined : value)}
               />
             ))}
           <div className="plan-fields">{fields.filter(setting => !rest.includes(setting)).map(drawn)}</div>

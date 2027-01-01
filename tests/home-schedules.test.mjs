@@ -48,7 +48,7 @@ async function hub(t, routes) {
     res.writeHead(status, {
       'content-type': 'application/json',
       ...(status === 409 && { 'x-homehub-dispatch': 'none' }),
-      'set-cookie': Object.values(cookieNames).map(name => name + '=x'),
+      'set-cookie': [...Object.values(cookieNames).map(name => name + '=x'), 'dreame_local=' + key],
     });
     res.end(JSON.stringify(value));
   });
@@ -115,6 +115,86 @@ test('the Hub answers only the home page and its own supervisor, and only fixed 
   assert.deepEqual(calls, []);
   assert.equal((await ask('/' + key, { revision: 3, value: null })).status, 200);
   assert.deepEqual(calls, [['home-rule-change', key, '3', 'null']]);
+});
+
+test('the child lock of the robot is set beside its cleaning, and only when the robot reports it', async t => {
+  const robot = '11111111-1111-4111-8111-111111111111';
+  const session = deviceSettings => ({
+    apiVersion: 1,
+    csrf: key,
+    snapshot: { device: { id: robot, name: 'Robot' }, connection: 'online', phase: 'docked', deviceSettings },
+  });
+  const routes = (settings, status = 'verified') => ({
+    'GET /api/v1/session': session(settings),
+    'POST /api/v1/commands': ({ body }) => [202, { id: body.id, status }],
+  });
+  const { step, sent, ask } = await hub(t, routes({ childLock: false }));
+  const [offered] = (await ask('/dreame/devices')).value;
+  assert.ok(offered.can.includes('childLock'), JSON.stringify(offered));
+  assert.equal(await step('dreame', robot, { childLock: true }), 'verified');
+  assert.deepEqual(
+    sent.map(({ body }) => body.command),
+    [{ kind: 'setting', setting: { kind: 'childLock', value: true } }],
+  );
+  assert.equal(await step('dreame', robot, { run: 'start', childLock: false }), 'verified');
+  assert.deepEqual(
+    sent.slice(1).map(({ body }) => body.command.kind),
+    ['setting', 'start'],
+  );
+  const older = await hub(t, routes({}));
+  assert.equal((await older.ask('/dreame/devices')).value[0].can.includes('childLock'), false);
+  assert.equal(await older.step('dreame', robot, { childLock: true }), 'unsupported');
+  assert.deepEqual(older.sent, []);
+  const lock = { app: 'dreame', device: robot, name: 'Robot', set: { childLock: true } };
+  const when = { kind: 'time', time: '20:00', days: 127 };
+  const rule = homeRule({ name: 'Lock', enabled: true, when, only: [], do: [lock] });
+  const draft = draftOfRule({ id: key, revision: 1, value: rule }, '2026-12-31');
+  assert.deepEqual(homeRule(ruleOf(draft, () => 'Robot')).do, [lock]);
+});
+
+test('the supervisor is told what became of the schedules that the applications keep', async t => {
+  const at = 1_796_709_600;
+  const receipt = (status, more) => ({ schedule: 's1', name: 'Saturday', device: unit, time: at, status, ...more });
+  const history = [
+    receipt('verified'),
+    receipt('failed'),
+    receipt('canceled'),
+    receipt('canceled', { unreached: true }),
+    receipt('superseded'),
+    receipt('unverified', { schedule: undefined, timer: true }),
+    receipt('failed', { schedule: undefined }),
+  ];
+  const { ask } = await hub(t, { ...air, 'GET /api/schedules/history': history });
+  const results = app => ask('/' + app + '/results', undefined, { 'x-homehub-client': 'rules' });
+  const told = { id: 's1', title: 'Saturday', device: 'Room', at: at * 1000 };
+  assert.deepEqual((await results('climate')).value, {
+    results: [
+      { ...told, code: null },
+      { ...told, code: 'rejected' },
+      { ...told, code: 'unreachable' },
+      { ...told, id: 'timer ' + unit, code: 'unconfirmed' },
+    ],
+    expected: [],
+  });
+  assert.equal((await ask('/climate/results')).status, 404);
+  assert.equal((await results('switcher')).status, 404);
+
+  const value = { name: 'Night', device: purifier, model: 'm', enabled: true, minute: 1320, days: 127 };
+  const kept = (last, more) => ({ id: key, revision: 2, editId: 'e', value: { ...value, ...more }, last });
+  const purifiers = async row => {
+    const home = await hub(t, {
+      'GET /api/devices': { devices: [{ id: purifier, name: 'Purifier', model: 'm' }] },
+      'GET /api/schedules': { schedules: [row] },
+    });
+    return (await home.ask('/aircare/results', undefined, { 'x-homehub-client': 'rules' })).value;
+  };
+  const late = await purifiers(kept({ at: at * 1000, outcome: 'unknown' }));
+  assert.deepEqual(late.results, [{ id: key, title: 'Night', device: 'Purifier', at: at * 1000, code: 'unconfirmed' }]);
+  assert.deepEqual(late.expected[0].when, { kind: 'time', time: '22:00', days: 127 });
+  assert.equal(late.expected[0].last, at * 1000);
+  // A command that was just sent may still be confirmed, and a schedule that is off owes nothing.
+  const fresh = await purifiers(kept({ at: Date.now(), outcome: 'unknown' }, { enabled: false }));
+  assert.deepEqual(fresh, { results: [], expected: [] });
 });
 
 test('a schedule of the air conditioners is read, changed and created where it is kept', async t => {

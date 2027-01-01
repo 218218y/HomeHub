@@ -306,6 +306,7 @@ class Controller:
                     "time": time(),
                     "action": {"power": 0},
                     "name": "טיימר כיבוי",
+                    "timer": True,
                     "status": result,
                 },
             )

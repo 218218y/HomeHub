@@ -1,4 +1,5 @@
 import { boundedJson } from '../../shared/ui/react/device-client.ts';
+import { isProblem, type Problems } from '../../shared/contracts/home-problems.mts';
 import { serviceFetch, serviceNow } from '../../shared/ui/react/service-clock.ts';
 
 export const labels: Readonly<Record<string, string>> = {
@@ -335,6 +336,24 @@ export const readStatus = (signal: AbortSignal) => api('status', status, { signa
 export const readClusterConfiguration = (signal: AbortSignal) =>
   api('cluster/configuration', clusterConfiguration, { signal });
 export const readEvents = (signal: AbortSignal) => api('events', events, { signal });
+const problems = (value: unknown) =>
+  checked<Problems>(
+    value,
+    record(value) &&
+      value.apiVersion === 1 &&
+      integer(value.mark) &&
+      typeof value.now === 'number' &&
+      Array.isArray(value.problems) &&
+      value.problems.every(isProblem),
+  );
+export const readProblems = (signal: AbortSignal) => api('problems', problems, { signal });
+/** Tells that somebody read the list as it was at this mark. */
+export const markProblemsSeen = (mark: number) =>
+  api('problems/seen/' + mark, problems, {
+    method: 'POST',
+    headers: { 'X-HomeHub-Client': 'management' },
+    signal: AbortSignal.timeout(10000),
+  });
 export const readBackups = (signal: AbortSignal) => api('backups', backups, { signal });
 export const readDevices = (signal: AbortSignal) => api('devices', devices, { signal });
 export const removeDevice = (id: string) =>

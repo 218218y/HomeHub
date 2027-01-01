@@ -14,6 +14,7 @@ import {
 } from '../home-rules-contract.mts';
 import { isWorkday } from '../rest-days.mts';
 import { isUuid, jsonObject, type ControlPlane } from './control-plane.mts';
+import type { ScheduleReport } from './schedule-watch.mts';
 import { isRevision } from './settings-replica.mts';
 import type { SyncGate } from './sync-gate.mts';
 import { rejected } from '../operation-coordinator.mts';
@@ -40,6 +41,8 @@ export interface RuleServices {
   rank(): number;
   devices: RuleDevices;
   failed(action: string, error: unknown): void;
+  /** A rule was carried out here, and its outcome was written. */
+  acted?(): void;
   /** Milliseconds since 1970, by the clock of this computer. */
   clock?(): number;
 }
@@ -56,7 +59,9 @@ const patience = 30_000;
  * How long after its moment a rule may still act; the cloud keeps to the same. Before Shabbat and holidays nobody can
  * make up for a network that was down, and the moment itself is at least half an hour before the sunset.
  */
-const windowOf = ({ when }: HomeRule) => (when.kind === 'rest' ? 20 * 60_000 : 150_000);
+export const windowOf = ({ when }: HomeRule) => (when.kind === 'rest' ? 20 * 60_000 : 150_000);
+/** A computer counts the time by itself well enough for this long after the cloud told it. */
+const measuredFor = 4 * 3_600_000;
 /** This long before the end of the window it is told that nobody reached the devices. */
 const farewell = 60_000;
 /** What did not answer around Shabbat and holidays is tried again this often, until the end of the window. */
@@ -95,6 +100,8 @@ export class HomeRules {
   #rules: Rule[] | null = null;
   /** The clock of the cloud less the clock of this computer. */
   #offset = 0;
+  /** The time in the cloud at a moment of this process, which nobody sets forward or back. */
+  #measured: { cloud: number; at: number } | null = null;
   readonly #waiting = new Map<string, Occurrence>();
   readonly #settled = new Map<string, number>();
   readonly #busy = new Set<string>();
@@ -130,6 +137,15 @@ export class HomeRules {
   #now() {
     return this.#clock() + this.#offset;
   }
+  /** The time by the clock of the cloud. */
+  now() {
+    return this.#now();
+  }
+  /** How far the clock of this computer is ahead of the cloud now, in milliseconds. Null if it did not answer lately. */
+  clockError() {
+    const since = this.#measured ? performance.now() - this.#measured.at : Infinity;
+    return since < measuredFor ? this.#clock() - (this.#measured!.cloud + since) : null;
+  }
 
   async #read(api: Api) {
     const asked = this.#clock();
@@ -145,7 +161,9 @@ export class HomeRules {
         return [];
       }
     });
-    this.#offset = answer.serverNow - (asked + this.#clock()) / 2;
+    const half = (this.#clock() - asked) / 2;
+    this.#offset = answer.serverNow - (asked + half);
+    this.#measured = { cloud: answer.serverNow + half, at: performance.now() };
     this.#adopt(rules);
     return true;
   }
@@ -261,6 +279,7 @@ export class HomeRules {
       settle();
       if (verdict === 'granted' && state === 'running')
         await this.#finish(api, permit, await this.#carryOut(rule.value, at));
+      this.#services.acted?.();
     } catch (error) {
       // The same permit is shown again, so an answer that was lost gives the occurrence to this computer after all.
       if (this.#now() - at > windowOf(rule.value)) {
@@ -351,7 +370,7 @@ export class HomeRules {
 }
 
 /** The devices through the Hub on this computer, which speaks to every application as its own page does. */
-export function hubDevices(port: number): RuleDevices {
+export function hubDevices(port: number): RuleDevices & { report(app: RuleApp): Promise<ScheduleReport> } {
   async function ask(path: string, timeout: number, body?: unknown): Promise<unknown> {
     const response = await fetch(`http://127.0.0.1:${port}/api/v1/home-rules/${path}`, {
       method: body === undefined ? 'GET' : 'POST',
@@ -372,6 +391,11 @@ export function hubDevices(port: number): RuleDevices {
     },
     async step({ app, device, set }: Step, only: 'check' | 'do') {
       return String(jsonObject(await ask('step', only === 'do' ? 60_000 : 20_000, { app, device, set, only })).outcome);
+    },
+    async report(app: RuleApp) {
+      const answer = jsonObject(await ask(app + '/results', 20_000));
+      if (!Array.isArray(answer.results) || !Array.isArray(answer.expected)) throw new Error('Invalid results');
+      return answer as ScheduleReport;
     },
   };
 }

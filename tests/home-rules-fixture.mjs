@@ -42,7 +42,7 @@ export const devices = {
     ]),
     online: null,
   })),
-  dreame: [device(robot, 'L20 Ultra', { phase: 'docked', battery: 100 }, ['run'])],
+  dreame: [device(robot, 'L20 Ultra', { phase: 'docked', battery: 100 }, ['run', 'childLock'])],
 };
 const schedule = (app, id, title, of, when, set, more = {}) => ({
   ...{ app, id, title, devices: of, enabled: true, when, set, next: null, manage: 'all', version: 'v1' },

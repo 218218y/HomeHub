@@ -26,6 +26,8 @@ export const commandPolicies = {
   status: { group: 'query', arity: [0], web: 'allowed', trial: true },
   support: { group: 'query', arity: [0], web: 'allowed', trial: true },
   events: { group: 'query', arity: [0], web: 'allowed' },
+  problems: { group: 'query', arity: [0], web: 'allowed' },
+  'problems-seen': { group: 'query', arity: [1], web: 'allowed' },
   'cluster-status': { group: 'cluster', arity: [0] },
   'cluster-configuration': { group: 'cluster', arity: [0], web: 'allowed' },
   'cluster-shadow': { group: 'cluster', arity: [4] },

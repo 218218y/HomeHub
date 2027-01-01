@@ -81,6 +81,20 @@ class SchedulerDispatchTests(unittest.IsolatedAsyncioTestCase):
         self.controller.command.assert_not_awaited()
         self.assertEqual(self.statuses(), {"a": "canceled"})
 
+    async def test_a_device_that_no_command_reached_is_told_apart_from_a_changed_schedule(self):
+        for reachable, mark in ((False, True), (True, None)):
+            with self.subTest(reachable=reachable):
+                self.controller.reachable = lambda device, answer=reachable: answer
+                self.engine.household = SimpleNamespace(
+                    enabled=True, reconcile=lambda: None, claim=AsyncMock(return_value=None)
+                )
+                with patch("local_home.scheduler.asyncio.sleep", AsyncMock()):
+                    self.add(str(reachable))
+                    self.engine.tick(self.wall)
+                    await self.drain()
+                [receipt] = [r for r in self.store.all("history").values() if r["schedule"] == str(reachable)]
+                self.assertEqual((receipt["status"], receipt.get("unreached")), ("canceled", mark))
+
     async def test_profile_change_preserves_claimed_fields_and_applies_to_next_occurrence(self):
         fields = {"power": 0}
         self.engine.resolve_action = lambda _: dict(fields)

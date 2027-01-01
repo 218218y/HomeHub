@@ -101,7 +101,7 @@ export const settable: Record<RuleApp, Record<string, Kind>> = {
     speakerMute: flag,
     speakerVolume: number(0, 100),
   },
-  dreame: { run: choice('start', 'pause', 'resume', 'dock', 'stop') },
+  dreame: { run: choice('start', 'pause', 'resume', 'dock', 'stop'), childLock: flag },
 };
 
 /** What a rule may ask about a device. A camera answers only when it is asked over the network, so it is not here. */

@@ -368,6 +368,8 @@ const hubRoutes = {
     'GET /api/v1/system/status',
     'GET /api/v1/system/cluster/configuration',
     'GET /api/v1/system/events',
+    'GET /api/v1/system/problems',
+    'POST /api/v1/system/problems/seen/12',
     'GET /api/v1/system/support',
     'GET /api/v1/system/backups',
     'POST /api/v1/system/backups',

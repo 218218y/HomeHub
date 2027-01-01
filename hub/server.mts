@@ -247,6 +247,12 @@ const server = createServer((req, res) =>
         return json(res, 200, { apiVersion: 1, apps });
       }
       if (get && path === '/api/v1/system/events') return json(res, 200, await call('events', []));
+      if (get && path === '/api/v1/system/problems') return json(res, 200, await call('problems', []));
+      const mark = /^\/api\/v1\/system\/problems\/seen\/(\d{1,15})$/.exec(path)?.[1];
+      if (req.method === 'POST' && mark) {
+        if (!fromManagement(req)) return json(res, 403, { error: 'forbidden' });
+        return json(res, 200, await call('problems-seen', [mark]));
+      }
       if (get && path === '/api/v1/system/support') return json(res, 200, await call('support', []));
       if (get && path === '/api/v1/system/backups') return json(res, 200, await call('backups', []));
       if (get && path === '/api/v1/system/devices') return json(res, 200, await call('lan-device', ['list']));

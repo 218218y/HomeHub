@@ -2,12 +2,14 @@ import { clientHeader, cookieNames, commandPlan, readPath, validTarget } from '.
 import {
   decodeDreameShortcut,
   decodeDreameShortcutReceipt,
+  dreameAccepts,
   dreameCommandBody,
   dreameCsrf,
   dreameIdentity,
   dreameSessionPath,
-  dreameShortcutActions,
   readDreameIntent,
+  type DreameIntent,
+  type DreameSettingIntent,
 } from './frontend/dreame-shortcut-contract.mts';
 import {
   cameraControlIntent,
@@ -508,7 +510,7 @@ export function cameraShortcutStreams(
 export async function dreameExchange(
   upstream: string,
   id: string,
-  intent: ReturnType<typeof readDreameIntent> | undefined,
+  intent: DreameIntent | DreameSettingIntent | undefined,
   receiptId: string | undefined,
   signal: AbortSignal,
   mock: boolean,
@@ -525,12 +527,7 @@ export async function dreameExchange(
   const session = await upstreamJson(inbound);
   const snapshot = decodeDreameShortcut(id, session);
   if (!intent && !receiptId) return { status: 200, value: { snapshot } };
-  if (
-    !snapshot ||
-    (intent &&
-      ((!intent.run && !dreameShortcutActions(snapshot).includes(intent.kind)) ||
-        (intent.run && snapshot.sharedRun?.mapHold)))
-  ) {
+  if (!snapshot || (intent && !dreameAccepts(snapshot, intent))) {
     return { status: 409, value: { error: 'shortcutUnavailable' } };
   }
   const headers = {

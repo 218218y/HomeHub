@@ -273,7 +273,10 @@ const management: AppPolicy = {
     route(managementPage),
     route('/assets/(?:manage\\.(?:css|js)|floating-notice\\.css|presentation\\.js|theme\\.js|hub-[\\w-]{8,32}\\.js)'),
     route(
-      system + '(?:status|events|support|backups|devices|cluster/configuration|operations(?:/' + operationId + ')?)',
+      system +
+        '(?:status|events|problems|support|backups|devices|cluster/configuration|operations(?:/' +
+        operationId +
+        ')?)',
     ),
   ],
   control: [
@@ -281,6 +284,7 @@ const management: AppPolicy = {
     route(system + 'backups/' + operationId + '/' + componentName + '/restore', 'POST'),
     route(system + 'apps/' + componentName + '/(?:start|stop|restart|rollback)', 'POST'),
     route(system + 'devices/' + operationId + '/remove', 'POST'),
+    route(system + 'problems/seen/\\d{1,15}', 'POST'),
   ],
 };
 export const mayManage = (account: Account) =>

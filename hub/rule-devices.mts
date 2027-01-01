@@ -46,7 +46,8 @@ async function robots(origin: string, signal: AbortSignal) {
   const { device, connection, phase, battery } = session.snapshot;
   // A robot that is washed or dried by its station is at the station, and one that reports nothing tells nothing.
   const place = phase === 'stationBusy' ? 'docked' : phase === 'unknown' ? undefined : phase;
-  return described('dreame', device.id, device.name, connection === 'online', { phase: place, battery }, ['run']);
+  const can = ['run', ...(session.childLock === undefined ? [] : ['childLock'])];
+  return described('dreame', device.id, device.name, connection === 'online', { phase: place, battery }, can);
 }
 
 /** The devices of one application. Nothing here moves or wakes a device. */
@@ -194,11 +195,27 @@ async function cameraStep(
   return 'verified';
 }
 
-async function robotStep(origin: string, step: RuleStep, signal: AbortSignal): Promise<Outcome> {
-  const receipt = await commandRobot(origin, step.device, step.set.run as DreameKind, signal);
+/** One word for a step that took several requests. */
+function together(told: readonly Outcome[]): Outcome {
+  const [outcome = 'unconfirmed', ...others] = new Set(told);
+  if (!others.length) return outcome;
+  return told.includes('rejected') || told.includes('unconfirmed') ? 'unconfirmed' : 'sent';
+}
+
+function robotOutcome(receipt: string): Outcome {
   if (receipt === 'verified') return 'verified';
   if (['accepted', 'submitted', 'pending', 'preparing'].includes(receipt)) return 'sent';
   return ['rejected', 'notDispatched', 'runChanged'].includes(receipt) ? 'rejected' : 'unconfirmed';
+}
+/** The lock says nothing about the cleaning, so each of the two is asked for even if the other was refused. */
+async function robotStep(origin: string, { device, set }: RuleStep, signal: AbortSignal): Promise<Outcome> {
+  const { childLock, run } = set;
+  const told: Outcome[] = [];
+  if (childLock !== undefined)
+    told.push(robotOutcome(await commandRobot(origin, device, { childLock: childLock === true }, signal)));
+  if (run !== undefined)
+    told.push(robotOutcome(await commandRobot(origin, device, { kind: run as DreameKind }, signal)));
+  return together(told);
 }
 
 /** The requests of one step, in the order in which the device needs them. */
@@ -258,15 +275,14 @@ export async function ruleStep(
     if (only === 'check') return 'verified';
     sending = true;
     if (!nativeApp(step.app)) return await robotStep(origin, step, signal);
-    const told = new Set<Outcome>();
+    const told: Outcome[] = [];
     for (const { path, method, body } of requests(step)) {
       const outcome = commandOutcome(await askNative(step.app, origin, path, signal, method, body));
-      told.add(outcome);
+      told.push(outcome);
       // What follows makes no sense for a device that did not take what came first.
       if (outcome === 'rejected') break;
     }
-    const [outcome = 'unconfirmed', ...others] = told;
-    return !others.length ? outcome : told.has('rejected') || told.has('unconfirmed') ? 'unconfirmed' : 'sent';
+    return together(told);
   } catch (error) {
     if (!sending) return 'unreachable';
     if (!(error instanceof Refused)) return 'unconfirmed';

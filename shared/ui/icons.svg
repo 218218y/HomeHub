@@ -46,5 +46,6 @@
   <symbol id="chevron-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
   <symbol id="chevron-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
   <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5v.1"/></symbol>
+  <symbol id="warning" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4ZM12 10v4.5m0 2.6v.1"/></symbol>
   <symbol id="event" viewBox="0 0 24 24"><path d="M3 12h5l3-6 3 12 3-6h4"/></symbol>
 </svg>

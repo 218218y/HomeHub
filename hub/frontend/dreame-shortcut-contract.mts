@@ -30,6 +30,8 @@ const coordinatedKinds = { pause: 'coordinatedPause', resume: 'coordinatedResume
 
 export type DreameKind = (typeof kinds)[number];
 export type DreameIntent = { id: string; issuedAt: number; kind: DreameKind; run?: string };
+/** A setting of the robot, which a rule of the home may change beside any work. The home page has no button for it. */
+export type DreameSettingIntent = { id: string; issuedAt: number; childLock: boolean };
 export type DreameShortcutSnapshot = {
   device: { id: string; name: string };
   runtimeGeneration?: string;
@@ -198,6 +200,12 @@ export function dreameShortcutActions(snapshot: DreameShortcutSnapshot): readonl
   return actions;
 }
 
+/** Whether the robot can be told this as it is now. */
+export function dreameAccepts(snapshot: DreameShortcutSnapshot, intent: DreameIntent | DreameSettingIntent): boolean {
+  if ('childLock' in intent) return snapshot.connection === 'online';
+  return intent.run ? !snapshot.sharedRun?.mapHold : dreameShortcutActions(snapshot).includes(intent.kind);
+}
+
 export function readDreameIntent(value: unknown): DreameIntent {
   if (
     !object(value) ||
@@ -217,7 +225,13 @@ export function readDreameIntent(value: unknown): DreameIntent {
   return { id: value.id, issuedAt: value.issuedAt, kind };
 }
 
-export function dreameCommandBody(deviceId: string, { id, issuedAt, kind, run }: DreameIntent) {
+export function dreameCommandBody(deviceId: string, intent: DreameIntent | DreameSettingIntent) {
+  const { id, issuedAt } = intent;
+  if ('childLock' in intent) {
+    const setting = { kind: 'childLock', value: intent.childLock };
+    return { deviceId, id, issuedAt, command: { kind: 'setting', setting } };
+  }
+  const { kind, run } = intent;
   if (run && (kind === 'pause' || kind === 'resume' || kind === 'stop'))
     return { deviceId, id, issuedAt, command: { kind: coordinatedKinds[kind], run } };
   return { deviceId, id, issuedAt, command: { kind } };

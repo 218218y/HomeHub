@@ -104,7 +104,10 @@ several devices, a condition, a camera, a robot, or something that a device repo
   city, on every computer alike and without a network; the page shows the coming moments from the same file. Days of
   rest that touch each other are one, so nothing happens between them. The cloud only checks that the moment is now.
   Such a rule may act up to twenty minutes late, because nobody can make up for a network that was down.
-- The log is read from the cloud only while somebody has it open.
+- The log is read from the cloud while somebody has it open, and once after a rule had to act:
+  `platform/cluster/schedule-watch.mts` of every computer looks whether it was carried out, and tells of a rule that
+  failed, that no computer carried out, or whose outcome was lost. It remembers until when it looked, so a computer
+  that was off catches up. Rules that wait for a device have no hour and are looked up every six hours.
 
 ## Who acts first
 

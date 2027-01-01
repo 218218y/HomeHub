@@ -95,16 +95,17 @@ export class ActivityLog {
     this.#clock = clock;
   }
 
-  /** Never throws and never waits: what is being logged matters more than its line. */
-  record(component: Source, value: unknown): void {
+  /** Never throws and never waits: what is being logged matters more than its line. Answers what was accepted. */
+  record(component: Source, value: unknown): Activity | null {
     const activity = parseActivity(value);
-    if (!activity) return;
+    if (!activity) return null;
     const now = this.#clock();
     const skipped = this.#admit([component, activity.action, activity.code].join(' '), now);
-    if (skipped === null) return;
+    if (skipped === null) return activity;
     this.#pending.push({ at: new Date(now).toISOString(), component, ...activity, ...(skipped && { skipped }) });
     if (this.#pending.length > pendingLimit) this.#pending.shift();
     void this.flush();
+    return activity;
   }
 
   flush(): Promise<void> {

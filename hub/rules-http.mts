@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { cameraSettings, ruleDevices, ruleStep, ruleStepInput } from './rule-devices.mts';
+import { scheduleResults } from './schedule-results.mts';
 import { changeNative, nativeSchedules, scheduleChange } from './native-schedules.mts';
 import { homeRule, isRuleApp } from './home-rules-contract.mts';
 import { object } from './app-requests.mts';
@@ -10,7 +11,7 @@ type Call = (command: string, args: string[], timeout?: number) => Promise<unkno
 
 const prefix = '/api/v1/home-rules';
 const rule = /^\/([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(\/run)?$/;
-const part = /^\/([a-z]+)\/(devices|schedules|settings)(?:\/([a-f0-9]{24}))?$/;
+const part = /^\/([a-z]+)\/(devices|schedules|settings|results)(?:\/([a-f0-9]{24}))?$/;
 
 /** The schedules and rules of the home: for its page, and for the supervisor, which carries the rules out. */
 export function rulesDoor(origin: string, ports: Readonly<Record<string, number>>, call: Call, json: Json) {
@@ -65,6 +66,10 @@ export function rulesDoor(origin: string, ports: Readonly<Record<string, number>
     const from = 'http://127.0.0.1:' + port;
     if (get && what === 'devices') return json(res, 200, await ruleDevices(app, from, within(10_000)));
     if (get && key && app === 'camera') return json(res, 200, await cameraSettings(from, key, within(20_000)));
+    if (get && what === 'results' && fromSupervisor) {
+      const found = await scheduleResults(app, from, within(15_000));
+      return json(res, found ? 200 : 404, found ?? { error: 'notFound' });
+    }
     if (what !== 'schedules' || app === 'camera') return json(res, 404, { error: 'notFound' });
     if (get) return json(res, 200, await nativeSchedules(app, from, within(15_000)));
     const change = await body(value => scheduleChange(app, value));

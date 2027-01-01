@@ -444,7 +444,7 @@ jobs:
         if: matrix.suite == 'device-display'
         run: |
           $env:HOMEHUB_DISPLAY_REPORT = "$env:RUNNER_TEMP/homehub-display"
-          node --test --test-concurrency=1 tests/device-ui.test.mjs tests/display-stability.test.mjs tests/management-page.test.mjs tests/home-schedules-ui.test.mjs tests/accessibility.test.mjs |
+          node --test --test-concurrency=1 tests/device-ui.test.mjs tests/display-stability.test.mjs tests/management-page.test.mjs tests/home-schedules-ui.test.mjs tests/home-problems-ui.test.mjs tests/accessibility.test.mjs |
             Tee-Object -FilePath "$env:RUNNER_TEMP/homehub-browser.log"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Camera archive media contracts

@@ -325,6 +325,8 @@ class Scheduler:
             return selected
 
         results: dict[str, str] = {}
+        # Told apart from a schedule that was changed or left to another computer.
+        unreached = False
         for delay in (0, 4, 12):
             if delay:
                 await asyncio.sleep(delay)
@@ -352,6 +354,7 @@ class Scheduler:
                     permit = await self.household.claim(device, stamp, action, relevant)
                     if permit is None:
                         outcome = "canceled"
+                        unreached = not self.controller.reachable(device)
                     else:
                         identity, until = permit
 
@@ -388,5 +391,7 @@ class Scheduler:
 
         with self.store.transaction():
             for receipt, _, _ in commands:
-                self.store.record(receipt["id"], {**receipt, "status": results.get(receipt["id"], "canceled")})
+                status = results.get(receipt["id"], "canceled")
+                missing = {"unreached": True} if unreached and status == "canceled" else {}
+                self.store.record(receipt["id"], {**receipt, "status": status, **missing})
         self.controller.changed()

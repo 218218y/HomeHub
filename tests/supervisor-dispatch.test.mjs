@@ -19,6 +19,8 @@ const queries = [
   'status',
   'support',
   'events',
+  'problems',
+  'problems-seen',
   'cluster-configuration',
   'operations',
   'queue-operation',

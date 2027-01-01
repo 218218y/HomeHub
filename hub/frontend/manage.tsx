@@ -20,96 +20,14 @@ import {
 import type { AppStatus, JobStatus, MaintenanceJob, SystemBackup, SystemEvent, SystemStatus } from './system-client.ts';
 import { appLink } from './gateway-view.ts';
 import { SignedInDevices } from './signed-in-devices.tsx';
+import { ProblemPanel } from './problem-panel.tsx';
+import { actionLabel, actions, outcomes, reasons } from './system-words.ts';
 import { useMaintenance } from './useMaintenance.ts';
 
 const date = (value: number | string | null) => (value ? new Date(value).toLocaleString('he-IL') : '—');
 const buttonLabels = { start: 'הפעל', stop: 'עצור', restart: 'הפעל מחדש', rollback: 'חזור לגרסה הקודמת' };
 type Action = keyof typeof buttonLabels;
 const serviceActions: Action[] = ['start', 'stop', 'restart', 'rollback'];
-const actions: Readonly<Record<string, string>> = {
-  install: 'התקנה',
-  update: 'עדכון',
-  start: 'הפעלה',
-  stop: 'עצירה',
-  restart: 'הפעלה מחדש',
-  backup: 'גיבוי',
-  rollback: 'חזרה לגרסה',
-  restore: 'שחזור',
-  activate: 'החלפת גרסה',
-  preflight: 'בדיקת גרסה',
-  watchdog: 'פיקוח',
-  recovery: 'התאוששות מעדכון',
-  shutdown: 'סגירה',
-  shortcuts: 'שחזור קיצורי Dreame',
-  'backup-portable': 'גיבוי נייד',
-  'transfer-create': 'הכנת העברת מכשירים',
-  'backup-auto': 'גיבוי אוטומטי',
-  'install-cleanup': 'ניקוי גרסאות קודמות',
-  'interrupted-writes': 'ניקוי קבצים זמניים',
-  reconcile: 'בדיקת מצב הרכיב',
-  health: 'בדיקת בריאות',
-  'engine-restart': 'הפעלת מנוע המצלמות',
-  replica: 'סנכרון קיצורי Dreame',
-  'port-reader': 'זיהוי הפורטים בשימוש',
-  'platform-selection': 'קריאת גרסת הפלטפורמה',
-  'operations-journal': 'יומן המשימות',
-  'cloud-agent': 'חיבור לענן',
-  'dreame-history': 'ריצות Dreame',
-  'dreame-manual': 'שליטה ידנית ב־Dreame',
-  diagnostics: 'יומן התקלות',
-};
-const steps: Readonly<Record<string, string>> = {
-  gateway: 'השער לגישה מהרשת',
-  'event-journal': 'יומן האירועים',
-  'platform-trial': 'בדיקת גרסה חדשה של הפלטפורמה',
-  'trial-verification': 'אימות גרסה חדשה של הפלטפורמה',
-  'automatic-backup': 'גיבוי אוטומטי',
-  'restore-recovery': 'השלמת שחזור שנקטע',
-  'web-ui': 'עדכון מסך הבית',
-  components: 'הפעלת הרכיבים ובדיקתם',
-};
-// These actions carry the name of the step or of the shared data after the colon.
-const actionKinds: Readonly<Record<string, string>> = {
-  loop: 'שלב בפיקוח',
-  sync: 'סנכרון',
-  confirm: 'אימות נתונים מסונכרנים',
-};
-function actionLabel(action: string): string {
-  const [kind = '', name] = action.split(':');
-  if (actions[action] || !name || !actionKinds[kind]) return actions[action] ?? action;
-  return actionKinds[kind] + ': ' + (steps[name] ?? actions[name] ?? name);
-}
-const outcomes: Readonly<Record<string, string>> = {
-  ready: 'הושלם',
-  completed: 'הושלם',
-  started: 'הופעל',
-  rolledBack: 'הגרסה שוחזרה',
-  failed: 'נכשל',
-  startupFailed: 'ההפעלה נכשלה',
-  processExited: 'התהליך נסגר',
-  portConflict: 'הפורט תפוס',
-  restartPending: 'הפעלה ממתינה',
-  forced: 'סגירה מאולצת',
-  recovered: 'שוחזר',
-  previousStateKept: 'הגרסה הקודמת נשמרה',
-  commitRecovered: 'הגרסה החדשה נשמרה',
-  rejected: 'הפעולה נדחתה',
-  operationFailed: 'הפעולה נכשלה',
-  accessDenied: 'אין גישה',
-  fileMissing: 'קובץ חסר',
-  resourceBusy: 'המשאב בשימוש',
-  diskFull: 'אין מקום פנוי',
-  databaseFailed: 'שגיאה במסד הנתונים',
-  ioFailed: 'שגיאה באחסון',
-  timedOut: 'לא התקבלה תשובה בזמן',
-  stepUnfinished: 'השלב לא הסתיים והעבודה שלו ממתינה. אם לא יופיע אחריו "שוחזר", הפעילו מחדש את המחשב',
-  connectionFailed: 'החיבור נכשל',
-  serviceFailed: 'השירות נכשל',
-  serviceRefused: 'השירות דחה את הבקשה',
-  backupStorageUnavailable: 'תיקיית הגיבויים אינה זמינה',
-  invalidPolicy: 'הגדרת הגיבוי פגומה',
-  faultJournalUnavailable: 'יומן התקלות אינו זמין',
-};
 const states: Record<JobStatus, string> = {
   queued: 'ממתינה',
   running: 'מתבצעת',
@@ -117,34 +35,6 @@ const states: Record<JobStatus, string> = {
   failed: 'נכשלה',
   interrupted: 'נקטעה',
 };
-const reasons: Readonly<Record<string, string>> = {
-  portConflict: 'הפורט בשימוש',
-  healthUnavailable: 'בדיקת הבריאות אינה זמינה',
-  listenerNotOwned: 'בעלות על הפורט טרם אומתה',
-  healthIdentityMismatch: 'זהות הגרסה אינה תואמת',
-  startupFailed: 'ההפעלה נכשלה',
-  processExited: 'התהליך נסגר',
-  unhealthy: 'בדיקת הבריאות נכשלה',
-  notReady: 'הרכיב מגיב ועדיין אינו מוכן',
-  appUnresponsive: 'הרכיב אינו מגיב',
-  engineUnresponsive: 'מנוע המצלמות אינו מגיב',
-  engineCatalogUnavailable: 'רשימת ערוצי המצלמות אינה זמינה',
-  engineBinaryMissing: 'קובץ מנוע go2rtc חסר',
-  engineStartFailed: 'הפעלת מנוע go2rtc נכשלה',
-  waitingForHealth: 'ממתין לבדיקה',
-  rollbackRestartFailed: 'ממתין להפעלת הגרסה הקודמת',
-  engineListenerNotOwned: 'בעלות על פורט המנוע טרם אומתה',
-  stateCheckFailed: 'קובץ מצב ההתקנה פגום',
-  restoreRecoveryRequired: 'ממתין להשלמת התאוששות משחזור שנקטע',
-  addressSettingsInvalid: 'קובץ כתובות המצלמות פגום',
-  addressSettingsUnreadable: 'קובץ כתובות המצלמות אינו נגיש',
-  addressRecoveryUnreadable: 'יומן שחזור כתובות המצלמות אינו נגיש',
-  addressRecoveryPending: 'שחזור כתובות מצלמות ממתין',
-  addressRecoveryOrphaned: 'שחזור כתובות ממתין לערוצים שהוסרו או השתנו',
-  archiveCacheCleanupPending: 'קבצים זמניים של הקלטות ממתינים למחיקה',
-  healthStatusExpired: 'תוצאת בדיקת הבריאות פגה',
-};
-
 function Freshness({ reading }: { reading: Reading<unknown> }) {
   return (
     <p className="system-freshness" role="status">
@@ -467,6 +357,7 @@ export function Management() {
           ))}
         </div>
       </section>
+      <ProblemPanel />
       <div className="system-grid system-details">
         <section className="system-panel" aria-labelledby="backups-title">
           <h2 id="backups-title">גיבויים</h2>

@@ -3,7 +3,9 @@ import {
   decodeDreameShortcut,
   dreameIdentity,
   dreameShortcutActions,
+  type DreameIntent,
   type DreameKind,
+  type DreameSettingIntent,
 } from './frontend/dreame-shortcut-contract.mts';
 import { dreameExchange } from './shortcut-http.mts';
 import { traceHeaders } from './request-log.mts';
@@ -109,7 +111,9 @@ export async function robotSession(origin: string, signal: AbortSignal) {
   const device = object(found.device) ? found.device : {};
   if (!dreameIdentity(device.id)) return null;
   const snapshot = decodeDreameShortcut(device.id, session);
-  return snapshot && { snapshot, cookie };
+  const settings = object(found.deviceSettings) ? found.deviceSettings : {};
+  const childLock = typeof settings.childLock === 'boolean' ? settings.childLock : undefined;
+  return snapshot && { snapshot, cookie, childLock };
 }
 
 /** The schedules that the robot itself keeps. */
@@ -129,13 +133,20 @@ export async function robotSchedules(origin: string, signal: AbortSignal) {
   return { id, name, list: await answer(reply) };
 }
 
+type RobotOrder = { kind: DreameKind } | { childLock: boolean };
 /** Sends the robot one command, if it can carry it out now, and tells what became of it. */
-export async function commandRobot(origin: string, id: string, kind: DreameKind, signal: AbortSignal) {
+export async function commandRobot(origin: string, id: string, order: RobotOrder, signal: AbortSignal) {
   const session = await robotSession(origin, signal);
-  if (session?.snapshot.device.id !== id || !dreameShortcutActions(session.snapshot).includes(kind)) return 'rejected';
-  const run = session.snapshot.sharedRun;
-  const shared = run && !run.mapHold && (kind === 'pause' || kind === 'resume' || kind === 'stop');
-  const intent = { id: randomUUID(), issuedAt: Date.now(), kind, ...(shared && { run: run.id }) };
+  if (session?.snapshot.device.id !== id) return 'rejected';
+  const sent = { id: randomUUID(), issuedAt: Date.now() };
+  let intent: DreameIntent | DreameSettingIntent;
+  if ('childLock' in order) intent = { ...sent, ...order };
+  else {
+    if (!dreameShortcutActions(session.snapshot).includes(order.kind)) return 'rejected';
+    const run = session.snapshot.sharedRun;
+    const shared = run && !run.mapHold && ['pause', 'resume', 'stop'].includes(order.kind);
+    intent = { ...sent, ...order, ...(shared && { run: run.id }) };
+  }
   const { status, value } = await dreameExchange(origin, id, intent, undefined, signal, false);
   if (status === 409) return 'rejected';
   return status === 200 && 'status' in value ? value.status : '';
