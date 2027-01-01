@@ -14,11 +14,11 @@ test('A refused login says whose key is needed and how to make another', async (
     const page = portalPage(undefined, undefined, scope);
     assert.match(page, new RegExp('<div id="login-help" hidden><p>[^<]*המפתח של ' + computer));
     assert.match(page, /lan-account set household control all/);
-    // The daily tools are at the top; the exit and the management are at the end of the page.
+    // The sign of a problem and the daily tools are at the top; the exit and the management are at the end of the page.
     const top = /<div class="home-tools">(.*?)<\/div>/.exec(page)[1];
     assert.deepEqual(
       [...top.matchAll(/ id="([^"]+)"/g)].map(match => match[1]),
-      ['remote-desktop', 'theme'],
+      ['home-problems', 'remote-desktop', 'theme'],
     );
     const end = /<footer class="home-foot">(.*?)<\/footer><\/main>/.exec(page)[1];
     assert.deepEqual(
