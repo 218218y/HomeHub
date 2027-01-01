@@ -218,3 +218,29 @@ test('every outcome that the Python applications send is accepted, and nothing b
   for (const wrong of [{ state: 'done' }, { retryable: true }, { code: null }, { retryable: undefined }])
     assert.equal(optionalOutcome({ ...accepted, ...wrong }), false, JSON.stringify(wrong));
 });
+
+test('the time of a page follows the clock of the service that answers it', async t => {
+  const { deviceClient } = await import('../shared/ui/react/device-client.ts');
+  const { serviceNow } = await import('../shared/ui/react/service-clock.ts');
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+  });
+  const request = deviceClient('/api/test', {});
+  const answered = async (ahead, status = 200) => {
+    globalThis.fetch = async () =>
+      new Response('{}', { status, headers: { Date: new Date(Date.now() + ahead).toUTCString() } });
+    await request('/state', jsonObject).catch(() => {});
+    return serviceNow() - Date.now();
+  };
+  // A computer that is right about the time is left alone, answer after answer.
+  for (let count = 0; count < 3; count++) assert.ok(Math.abs(await answered(0)) <= 1000);
+  // Five seconds are more than a service accepts from the future, and a minute is more than any command lives.
+  for (const ahead of [-5000, 60_000, -3_600_000])
+    assert.ok(Math.abs((await answered(ahead)) - ahead) <= 1000, String(ahead));
+  // A refusal teaches the time as well, so the next attempt is right.
+  assert.ok(Math.abs((await answered(7000, 408)) - 7000) <= 1000);
+  globalThis.fetch = async () => new Response('{}');
+  await request('/state', jsonObject);
+  assert.ok(Math.abs(serviceNow() - Date.now() - 7000) <= 1000, 'an answer without a time changes nothing');
+});

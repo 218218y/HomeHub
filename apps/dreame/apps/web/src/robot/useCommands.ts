@@ -9,6 +9,7 @@ import {
 import { decodeReceipt } from '../../../../packages/api-contracts/decode';
 import { wireCommand } from '../../../../packages/api-contracts/wire';
 import type { TextKey } from '../../../../packages/i18n';
+import { serviceNow } from '../../../../../../shared/ui/react/service-clock.ts';
 import { ApiError, isReceipt, read, readReceipt, runtimePath } from '../api';
 import { isStop, receiptNotice, refusalNotice, unsettledNotice } from './commandNotice';
 import type { RobotAccess, RobotState } from './robotState';
@@ -121,7 +122,7 @@ export function useCommand(input: Input) {
         {
           id,
           deviceId,
-          issuedAt: Date.now(),
+          issuedAt: serviceNow(),
           command: wireCommand(data, id),
           ...(interrupt ? { interrupt } : {}),
           ...(expectedHold ? { expectedHold } : {}),

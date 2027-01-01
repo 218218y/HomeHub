@@ -18,6 +18,7 @@ import {
   type Schedule,
 } from './api';
 import { Hint } from '../../../shared/ui/react/Hint';
+import { serviceNow } from '../../../shared/ui/react/service-clock.ts';
 import { WeekdayPicker } from '../../../shared/ui/react/WeekdayPicker';
 import { WholeNumberInput } from '../../../shared/ui/react/WholeNumberInput.tsx';
 import { weekOrder, weekdayNames } from '../../../shared/ui/react/week';
@@ -176,7 +177,7 @@ export function ScheduleEditor({
         end: kind === 'range' ? end : null,
         at:
           kind === 'countdown'
-            ? new Date(Date.now() + minutes * 60_000).toISOString()
+            ? new Date(serviceNow() + minutes * 60_000).toISOString()
             : kind === 'once'
               ? initial?.at && at === localMoment(initial.at)
                 ? initial.at

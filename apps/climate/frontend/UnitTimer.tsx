@@ -4,6 +4,7 @@ import { Pencil, Timer, TimerOff, X } from 'lucide-react';
 import { clock, type Device } from './api';
 import { Modal } from './Modal';
 import { lengthText } from '../../../shared/ui/react/length-text.ts';
+import { serviceNow } from '../../../shared/ui/react/service-clock.ts';
 import { WholeNumberInput } from '../../../shared/ui/react/WholeNumberInput.tsx';
 
 const longest = 24 * 60;
@@ -11,10 +12,10 @@ const mostShortcuts = 8;
 
 /** The minutes that are left until the unit is turned off, or nothing. Counts while the page is open. */
 function useMinutesLeft(end: number | null) {
-  const [now, setNow] = useState(Date.now);
+  const [now, setNow] = useState(serviceNow);
   useEffect(() => {
     if (end === null) return;
-    const tick = () => setNow(Date.now());
+    const tick = () => setNow(serviceNow());
     tick();
     const timer = setInterval(tick, 5000);
     return () => clearInterval(timer);

@@ -2,6 +2,7 @@ import type { MapPreference, Receipt, ReceiptRecord, Snapshot } from '../../../p
 import { receiptStatuses } from '../../../packages/api-contracts/index.ts';
 import type { TextKey } from '../../../packages/i18n';
 import { appMount, boundedJson, object, provesRefusal } from '../../../../../shared/ui/react/device-client.ts';
+import { serviceFetch } from '../../../../../shared/ui/react/service-clock.ts';
 
 import {
   decodeLiveMap,
@@ -78,7 +79,7 @@ export async function read<T>(
   signal?: AbortSignal,
 ): Promise<T> {
   const timeout = AbortSignal.timeout(method === 'GET' ? 12_000 : 55_000);
-  const response = await fetch(prefix + path, {
+  const response = await serviceFetch(prefix + path, {
     method,
     cache: 'no-store',
     signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
@@ -136,7 +137,7 @@ export function mapPreferencePath(device: string, id: string) {
 const viewBodyLimit = 64 * 1024;
 
 export async function saveMapPreference(path: string, view: MapPreference, csrf: string) {
-  const response = await fetch(prefix + path, {
+  const response = await serviceFetch(prefix + path, {
     method: 'POST',
     keepalive: true,
     cache: 'no-store',

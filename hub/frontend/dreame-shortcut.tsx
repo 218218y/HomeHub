@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { Icon } from '../../shared/ui/react/Icon.tsx';
 import { boundedJson } from '../../shared/ui/react/device-client.ts';
+import { serviceNow } from '../../shared/ui/react/service-clock.ts';
 import { shortcutFetch } from './shortcut-request.mts';
 import { useHeldPress, usePageVisible, useSeenReading } from './shortcut-reading.ts';
 import {
@@ -148,7 +149,7 @@ export function DreameShortcut({
     }
     const attempt: DreameIntent = {
       id: crypto.randomUUID(),
-      issuedAt: Date.now(),
+      issuedAt: serviceNow(),
       kind,
       ...(snapshot.sharedRun && !snapshot.sharedRun.mapHold && { run: snapshot.sharedRun.id }),
     };

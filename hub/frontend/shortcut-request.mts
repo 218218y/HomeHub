@@ -8,12 +8,13 @@ import {
 } from './native-shortcut-contract.mts';
 import { RequestError, policyError, provesRefusal } from '../../shared/ui/react/device-client.ts';
 import { readJson } from '../../shared/ui/bounded-json.js';
+import { serviceFetch } from '../../shared/ui/react/service-clock.ts';
 
 /** A request of a card on the home page. The service sees which client asks, and nothing is kept or redirected. */
 export function shortcutFetch(path: RequestInfo | URL, init?: RequestInit) {
   const headers = new Headers(init?.headers);
   headers.set('X-HomeHub-Client', 'shortcut');
-  return fetch(path, { ...init, headers, cache: 'no-store', redirect: 'error' });
+  return serviceFetch(path, { ...init, headers, cache: 'no-store', redirect: 'error' });
 }
 
 export async function request(target: Target, gateway: boolean, signal: AbortSignal, action?: Action) {

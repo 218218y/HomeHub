@@ -448,3 +448,38 @@ test('history displays reported lifetime counters even with no available job rec
   await expect(totals.getByText('Total area')).toHaveCount(0);
   await expect(page.getByText('No cleaning history is available')).toBeVisible();
 });
+
+for (const [name, difference] of [
+  ['behind', -5_000],
+  ['ahead of', 90_000],
+] as const)
+  test(`a command carries the time of a service whose clock is ${name} this computer`, async ({ page }) => {
+    const service = () => Date.now() + difference;
+    const headers = () => ({ Date: new Date(service()).toUTCString() });
+    await mockBridge(page);
+    // Every answer of the service comes from its own clock, also of the parts that this test does not use.
+    await page.route('**/api/v1/**', route => route.fulfill({ status: 404, headers: headers() }));
+    await page.route('**/api/v1/session', route =>
+      route.fulfill({
+        headers: headers(),
+        json: {
+          csrf: 'test',
+          devices: [device],
+          snapshot: { ...emptySnapshot, connection: 'online', phase: 'docked', device },
+        },
+      }),
+    );
+    let age: number | undefined;
+    await page.route('**/api/v1/commands', route => {
+      if (route.request().method() === 'GET') return route.fulfill({ headers: headers(), json: [] });
+      const body = route.request().postDataJSON();
+      age = service() - body.issuedAt;
+      return route.fulfill({ headers: headers(), json: { id: body.id, status: 'verified' } });
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Start cleaning' }).first().click();
+    await expect.poll(() => age).toBeDefined();
+    // The engine refuses a command from more than three seconds ahead, and the oldest it takes is fifteen.
+    expect(age!).toBeGreaterThan(-3_000);
+    expect(age!).toBeLessThan(5_000);
+  });

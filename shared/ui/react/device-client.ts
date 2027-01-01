@@ -1,4 +1,5 @@
 import { readJson, lostRole } from '../bounded-json.js';
+import { serviceFetch } from './service-clock.ts';
 export type Decoder<T> = (input: unknown) => T;
 export const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -179,7 +180,7 @@ export function deviceClient(
     const limit = AbortSignal.timeout(options.timeout ?? 22000);
     const deadline = signal ? AbortSignal.any([signal, limit]) : limit;
     const send = () =>
-      fetch(base + path, {
+      serviceFetch(base + path, {
         method,
         keepalive: delivery?.keepalive === true,
         headers: { ...headers, ...(data !== undefined && { 'Content-Type': 'application/json' }) },

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { WeekdayPicker } from '../../../shared/ui/react/WeekdayPicker.tsx';
+import { serviceNow } from '../../../shared/ui/react/service-clock.ts';
 import { weekOrder } from '../../../shared/ui/react/week.ts';
 import type { Action, Profile, Rule, Schedule } from './contracts.ts';
 import { actions } from './light.ts';
@@ -44,7 +45,7 @@ function useScheduleForm(existing: Schedule | undefined, save: (rule: Rule) => v
       profile,
       at:
         kind === 'countdown'
-          ? new Date(Date.now() + Number(form.get('minutes')) * 60_000).toISOString()
+          ? new Date(serviceNow() + Number(form.get('minutes')) * 60_000).toISOString()
           : kind === 'once'
             ? at === initialAt
               ? (existing?.at ?? null)

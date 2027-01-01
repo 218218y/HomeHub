@@ -1,4 +1,5 @@
 import { boundedJson } from '../../shared/ui/react/device-client.ts';
+import { serviceFetch, serviceNow } from '../../shared/ui/react/service-clock.ts';
 
 export const labels: Readonly<Record<string, string>> = {
   ready: 'פעיל',
@@ -23,7 +24,7 @@ export class SystemRequestError extends Error {
 type Decoder<T> = (value: unknown) => T;
 
 async function api<T>(route: string, decode: Decoder<T>, options?: RequestInit): Promise<T> {
-  const response = await fetch('/api/v1/system/' + route, { cache: 'no-store', ...options });
+  const response = await serviceFetch('/api/v1/system/' + route, { cache: 'no-store', ...options });
   if (response.ok) {
     const value = await boundedJson(response);
     if (value === null) throw new Error('Invalid system reply');
@@ -351,7 +352,7 @@ export const readOperations = (signal: AbortSignal) =>
 export const readOperation = (id: string, signal: AbortSignal) =>
   api('operations/' + id, value => checked<MaintenanceJob>(value, isJob(value) && value.id === id), { signal });
 
-export function newOperationId(now = Date.now()) {
+export function newOperationId(now = serviceNow()) {
   return (
     'ff' +
     now.toString(16).padStart(12, '0') +
