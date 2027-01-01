@@ -152,10 +152,6 @@ func writableCameraSetting(model, name string) bool {
 	switch name {
 	case "cruiseActive", "warningActive", "zoneActive", "petTracking", "virtualFence":
 		return false
-	case "detectSound":
-		if model == "mxiang.camera.c500os" {
-			return false
-		}
 	}
 	_, known := cameraSettings(model)[name]
 	// The C500 Dual reports 2.8, but the tested firmware did not apply
@@ -276,7 +272,7 @@ func validCameraSettings(req request) bool {
 	if req.Settings == nil {
 		return len(settings) > 0
 	}
-	if req.Settings.Setting == "surveillanceWindow" {
+	if req.Settings.Setting == "surveillanceWindow" || req.Settings.Setting == "patrolWindow" {
 		_, _, valid := windowChange(req.Settings, req.Model)
 		return valid
 	}

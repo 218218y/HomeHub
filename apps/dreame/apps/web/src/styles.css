@@ -1285,6 +1285,7 @@ html[data-presentation="dreame"]:has(.drive-modal[open]) {
   font-size: var(--text-sm);
 }
 
+ellipse.saved-carpet,
 rect:is(.saved-carpet, .ignored-carpet) {
   pointer-events: none;
   vector-effect: non-scaling-stroke;

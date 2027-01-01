@@ -476,7 +476,7 @@ func main() {
 			_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"storageResult": outcome})
 			return
 		}
-		if req.Settings != nil && req.Settings.Setting == "surveillanceWindow" {
+		if req.Settings != nil && (req.Settings.Setting == "surveillanceWindow" || req.Settings.Setting == "patrolWindow") {
 			window, err := writeSurveillance(opening, account, req.DID, req.Model, req.Settings)
 			if errors.Is(err, errSettingRejected) {
 				stop("cameraSettingRejected")
@@ -484,9 +484,13 @@ func main() {
 			if err != nil {
 				stop(openingIssue(opening, err, "cameraSettingsUnverified"))
 			}
+			report := map[string]any{"surveillanceStart": window.Start, "surveillanceEnd": window.End}
+			if req.Settings.Setting == "patrolWindow" {
+				report = map[string]any{"patrolWindow": window.Start + "–" + window.End}
+			}
 			_ = json.NewEncoder(os.Stdout).Encode(cameraSettingsView{
 				Values: map[string]any{}, Writable: []string{},
-				Observations: map[string]any{"surveillanceStart": window.Start, "surveillanceEnd": window.End},
+				Observations: report,
 			})
 			return
 		}

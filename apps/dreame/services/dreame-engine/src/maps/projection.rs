@@ -119,10 +119,20 @@ pub fn geometry(floor: Floor) -> Value {
         }
     }
     let mut saved_carpet = Vec::new();
+    let mut ellipses = Vec::new();
     for area in &map.carpet_areas {
         if let CarpetShape::Rect(rect) = &area.shape {
             saved_carpet.push(coordinates(*rect));
             carpets.push(coordinates(*rect));
+        } else if let CarpetShape::Ellipse {
+            center,
+            size: (w, h),
+        } = &area.shape
+        {
+            let tuple = [center.x, center.y, *w, *h];
+            if tuple.iter().all(|v| v.is_finite()) && *w > 0. && *h > 0. {
+                ellipses.push(tuple);
+            }
         }
     }
     let labels = map.label_points();
@@ -162,7 +172,7 @@ pub fn geometry(floor: Floor) -> Value {
         "gridSize": tf.grid_size,
         "contentBounds": content.iter().all(|n| n.is_finite()).then_some(content),
         "shapes": paths.into_iter().map(|(id, d)| json!({"id":id,"d":d})).collect::<Vec<_>>(),
-        "savedCarpet": saved_carpet, "ignoredCarpet": map.ignored_carpet.iter().copied().map(coordinates).collect::<Vec<_>>(),
+        "carpetEllipses":ellipses,"savedCarpet": saved_carpet, "ignoredCarpet": map.ignored_carpet.iter().copied().map(coordinates).collect::<Vec<_>>(),
         "carpet": carpets, "noGo": no_go, "noMop": no_mop,
         "walls": map.restrictions.virtual_walls.iter().map(|line| [line.a.x, line.a.y, line.b.x, line.b.y]).collect::<Vec<_>>(),
         "thresholds": map.restrictions.thresholds.iter().map(|line| [line.a.x, line.a.y, line.b.x, line.b.y]).collect::<Vec<_>>(),

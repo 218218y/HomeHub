@@ -111,3 +111,25 @@ func TestSurveillanceBoundsAreQualifiedPerProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestPatrolWindowRequiresInactiveCruiseAndMatchingClock(t *testing.T) {
+	f := &surveillanceFixture{cameraReportFixture: cameraReportFixture{values: map[[2]int]json.RawMessage{
+		{11, 1}: json.RawMessage("true"), {11, 3}: json.RawMessage(`"22:00"`), {11, 4}: json.RawMessage(`"06:00"`),
+	}}}
+	change := &cameraSettingChange{Setting: "patrolWindow", Expected: json.RawMessage(`{"start":"22:00","end":"06:00"}`), Value: json.RawMessage(`{"start":"23:00","end":"06:00"}`)}
+	write := func(model string) error {
+		_, err := writeSurveillance(t.Context(), f, "camera", model, change)
+		return err
+	}
+	const model = "chuangmi.camera.061a03"
+	if write(model) == nil {
+		t.Fatal("active cruise")
+	}
+	f.values[[2]int{11, 1}] = json.RawMessage("false")
+	if write("mxiang.camera.c301") == nil || len(f.writes) != 0 {
+		t.Fatal("invalid model or active write")
+	}
+	if write(model) != nil || write(model) == nil || len(f.writes) != 1 || len(f.writes[0]) != 1 || f.writes[0][0].Siid != 11 || f.writes[0][0].Piid != 3 {
+		t.Fatal("unexpected patrol write")
+	}
+}

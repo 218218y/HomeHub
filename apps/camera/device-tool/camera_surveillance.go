@@ -49,7 +49,11 @@ func sameWindow(left, right surveillanceWindow) bool {
 func windowChange(change *cameraSettingChange, model string) (surveillanceWindow, surveillanceWindow, bool) {
 	before, beforeOK := readWindowChange(change.Expected)
 	desired, desiredOK := readWindowChange(change.Value)
-	return before, desired, supportsSurveillanceWindow(model) && len(change.On) == 0 &&
+	supported := supportsSurveillanceWindow(model)
+	if change.Setting == "patrolWindow" {
+		supported = model == "chuangmi.camera.061a03"
+	}
+	return before, desired, supported && len(change.On) == 0 &&
 		beforeOK && desiredOK && seconds(desired.Start) != seconds(desired.End)
 }
 
@@ -64,6 +68,9 @@ func readSurveillance(ctx context.Context, account powerProperties, did string, 
 	if err != nil {
 		return surveillanceWindow{}, false
 	}
+	if _, patrol := properties["cruiseActive"]; patrol && string(found["cruiseActive"]) != "false" {
+		return surveillanceWindow{}, false
+	}
 	start, startOK := observationTime(found["surveillanceStart"])
 	end, endOK := observationTime(found["surveillanceEnd"])
 	return surveillanceWindow{start, end}, startOK && endOK
@@ -75,6 +82,12 @@ func writeSurveillance(ctx context.Context, account powerProperties, did, model 
 		return surveillanceWindow{}, errSettingRejected
 	}
 	_, keys := cameraObservationProperties(model)
+	if change.Setting == "patrolWindow" {
+		keys = map[string]cloud.MiotProp{
+			"surveillanceStart": {Siid: 11, Piid: 3}, "surveillanceEnd": {Siid: 11, Piid: 4},
+			"cruiseActive": {Siid: 11, Piid: 1},
+		}
+	}
 	before, known := readSurveillance(ctx, account, did, keys)
 	if !known || !sameWindow(before, expected) {
 		return surveillanceWindow{}, errSettingUnknown

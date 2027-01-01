@@ -176,7 +176,7 @@ func TestGuardedControls(t *testing.T) {
 			}
 		}
 	}
-	if writableCameraSetting("mxiang.camera.c500os", "detectSound") {
-		t.Fatal("unqualified write")
+	if !writableCameraSetting("mxiang.camera.c500os", "detectSound") {
+		t.Fatal("verified sound detection unavailable")
 	}
 }

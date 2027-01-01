@@ -1,4 +1,5 @@
 // The first screen: the air of the purifier that was chosen, and what is done with it every day.
+import { FilterReminder } from './FilterReminder.tsx';
 import { bool, num } from '../../../shared/ui/react/device-client.ts';
 import { Sign } from '../../../shared/ui/react/device-screens.tsx';
 import { clockTime } from '../../../shared/ui/react/near-time.ts';
@@ -159,6 +160,7 @@ function AirPanel({
         </p>
       )}
       <Metrics values={values} />
+      <FilterReminder key={device.id} device={device} online={online} />
     </section>
   );
 }

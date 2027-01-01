@@ -80,8 +80,21 @@ export const BaseMap = memo(function BaseMap({
       })}
       <g pointerEvents="none">
         {showFurniture && !!map.furnitureItems?.length && <FurnitureLayer items={map.furnitureItems} />}
-        {map.ramps?.map(({ bounds: [x, y, x1, y1] }, index) => (
-          <rect key={index} x={x} y={y} width={x1 - x} height={y1 - y} className="map-ramp" />
+        {map.ramps?.map(({ bounds: [x, y, x1, y1], angle }, index) => (
+          <g key={index}>
+            <rect x={x} y={y} width={x1 - x} height={y1 - y} className="map-ramp" />
+            <line
+              x1={-Math.min(x1 - x, y1 - y) * 0.37}
+              y1={0}
+              x2={Math.min(x1 - x, y1 - y) * 0.37}
+              y2={0}
+              transform={`translate(${(x + x1) / 2} ${(y + y1) / 2}) rotate(${angle})`}
+              stroke="#3c658a"
+              vectorEffect="non-scaling-stroke"
+              strokeWidth={2}
+              strokeLinecap="round"
+            />
+          </g>
         ))}
         {map.thresholds?.map(([x1, y1, x2, y2], index) => (
           <line key={index} x1={x1} y1={y1} x2={x2} y2={y2} className="map-threshold" />
@@ -91,6 +104,9 @@ export const BaseMap = memo(function BaseMap({
         ))}
         {map.carpet.map(([x, y, x1, y1], i) => (
           <rect key={i} x={x} y={y} width={x1 - x} height={y1 - y} className="carpet" />
+        ))}
+        {map.carpetEllipses?.map(([cx, cy, w, h], i) => (
+          <ellipse className="saved-carpet" key={i} cx={cx} cy={cy} rx={w / 2} ry={h / 2} />
         ))}
         {map.savedCarpet?.map(([x, y, x1, y1], i) => (
           <rect key={i} x={x} y={y} width={x1 - x} height={y1 - y} className="saved-carpet" />

@@ -108,7 +108,12 @@ export function draftOfRule({ value }: StoredRule, date: string): Draft {
 export function tidy(app: RuleApp, set: Settings): Settings {
   if (set.power === false) return { power: false };
   const kinds = settable[app];
+  const relative = app === 'lighting' && Object.keys(set).some(field => field.endsWith('_step'));
+  const firstField = Object.keys(set)[0];
+  if (relative && firstField?.endsWith('_step') && Object.keys(set).length > 1)
+    return tidy(app, { [firstField]: set[firstField]! });
   const drop = (field: string) =>
+    (relative && field.endsWith('_step') && field !== firstField) ||
     (field.startsWith('main_') && field !== 'main_power' && set.main_power === false) ||
     (field.startsWith('ambient_') && field !== 'ambient_power' && set.ambient_power === false) ||
     (field === 'favoriteLevel' && set.mode !== 2) ||

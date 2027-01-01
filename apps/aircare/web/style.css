@@ -253,3 +253,7 @@ dialog .section-head { align-items: center; }
   color: var(--muted);
   font-size: var(--text-sm);
 }
+
+.filter-reminder { padding: 12px 14px; border-radius: 16px; background: light-dark(#ffffffaa,#101a2180); }
+.filter-reminder label { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; font-weight:600; }
+.filter-reminder small { display:block; margin-block-start:6px; }

@@ -258,13 +258,15 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
   async function updateSurveillance(change: WindowChange) {
     const session = current;
     if (!valid(session) || session.busy) return false;
-    hold(session, { status: 'שומר את שעות הניטור במצלמה…' });
+    const patrol = change.setting === 'patrolWindow';
+    hold(session, { status: patrol ? 'שומר את שעות הסיור…' : 'שומר את שעות הניטור במצלמה…' });
     let verified = false;
     let status = '';
     try {
       const reply = await host.settings(session.camera, session.lifetime.signal, change);
-      const start = reply?.observations?.surveillanceStart;
-      const end = reply?.observations?.surveillanceEnd;
+      const [start, end] = patrol
+        ? (reply?.observations?.patrolWindow?.split('–') ?? [])
+        : [reply?.observations?.surveillanceStart, reply?.observations?.surveillanceEnd];
       verified = Boolean(
         start &&
         end &&
@@ -280,7 +282,9 @@ export function mountDeviceSettings<Camera extends { name: string }>(element: HT
     if (!valid(session)) return false;
     view.update({
       status: verified
-        ? 'שעות הניטור נשמרו ואומתו במצלמה.'
+        ? patrol
+          ? 'שעות הסיור נשמרו ואומתו במצלמה.'
+          : 'שעות הניטור נשמרו ואומתו במצלמה.'
         : (status || 'שמירת שתי השעות לא אומתה.') + ' בדקו את החלון המדווח לפני שמירה נוספת.',
     });
     return verified;
@@ -442,16 +446,17 @@ function DeviceSettings({
         )}
         <div id="camera-device-settings-fields" className="camera-device-settings-fields">
           {observations.patrolWindow && (
-            <section aria-label="סיור">
-              <h3>
-                <Icon name="camera" />
-                סיור
-              </h3>
-              <div className="setting-switch">
-                <strong>שעות סיור שמורות</strong>
-                <bdi dir="ltr">{observations.patrolWindow}</bdi>
-              </div>
-            </section>
+            <SurveillanceHours
+              patrol
+              key={name + observations.patrolWindow}
+              window={{
+                start: observations.patrolWindow.split('–')[0]!,
+                end: observations.patrolWindow.split('–')[1]!,
+              }}
+              writable={fields.some(f => f.key === 'cruiseActive' && f.value === false)}
+              disabled={busy}
+              save={actions.surveillance}
+            />
           )}
           {sections.map(({ heading, icon, matches }) => {
             const items = fields.filter(matches);

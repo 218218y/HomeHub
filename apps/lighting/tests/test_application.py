@@ -145,6 +145,20 @@ class Application(unittest.TestCase):
         self.assertEqual(health.status_code, 503)
         self.assertEqual(health.json()["components"]["scheduler"]["state"], "retrying")
 
+    def test_step_uses_fresh_channel_and_one_absolute_write(self):
+        path = f"{API}/devices/{ID}/step"
+        self.ctl.device = {**DEVICE, "commands": ["get_prop", "bg_set_bright"]}
+        self.ctl.send = AsyncMock()
+        body = {"channel": "ambient", "field": "brightness", "delta": 10}
+        start = {**INITIAL, "bg_flowing": "0", "bg_bright": "95"}
+        replies = [start, {**start, "bg_bright": "100"}, {**start, "bg_power": "off"}, start, start]
+        with patch.object(self.ctl.transport, "read", AsyncMock(side_effect=replies)):
+            self.assertEqual(self.client.post(path, json=body).json()["status"], "verified")
+            self.ctl.send.assert_awaited_once_with("bg_set_bright", [100, "sudden", 0])
+            self.assertEqual(self.client.post(path, json=body).status_code, 409)
+            self.assertEqual(self.client.post(path, json=body).json()["status"], "unverified")
+            self.assertEqual(self.ctl.send.await_count, 2)
+
     def test_light_flow_checks_channel_state_and_confirms(self):
         path = f"{API}/devices/{ID}/flow"
         self.ctl.device = {**DEVICE, "commands": ["get_prop", "bg_start_cf", "bg_stop_cf"]}
