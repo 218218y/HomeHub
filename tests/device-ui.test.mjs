@@ -1763,7 +1763,7 @@ test(
             ? 'recordings.html'
             : path.split('/').at(-1);
       if (!name || !/^[-\w]+\.(?:html|js|css|svg|woff2)$/.test(name)) return res.writeHead(404).end();
-      const dir = ['cameras.html', 'recordings.html', 'camera-shell.js'].includes(name)
+      const dir = ['cameras.html', 'recordings.html', 'camera-shell.js', 'camera-shell.css'].includes(name)
         ? workspace
         : [
               'base.css',

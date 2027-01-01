@@ -23,6 +23,7 @@ export function renderPage(page: 'cameras' | 'recordings') {
           <link rel="stylesheet" href={prefix + 'assets/base.css'} />
           <link rel="stylesheet" href={prefix + 'assets/camera-archive.css'} />
           <link rel="stylesheet" href={prefix + 'assets/style.css'} />
+          {live && <link rel="stylesheet" href={prefix + 'assets/camera-shell.css'} />}
           {live && <link rel="stylesheet" href={prefix + 'assets/floating-notice.css'} />}
           <script type="module" src={prefix + (live ? 'assets/cameras.js' : 'assets/recordings.js')} />
         </head>

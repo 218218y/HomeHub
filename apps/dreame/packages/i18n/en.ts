@@ -1,6 +1,30 @@
 import type { he } from './he.ts';
 
 export const en: Record<keyof typeof he, string> = {
+  autoMountMopHelp: 'The dock can detach and refit pads between tasks. Detaching pads for carpets needs this setting.',
+  carpetBoostHelp: 'Raises suction while on a rug. Use intensive carpet cleaning for an extra pass.',
+  cleanCarpetsFirstHelp: 'Use this to finish vacuuming rugs before the floor gets wet.',
+  sideBrushCarpetRotateHelp: 'If the side brush catches on rug fringes, try switching rotation off on carpets.',
+  resumeCleaningHelp: 'After a charging break the robot can pick up where it left off. Check quiet hours too.',
+  customizedCleaningHelp: 'If a room ignores the general cleaning level, check its saved profile.',
+  selfCleanHelp: 'Mid-job pad washing adds dock trips but helps keep dirt from spreading between rooms.',
+  smartMopWashingHelp: 'The dock adapts washing to dirt. Turn this off if you need manual wash temperature.',
+  autoDryHelp: 'Drying follows pad washing at the dock. If the pads stay damp, check the duration.',
+  silentDryingHelp: 'Useful near bedrooms. You may need to turn quiet drying off to select a fixed duration.',
+  mopExtendHelp: 'The pad reaches sideways along baseboards. Extension frequency is a separate setting.',
+  sideReachHelp: 'The brush collects dust from corners. For mopping edges use pad extension.',
+  collisionAvoidanceHelp:
+    'A cautious approach may leave a margin around furniture. Clear cables and small objects first.',
+  autoRecleaningHelp: 'Adds floor passes when needed. Set a pass count on the cleaning screen for fixed repetitions.',
+  autoRewashingHelp: 'The dock washes dirty pads again. Repeat floor cleaning is a separate option.',
+  autoEmptyModeHelp: 'Try a higher frequency if the bin fills mid-job. Quiet hours can suppress emptying.',
+  dryingTimeHelp: 'Duration at the dock after washing. Try one step longer if pads remain damp.',
+  waterTemperatureHelp: 'This water washes the pads at the dock. Floor mopping temperature is separate.',
+  mopWashLevelHelp: 'Try a deeper wash for very dirty pads. This may take extra time and water.',
+  batteryChargeLimitHelp: 'If the robot needs a charging break during long cleans, check for a low charge limit.',
+  carpetStrategyHelp:
+    'Avoid delicate rugs. For thick rugs where lifting pads is insufficient, check if the dock can detach them.',
+  volumeHelp: 'Adjust spoken prompts and save. Suction noise depends on the cleaning level.',
   independentDirect: 'This selection uses one existing native cleaning command. Use Start cleaning.',
   independentSelectZone: 'Draw a zone on the map.',
   independentNeedsCoordination:

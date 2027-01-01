@@ -21,7 +21,7 @@ const sharedAssets: [file: string, type: string][] = [
 const sharedFiles = new Set([...sharedAssets.map(([file]) => file), 'favicon.svg']);
 // Files that `public` only passes on. The modules themselves always lie side by side.
 const passedOn = new Set(['bounded-json.js', 'talk-microphone.js']);
-const builtFiles = new Set(['cameras.html', 'recordings.html', 'camera-shell.js']);
+const builtFiles = new Set(['cameras.html', 'recordings.html', 'camera-shell.js', 'camera-shell.css']);
 
 const pageFiles = new Map<string, [file: string, type: string]>([
   ...cameraPublicAssets.map((file): [string, [string, string]] => [
@@ -29,6 +29,7 @@ const pageFiles = new Map<string, [file: string, type: string]>([
     [file, file.endsWith('.css') ? 'text/css' : 'text/javascript'],
   ]),
   ...sharedAssets.map((asset): [string, [string, string]] => ['/assets/' + asset[0], asset]),
+  ['/assets/camera-shell.css', ['camera-shell.css', 'text/css']],
   ['/assets/camera-shell.js', ['camera-shell.js', 'text/javascript']],
   ['/cameras/', ['cameras.html', 'text/html']],
   ['/cameras/recordings/', ['recordings.html', 'text/html']],

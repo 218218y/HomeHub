@@ -1,3 +1,4 @@
+import { Hint } from '../../../../../../shared/ui/react/Hint';
 import { useEffect, useState } from 'react';
 import { Volume2 } from 'lucide-react';
 import type { RowProps } from './types';
@@ -21,40 +22,45 @@ export function VolumeRow({
   save,
 }: Omit<ReturnType<typeof useVolumeDraft>, 'volume'> & { volume: number } & RowProps) {
   return (
-    <div className="robot-setting-row volume-row">
-      <span className="small-icon">
-        <Volume2 size={17} />
-      </span>
-      <label htmlFor="robot-volume">
-        <strong>{t('volume')}</strong>
-        <small>{t('volumeHint')}</small>
-      </label>
-      <div className="volume-controls">
-        <input
-          id="robot-volume"
-          type="range"
-          min="0"
-          max="100"
-          step="1"
-          value={volume}
-          dir="ltr"
-          disabled={disabled}
-          onChange={event => setDraft(Number(event.target.value))}
-        />
-        <output htmlFor="robot-volume" dir="ltr">
-          {volume}%
-        </output>
-        <button
-          type="button"
-          className="secondary-button"
-          disabled={disabled || !dirty}
-          onClick={() => {
-            if (dirty && draft != null) void save({ kind: 'volume', value: draft });
-          }}
-        >
-          {t('saveSetting')}
-        </button>
-      </div>
-    </div>
+    <Hint as="div" text={t('volumeHelp')}>
+      {description => (
+        <div className="robot-setting-row volume-row">
+          <span className="small-icon">
+            <Volume2 size={17} />
+          </span>
+          <label htmlFor="robot-volume">
+            <strong>{t('volume')}</strong>
+            <small>{t('volumeHint')}</small>
+          </label>
+          <div className="volume-controls">
+            <input
+              {...description}
+              id="robot-volume"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value={volume}
+              dir="ltr"
+              disabled={disabled}
+              onChange={event => setDraft(Number(event.target.value))}
+            />
+            <output htmlFor="robot-volume" dir="ltr">
+              {volume}%
+            </output>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={disabled || !dirty}
+              onClick={() => {
+                if (dirty && draft != null) void save({ kind: 'volume', value: draft });
+              }}
+            >
+              {t('saveSetting')}
+            </button>
+          </div>
+        </div>
+      )}
+    </Hint>
   );
 }

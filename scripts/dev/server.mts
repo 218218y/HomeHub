@@ -303,6 +303,8 @@ export async function startComponent(
           if (c.id === 'camera' && ['/assets/runtime.js', '/runtime.js'].includes(path)) {
             return send(res, 200, `export const mount = ''; export const nativeArchive = null;`, 'text/javascript');
           }
+          if (c.id === 'camera' && path === '/assets/camera-shell.css')
+            return send(res, 200, await readFile(join(sharedDirectory, 'react', 'hint.css')), 'text/css');
           if (c.id === 'camera' && path === '/assets/camera-shell.js') {
             req.url = '/client.tsx' + url.search;
             return next();
