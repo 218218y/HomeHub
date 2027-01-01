@@ -130,6 +130,8 @@ test('The schedules of the home are read, written and removed from one screen', 
     const { editor, save, card, written } = await open(t, {}, '#schedules?camera=' + cameras[0]);
     await editor.getByLabel('מעקב אחר אנשים').selectOption({ index: 2 });
     await editor.getByRole('button', { name: 'שבתות וחגים' }).click();
+    assert.equal(await editor.getByLabel('כמה לפני השקיעה').inputValue(), '150');
+    assert.equal(await editor.getByLabel('שקיעה לפי').inputValue(), 'bnei-brak');
     await editor.getByLabel('כמה לפני השקיעה').selectOption('180');
     await editor.getByLabel('שקיעה לפי').selectOption('haifa');
     assert.equal((await editor.locator('.plan-next li').count()) >= 2, true);
@@ -162,6 +164,7 @@ test('The schedules of the home are read, written and removed from one screen', 
     await editor.getByText('כולל שבתות וחגים.').waitFor();
     await editor.getByRole('button', { name: 'לא בשבת ובחג' }).click();
     await editor.getByText('לא יפעל בשבת וחג, לפי התנאי שבחרתם.').waitFor();
+    assert.equal(await editor.getByLabel('עד כמה אחרי השקיעה').inputValue(), '150');
     await editor.getByLabel('עד כמה אחרי השקיעה').selectOption('180');
     await save();
     await editor.waitFor({ state: 'detached' });

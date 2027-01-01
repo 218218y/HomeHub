@@ -10,7 +10,7 @@ import {
   type Step,
   type Value,
 } from '../../shared/contracts/home-rules.mts';
-import type { Place, RestTrigger, WorkdaysCondition } from '../../shared/contracts/rest-days.mts';
+import type { RestTrigger, WorkdaysCondition } from '../../shared/contracts/rest-days.mts';
 import type { HomeSchedule, Moment, ScheduleValue } from './home-schedule-contract.mts';
 import { suggestedTitle } from './rule-words.ts';
 import type { StoredRule } from './rules-client.ts';
@@ -47,7 +47,10 @@ export type Draft = {
 };
 type Named = (app: RuleApp, device: string) => string;
 
-export const emptyDraft = (date: string, place: Place = 'jerusalem'): Draft => ({
+/** What is offered around Shabbat and holidays until a person chooses otherwise: two and a half hours from the sunset. */
+export const margin = 150;
+
+export const emptyDraft = (date: string): Draft => ({
   title: '',
   enabled: true,
   repeat: 'days',
@@ -55,7 +58,7 @@ export const emptyDraft = (date: string, place: Place = 'jerusalem'): Draft => (
   days: 127,
   date,
   end: '',
-  rest: { edge: 'before', minutes: 120, of: 'all', whole: true, place },
+  rest: { edge: 'before', minutes: margin, of: 'all', whole: true, place: 'bnei-brak' },
   state: { minutes: 0 },
   only: [],
   actions: [],
@@ -101,10 +104,6 @@ export function draftOfRule({ value }: StoredRule, date: string): Draft {
   const { kind: _, ...state } = when;
   return { ...empty, title: name, enabled, repeat: 'state', state, only, actions };
 }
-/** The sunset is that of the place which the home already chose. */
-export const placeOf = (rules: readonly StoredRule[]) =>
-  rules.flatMap(({ value: { when } }) => (when.kind === 'rest' ? [when.place] : []))[0];
-
 /** Leaves out what makes no sense beside the rest: a device that is turned off is told nothing more. */
 export function tidy(app: RuleApp, set: Settings): Settings {
   if (set.power === false) return { power: false };

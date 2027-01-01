@@ -5,7 +5,7 @@ import { WholeNumberInput } from '../../shared/ui/react/WholeNumberInput.tsx';
 import { civil, limits, ruleApps, type RuleApp } from '../../shared/contracts/home-rules.mts';
 import { ActionFields, Choice, ReadingFields, type Devices } from './rule-fields.tsx';
 import { places, restMoments, type Place, type RestDays, type RestMoment } from '../../shared/contracts/rest-days.mts';
-import { endable, joined, keeper, missing, returning, ruleOf, scheduleOf, type Draft } from './rule-draft.ts';
+import { endable, joined, keeper, margin, missing, returning, ruleOf, scheduleOf, type Draft } from './rule-draft.ts';
 import {
   appIcons,
   appNames,
@@ -330,7 +330,7 @@ function Only({ draft, devices, change }: { draft: Draft; devices: Devices; chan
               type="button"
               onClick={() => {
                 const { of, whole, place } = draft.rest;
-                change({ only: [...only, { kind: 'workdays', before: 120, after: 120, of, whole, place }] });
+                change({ only: [...only, { kind: 'workdays', before: margin, after: margin, of, whole, place }] });
               }}
             >
               <Icon name="plus" />

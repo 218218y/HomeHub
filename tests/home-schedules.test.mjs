@@ -12,7 +12,6 @@ import {
   joined,
   keeper,
   missing,
-  placeOf,
   returning,
   ruleOf,
   scheduleOf,
@@ -353,13 +352,15 @@ test('one schedule tells every camera what it has, and each may be told somethin
 
 test('what is turned off before Shabbat is offered to be turned on after it', () => {
   const set = { humanTracking: false, nightShot: 'off' };
-  const before = draft({ repeat: 'rest', title: 'Shabbat', actions: [action('camera', set, camera)] });
+  const { rest: offered } = emptyDraft('2026-12-31');
+  assert.deepEqual([offered.place, offered.minutes, returning(draft({})).rest.minutes], ['bnei-brak', 150, 150]);
+  const rest = { ...offered, minutes: 120, place: 'jerusalem' };
+  const before = draft({ repeat: 'rest', rest, title: 'Shabbat', actions: [action('camera', set, camera)] });
   assert.equal(keeper({ ...before, actions: [action('climate', { power: false }, unit)] }), null);
   assert.equal(missing(before, '2026-12-31', name), null);
   const value = ruleOf(before, name);
   assert.deepEqual(value.when, { kind: 'rest', ...before.rest });
   assert.deepEqual(ruleOf(draftOfRule({ id: key, revision: 1, value }, '2026-12-31'), name), value);
-  assert.equal(placeOf([{ id: key, revision: 1, value }]), 'jerusalem');
   const after = returning({ ...before, rest: { ...before.rest, minutes: 30 } });
   assert.deepEqual([after.title, after.rest.edge, after.rest.minutes], ['', 'after', 60]);
   assert.deepEqual(after.actions[0].targets[0].set, { humanTracking: true, nightShot: 'off' });

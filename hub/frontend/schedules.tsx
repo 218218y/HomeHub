@@ -4,7 +4,7 @@ import { useConfirmation } from '../../shared/ui/react/useConfirmation.tsx';
 import { civil, ruleApps, type RuleApp } from '../../shared/contracts/home-rules.mts';
 import type { HomeSchedule } from './home-schedule-contract.mts';
 import { RuleEditor, removeItem } from './rule-editor.tsx';
-import { draftOfRule, draftOfSchedule, emptyDraft, placeOf, type Draft } from './rule-draft.ts';
+import { draftOfRule, draftOfSchedule, emptyDraft, type Draft } from './rule-draft.ts';
 import type { Devices } from './rule-fields.tsx';
 import { ScheduleCard, UpcomingRow } from './schedule-card.tsx';
 import { RunLog } from './schedule-runs.tsx';
@@ -205,7 +205,7 @@ export function Schedules({
           <button
             type="button"
             className="button primary"
-            onClick={() => setEditing({ draft: emptyDraft(civil(Date.now()).date, placeOf(rules)) })}
+            onClick={() => setEditing({ draft: emptyDraft(civil(Date.now()).date) })}
           >
             <Icon name="plus" />
             תזמון חדש
