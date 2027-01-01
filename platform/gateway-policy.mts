@@ -155,7 +155,7 @@ const policy = {
       route(
         '/api/lighting/(?:devices/' +
           segment +
-          '/(?:timer|flow|power-on-default)|discovery|backup|profiles/' +
+          '/(?:timer|flow|step|power-on-default)|discovery|backup|profiles/' +
           segment +
           '/apply|profiles(?:/capture)?|preview|schedules|schedules/' +
           segment +

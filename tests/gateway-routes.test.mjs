@@ -218,6 +218,7 @@ const routes = {
       ...['state', 'main', 'ambient'].map(name => 'PATCH /api/lighting/devices/{id}/' + name),
       'POST /api/lighting/devices/{id}/timer',
       'POST /api/lighting/devices/{id}/flow',
+      'POST /api/lighting/devices/{id}/step',
       'POST /api/lighting/profiles/{id}/apply',
       'POST /api/lighting/preview',
       'DELETE /api/lighting/preview/{token}',

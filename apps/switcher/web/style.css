@@ -280,8 +280,8 @@ input[type="checkbox"].switch { appearance: none; width: 50px; height: 30px; min
 .energy-details[open] {max-height:38dvh;overflow:auto}
 .energy-details summary {position:sticky;top:0;background:var(--surface);padding-block:4px}
 
-.energy-budget { padding:12px 16px; background:light-dark(#edf5f2,#19312e); border-radius:16px; }
-.energy-budget summary { font-weight:650; }
+.energy-budget { padding:12px 16px; background:light-dark(#edf5f2,#19312e); border-radius:var(--radius-3xl); }
+.energy-budget summary { font-weight:var(--weight-strong); }
 .energy-budget label { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-block:12px; }
 .energy-budget input { max-width:10em; }
 .energy-budget progress { width:100%; accent-color:#23836d; }

@@ -32,6 +32,8 @@ const cameraSettingNames = new Set([
   'dualHDR',
   'cruiseActive',
   'warningActive',
+  'warningLight',
+  'warningAudio',
   'zoneActive',
   'virtualFence',
   'zoneOutline',
@@ -61,6 +63,8 @@ const observationOnly = new Set(['cruiseActive', 'warningActive', 'zoneActive', 
 const inactiveRequired = new Map([
   ['cruiseMinutes', 'cruiseActive'],
   ['warningPattern', 'warningActive'],
+  ['warningLight', 'warningActive'],
+  ['warningAudio', 'warningActive'],
   ['zoneOutline', 'zoneActive'],
 ]);
 

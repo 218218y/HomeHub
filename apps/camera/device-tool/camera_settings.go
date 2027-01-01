@@ -141,7 +141,7 @@ func inactiveGuard(name string) string {
 	switch name {
 	case "cruiseMinutes":
 		return "cruiseActive"
-	case "warningPattern":
+	case "warningPattern", "warningAudio", "warningLight":
 		return "warningActive"
 	case "zoneOutline":
 		return "zoneActive"
@@ -209,6 +209,8 @@ func cameraSettings(model string) map[string]cloud.MiotProp {
 	case "mxiang.camera.moc006":
 		result["detectPeople"] = cloud.MiotProp{Siid: 8, Piid: 22}
 		result["detectMotion"] = cloud.MiotProp{Siid: 8, Piid: 23}
+		result["warningAudio"] = cloud.MiotProp{Siid: 18, Piid: 4}
+		result["warningLight"] = cloud.MiotProp{Siid: 18, Piid: 3}
 		result["warningPattern"] = cloud.MiotProp{Siid: 18, Piid: 6}
 		result["warningActive"] = cloud.MiotProp{Siid: 2, Piid: 15}
 		result["powerFrequency"] = cloud.MiotProp{Siid: 2, Piid: 18}
@@ -347,7 +349,7 @@ func runCameraSettings(ctx context.Context, account powerProperties, did, model 
 		optional := make(map[string]cloud.MiotProp)
 		for name, property := range settings {
 			switch name {
-			case "cruiseActive", "cruiseMinutes", "warningActive", "warningPattern", "zoneActive", "zoneOutline", "virtualFence", "petTracking":
+			case "cruiseActive", "cruiseMinutes", "warningActive", "warningPattern", "warningAudio", "warningLight", "zoneActive", "zoneOutline", "virtualFence", "petTracking":
 				optional[name] = property
 				continue
 			case "detectSound":

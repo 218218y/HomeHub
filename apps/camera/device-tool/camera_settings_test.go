@@ -161,7 +161,7 @@ func TestGuardedControls(t *testing.T) {
 	for _, c := range []struct {
 		model, name string
 		value       any
-	}{{"mxiang.camera.c500os", "zoneOutline", false}, {"chuangmi.camera.061a03", "cruiseMinutes", 10}, {"mxiang.camera.moc006", "warningPattern", 1}} {
+	}{{"mxiang.camera.c500os", "zoneOutline", false}, {"chuangmi.camera.061a03", "cruiseMinutes", 10}, {"mxiang.camera.moc006", "warningPattern", 1}, {"mxiang.camera.moc006", "warningLight", true}, {"mxiang.camera.moc006", "warningAudio", true}} {
 		g := inactiveGuard(c.name)
 		if g == "" || writableCameraSetting(c.model, g) {
 			t.Fatal(c.name)

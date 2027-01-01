@@ -338,6 +338,8 @@ const patrol = new Set([
   'cruiseActive',
   'cruiseMinutes',
   'warningActive',
+  'warningLight',
+  'warningAudio',
   'warningPattern',
   'zoneActive',
   'zoneOutline',
