@@ -209,6 +209,25 @@ function RobotPicker({ dashboard }: Props) {
   );
 }
 
+const identifiedKeys = [
+  'identifiedMultiFloorMap',
+  'identifiedShortcuts',
+  'identifiedCarpetRecognition',
+  'identifiedAiDetection',
+  'identifiedSelfWashBase',
+  'identifiedAutoEmptyBase',
+  'identifiedMopExtend',
+  'identifiedDetergent',
+  'identifiedCleaningProgress',
+  'identified28',
+  'identified38',
+  'identified48',
+  'identified51',
+  'identified60',
+  'identified61',
+  'identified95',
+] as const;
+
 function DeviceFacts({ dashboard, supervised }: Props & { supervised?: boolean }) {
   const { t, lang, demo, snapshot, session } = dashboard;
   const dateFormat = dateTimeFormat(lang);
@@ -239,6 +258,32 @@ function DeviceFacts({ dashboard, supervised }: Props & { supervised?: boolean }
           <dd>{freshness.robotAt ? dateFormat.format(freshness.robotAt) : '—'}</dd>
           <dt>{t('geometryLastData')}</dt>
           <dd>{freshness.geometryAt ? dateFormat.format(freshness.geometryAt) : '—'}</dd>
+          {freshness.discovery && (
+            <>
+              <dt>{t('detectedTitle')}</dt>
+              <dd className="device-discovery">
+                <details>
+                  <summary>
+                    {t(
+                      freshness.discovery === 'saved'
+                        ? 'savedDiscovery'
+                        : freshness.discovery === 'current'
+                          ? 'currentDiscovery'
+                          : 'partialDiscovery',
+                    )}
+                  </summary>
+                  <ul>
+                    {identifiedKeys
+                      .filter(key => freshness.identified?.includes(key))
+                      .map(key => (
+                        <li key={key}>{t(key)}</li>
+                      ))}
+                  </ul>
+                  <small>{t('detectedHint')}</small>
+                </details>
+              </dd>
+            </>
+          )}
           <dt>HTTP</dt>
           <dd dir="auto">{freshness.http}</dd>
           <dt>MQTT</dt>

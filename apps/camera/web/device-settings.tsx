@@ -370,6 +370,7 @@ const detection = new Set([
   'detectMotion',
   'detectPets',
   'detectCrying',
+  'crySensitivity',
   'detectSound',
   'aiFrame',
 ]);
@@ -385,6 +386,9 @@ const patrol = new Set([
   'zoneOutline',
   'petTracking',
   'virtualFence',
+  'fenceEntry',
+  'fenceExit',
+  'fenceOutline',
 ]);
 const sections = [
   { heading: 'סיור, אזורים והתרעות', icon: 'event', matches: (field: Field) => patrol.has(field.key) },
@@ -665,6 +669,10 @@ const extraHelp: Record<string, string> = {
   cruiseActive: 'במהלך סיור זווית הצילום משתנה. למעקב קבוע אחרי דלת או שער, כבו את הסיור וכוונו את העדשה לשם.',
   cruiseMode: 'בסיור בין תחנות המצלמה עוברת בין זוויות ששמרתם. אפשר לשמור זוויות נוספות בנגן.',
   zoneActive: 'סמנו רק את השטח שמעניין אתכם, למשל שביל הכניסה בלי הרחוב. לעריכת המסגרת כבו תחילה את האזור.',
+  crySensitivity: 'אם מתקבלות התראות על רעשי רקע, נסו רגישות נמוכה יותר. הרגישות לתנועה נשארת ללא שינוי.',
+  fenceOutline: 'הקו מסייע לראות את גבול הגדר. כדי לשנות את צורתה השתמשו בעורך הגבולות.',
+  fenceEntry: 'ניתן לבחור כניסה, יציאה או את שני הכיוונים. הבחירה נשמרת גם כשהגדר כבויה.',
+  fenceExit: 'כדי לזהות רק יציאה, הפעילו אפשרות זו וכבו את זיהוי הכניסה.',
   virtualFence: 'הגדר מיועדת לזיהוי חציית הגבול. כדי לשנות את מיקומו כבו את הגדר ופתחו את עורך הגבולות.',
   zoneOutline: 'הצגת קו המתאר עוזרת לבדוק את מיקום האזור. אזור הזיהוי עצמו מופעל במתג נפרד.',
   aiFrame: 'המסגרת עוקבת בתמונה אחרי מה שזוהה. כדי לקבוע היכן לחפש תנועה השתמשו באזור הזיהוי.',

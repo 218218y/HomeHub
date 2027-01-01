@@ -600,6 +600,9 @@ pub(super) async fn logout(State(app): State<App>) -> Api<Value> {
     account.cancel_sign_in();
     app.reset(empty("signedOut"));
     account.retire_runtimes(&app).await;
+    for (id, _) in &account.devices {
+        let _ = std::fs::remove_file(app.data_dir.join(format!("capabilities-{id}.dpapi")));
+    }
     *account = Account::default();
     let _ = std::fs::remove_file(app.data_dir.join("device"));
     app.receipts.lock().intact().clear();
