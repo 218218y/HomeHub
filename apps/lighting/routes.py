@@ -9,7 +9,7 @@ from pydantic import Field
 
 import lan
 from control import RateLimit
-from lamp_state import capture
+from lamp_state import WIRE, capture, normalized
 from library import Backup
 from local_home.command_state import CommandState, command_outcome
 from local_home.contracts import Json
@@ -23,6 +23,12 @@ from services import Services
 
 class ProfileName(Model):
     name: Title
+
+
+class LightStep(Model):
+    channel: Literal["main", "ambient"]
+    field: Literal["brightness", "kelvin"]
+    delta: Literal[-10, -5, 5, 10]
 
 
 class LightFlow(Model):
@@ -61,7 +67,7 @@ def register_preview_routes(app: FastAPI, api: str, preview: Preview) -> None:
 def register_device_routes(app: FastAPI, api: str, services: Services) -> None:
     @app.get(api + "/overview")
     async def view():
-        return services.overview()
+        return {**services.overview(), "stepProtocol": 1}
 
     @app.get(api + "/devices")
     async def devices():
@@ -110,6 +116,43 @@ def register_device_routes(app: FastAPI, api: str, services: Services) -> None:
 
 
 def register_native_routes(app: FastAPI, api: str, services: Services) -> None:
+    @app.post(api + "/devices/{id}/step")
+    async def light_step(id: str, body: LightStep):
+        ctl = services.controller
+        key = body.channel + "_" + body.field
+        method = WIRE[key][0]
+        ambient = body.channel == "ambient"
+        low, high, scale = (1, 100, 1) if body.field == "brightness" else (2700, 6500, 38)
+        async with ctl.gate:
+            device = services.device(id)
+            if not {method, "get_prop"}.issubset(device["commands"]):
+                raise HTTPException(409, "הערוץ אינו תומך בשינוי המבוקש")
+            try:
+                await ctl.connect()
+                ctl.budget(writes=1, reads=2)
+                await ctl.rate()
+                raw = await ctl.transport.read(ctl.bulb)
+                current = normalized(raw)
+                value = current.get(key)
+                if (
+                    current.get(body.channel + "_power") is not True
+                    or raw.get("bg_flowing" if ambient else "flowing") != "0"
+                    or (not ambient and current.get("main_night") is not False)
+                    or (ambient and body.field == "kelvin" and current.get("ambient_mode") != 2)
+                    or type(value) is not int
+                    or not low <= value <= high
+                ):
+                    raise HTTPException(409, "נדרש ערוץ דולק ללא רצף פעיל ובמצב תאורה מתאים")
+                target = min(high, max(low, value + body.delta * scale))
+                if target != value:
+                    ctl.override(id)
+                    await ctl.send(method, [target, "sudden", 0])
+                    current = await ctl.refresh(external=False)
+                status = "verified" if current.get(key) == target else "unverified"
+            except (RateLimit, *lan.ERRORS):
+                status = "unverified"
+            return {"status": status, "outcome": command_outcome(status)}
+
     @app.post(api + "/devices/{id}/flow")
     async def light_flow(id: str, body: LightFlow):
         ctl = services.controller

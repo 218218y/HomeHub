@@ -187,6 +187,7 @@ export function Energy({ device, close }: { device: Device; close: () => void })
             </bdi>
           ) : null}
         </div>
+        <MonthBudget key={device.id} id={device.id} today={today} />
         <div className="energy-results" aria-busy={pending}>
           {data && <Estimate data={data} />}
         </div>
@@ -356,5 +357,93 @@ function Tariff({ kwh, data }: { kwh: number | null; data: Report }) {
         </small>
       )}
     </div>
+  );
+}
+
+function MonthBudget({ id, today }: { id: string; today: string }) {
+  const key = 'homehub.switcher.monthKwh.' + id;
+  const [text, setText] = useState(() => {
+    try {
+      return localStorage.getItem(key) ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const [failed, setFailed] = useState(false);
+  const [data, setData] = useState<Report | null>();
+  const [refresh, setRefresh] = useState(0);
+  const limit = Number(text.replace(',', '.'));
+  const enabled = limit > 0 && limit <= 100000;
+  useEffect(() => {
+    if (!enabled) return;
+    const stop = new AbortController();
+    setData(undefined);
+    const firstDay = today.slice(0, 8) + '01';
+    void api(
+      'devices/' + id + '/energy?period=custom&start=' + firstDay + '&end=' + today,
+      v => report(v, 'custom'),
+      'GET',
+      undefined,
+      stop.signal,
+    ).then(
+      v => {
+        if (!stop.signal.aborted) setData(v);
+      },
+      () => {
+        if (!stop.signal.aborted) setData(null);
+      },
+    );
+    return () => stop.abort();
+  }, [enabled, id, today, refresh]);
+  const used = data?.series.reduce((sum, bar) => sum + (bar.kwh ?? 0), 0) ?? 0;
+  const seconds = data?.series.reduce((sum, bar) => sum + bar.seconds, 0) ?? 0;
+  const coverage = data
+    ? Math.min(100, Math.floor((seconds * 100) / Math.max(1, (data.measuredUntil ?? data.until) - data.series[0]!.at)))
+    : 0;
+  return (
+    <details className="energy-budget">
+      <summary>יעד צריכה חודשי {enabled && seconds > 0 && used >= limit ? ' · הגעתם ליעד' : ''}</summary>
+      <label>
+        יעד בקוט״ש לשקע הזה
+        <input
+          type="text"
+          inputMode="decimal"
+          dir="ltr"
+          placeholder="ללא יעד"
+          value={text}
+          onChange={e => {
+            const next = e.target.value;
+            if (!/^\d{0,6}([.,]\d{0,3})?$/.test(next)) return;
+            setText(next);
+            try {
+              if (!next) localStorage.removeItem(key);
+              else if (Number(next.replace(',', '.')) > 0 && Number(next.replace(',', '.')) <= 100000)
+                localStorage.setItem(key, next);
+              setFailed(false);
+            } catch {
+              setFailed(true);
+            }
+          }}
+        />
+      </label>
+      {failed && <small>השמירה בדפדפן לא הצליחה</small>}
+      {text && !enabled && <small>הזינו יעד חיובי עד 100,000 או רוקנו את השדה לביטול</small>}
+      {enabled &&
+        (data === null ? (
+          <button onClick={() => setRefresh(n => n + 1)}>טעינת החודש נכשלה · ניסיון חוזר</button>
+        ) : !data ? (
+          <p>קורא נתונים…</p>
+        ) : !seconds ? (
+          <p>אין עדיין מדידות החודש</p>
+        ) : (
+          <>
+            <progress value={Math.min(used, limit)} max={limit} aria-label="צריכה מתוך היעד החודשי" />
+            <p role="status">
+              {amount(used)} מתוך {limit} קוט״ש · כיסוי מדידה {coverage}%
+            </p>
+          </>
+        ))}
+      <p>אומדן מתחילת החודש במחשב הזה. היעד נשמר בדפדפן ואינו מכבה את השקע.</p>
+    </details>
   );
 }

@@ -32,6 +32,8 @@ const cameraSettingNames = new Set([
   'dualHDR',
   'cruiseActive',
   'warningActive',
+  'warningLight',
+  'warningAudio',
   'zoneActive',
   'virtualFence',
   'zoneOutline',
@@ -61,6 +63,8 @@ const observationOnly = new Set(['cruiseActive', 'warningActive', 'zoneActive', 
 const inactiveRequired = new Map([
   ['cruiseMinutes', 'cruiseActive'],
   ['warningPattern', 'warningActive'],
+  ['warningLight', 'warningActive'],
+  ['warningAudio', 'warningActive'],
   ['zoneOutline', 'zoneActive'],
 ]);
 
@@ -71,7 +75,7 @@ export function validSettingChange(request: Record<string, unknown> | null | und
   if (!request || Object.keys(request).length !== 3) return false;
   const { setting, expected } = request as { setting: string; expected: unknown };
   if (observationOnly.has(setting)) return false;
-  if (setting === 'surveillanceWindow') {
+  if (setting === 'surveillanceWindow' || setting === 'patrolWindow' || setting === 'warningWindow') {
     const { value } = request;
     return (
       validSurveillanceWindow(expected) &&

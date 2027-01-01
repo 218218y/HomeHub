@@ -28,6 +28,14 @@ const numbered = (...names: string[]) => Object.fromEntries(names.map((name, ind
 const speeds = numbered('אוטומטי', '1', '2', '3', '4', '5');
 const light = (prefix: string, name: string): Record<string, Words> => ({
   [prefix + '_power']: { label: name },
+  [prefix + '_brightness_step']: {
+    label: name + ' · שינוי עוצמה',
+    choices: { '-10': 'הפחתה ב־10%', '-5': 'הפחתה ב־5%', 5: 'תוספת 5%', 10: 'תוספת 10%' },
+  },
+  [prefix + '_kelvin_step']: {
+    label: name + ' · שינוי גוון',
+    choices: { '-10': 'חם יותר ב־380K', '-5': 'חם יותר ב־190K', 5: 'קר יותר ב־190K', 10: 'קר יותר ב־380K' },
+  },
   [prefix + '_brightness']: { label: 'עוצמה', unit: '%' },
   [prefix + '_kelvin']: { label: 'גוון האור', unit: 'K' },
 });
@@ -140,6 +148,9 @@ const readingWords: Record<RuleApp, Record<string, ReadingWords>> = {
   lighting: { main_power: { label: 'תאורה ראשית' }, ambient_power: { label: 'הילה אחורית' } },
   aircare: {
     power: { label: 'הפעלה' },
+    filterRemaining: { label: 'יתרת מסנן', unit: '%' },
+    filterDays: { label: 'ימי מסנן שנותרו', unit: ' ימים' },
+    fault: { label: 'קוד תקלה במטהר' },
     pm25: { label: 'חלקיקים באוויר', unit: ' µg/m³' },
     temperature: { label: 'טמפרטורה', unit: '°' },
     humidity: { label: 'לחות', unit: '%' },

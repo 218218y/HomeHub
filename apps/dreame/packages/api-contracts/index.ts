@@ -63,6 +63,8 @@ export type MapData = {
   gridSize?: number;
   shapes: { id: number; d: string }[];
   savedCarpet?: Bounds[];
+  /** Centre coordinates and full diameters in map units. */
+  carpetEllipses?: Bounds[];
   ignoredCarpet?: Bounds[];
   carpet: Bounds[];
   noGo: Bounds[];

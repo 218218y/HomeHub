@@ -139,6 +139,13 @@ func cameraObservations(ctx context.Context, account powerProperties, did, model
 			result["surveillanceEnd"] = end
 		}
 	}
+	if model == "mxiang.camera.moc006" {
+		if found, err := readCameraProperties(ctx, account, did, warningKeys()); err == nil {
+			if window, ok := warningPeriod(found["period"]); ok {
+				result["warningWindow"] = window.Start + "–" + window.End
+			}
+		}
+	}
 	if model == "chuangmi.camera.061a03" {
 		patrol := map[string]cloud.MiotProp{"start": {Siid: 11, Piid: 3}, "end": {Siid: 11, Piid: 4}}
 		if found, err := readCameraProperties(ctx, account, did, patrol); err == nil {

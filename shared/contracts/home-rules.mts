@@ -57,6 +57,10 @@ export const settable: Record<RuleApp, Record<string, Kind>> = {
   lighting: {
     main_power: flag,
     main_brightness: number(1, 100),
+    main_brightness_step: choice(-10, -5, 5, 10),
+    ambient_brightness_step: choice(-10, -5, 5, 10),
+    main_kelvin_step: choice(-10, -5, 5, 10),
+    ambient_kelvin_step: choice(-10, -5, 5, 10),
     main_kelvin: number(2700, 6500),
     ambient_power: flag,
     ambient_brightness: number(1, 100),
@@ -104,7 +108,15 @@ export const settable: Record<RuleApp, Record<string, Kind>> = {
 export const readable: Record<RuleApp, Record<string, Kind>> = {
   climate: { power: flag, room: number(-20, 60), mode: upTo(4) },
   lighting: { main_power: flag, ambient_power: flag },
-  aircare: { power: flag, pm25: number(0, 1000), temperature: number(-30, 60), humidity: number(0, 100) },
+  aircare: {
+    power: flag,
+    filterRemaining: number(0, 100),
+    filterDays: number(0, 1000),
+    fault: number(0, 255),
+    pm25: number(0, 1000),
+    temperature: number(-30, 60),
+    humidity: number(0, 100),
+  },
   switcher: { power: flag, watts: number(0, 10000) },
   camera: {},
   dreame: { phase: choice('cleaning', 'paused', 'returning', 'docked', 'idle', 'error'), battery: number(0, 100) },
@@ -207,6 +219,7 @@ function step(input: unknown): Step {
   const fields = Object.entries(set);
   if (!fields.length || !fields.every(([field, value]) => accepts(settable[of.app][field]!, value))) return invalid();
   // A device that is turned off takes nothing else, and only a switch that is turned on counts minutes.
+  if (of.app === 'lighting' && fields.length > 1 && fields.some(([field]) => field.endsWith('_step'))) return invalid();
   if (set.power === false && fields.length > 1) return invalid();
   if (of.app === 'switcher' && set.power === undefined) return invalid();
   for (const channel of ['main', 'ambient'])

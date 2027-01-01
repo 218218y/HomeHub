@@ -62,7 +62,20 @@ export async function ruleDevices(app: RuleApp, origin: string, signal: AbortSig
   if (app === 'lighting') {
     const view = await askNative(app, origin, '/api/lighting/overview', signal);
     if (!object(view) || !object(view.device) || !object(view.state)) return [];
-    return described(app, view.device.id, view.name, view.online === true, view.state, Object.keys(view.state));
+    const can = Object.keys(view.state);
+    const methods = view.device.commands;
+    if (view.stepProtocol === 1 && Array.isArray(methods) && methods.includes('get_prop')) {
+      for (const channel of ['main', 'ambient'])
+        for (const [field, method] of [
+          ['brightness', 'set_bright'],
+          ['kelvin', 'set_ct_abx'],
+        ] as const) {
+          const key = channel + '_' + field;
+          if (can.includes(key) && methods.includes((channel === 'main' ? '' : 'bg_') + method))
+            can.push(key + '_step');
+        }
+    }
+    return described(app, view.device.id, view.name, view.online === true, view.state, can);
   }
   const view = await askNative(app, origin, app === 'climate' ? '/api/overview' : '/api/devices', signal);
   return rows(object(view) && view.devices).flatMap(row => {
@@ -197,6 +210,15 @@ function requests({ app, device, set }: RuleStep): { path: string; method: strin
       typeof value !== 'boolean' ? value : field === 'quiet' && value ? 2 : Number(value),
     ]);
     return [{ path: `/api/devices/${id}/state`, method: 'PATCH', body: Object.fromEntries(wire) }];
+  }
+  if (app === 'lighting') {
+    const relative = Object.keys(set).find(k => k.endsWith('_step'));
+    if (relative) {
+      const [channel, field] = relative.split('_');
+      return [
+        { path: `/api/lighting/devices/${id}/step`, method: 'POST', body: { channel, field, delta: set[relative] } },
+      ];
+    }
   }
   if (app === 'lighting') return [{ path: `/api/lighting/devices/${id}/state`, method: 'PATCH', body: set }];
   if (app === 'switcher') {

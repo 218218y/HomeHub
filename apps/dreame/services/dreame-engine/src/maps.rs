@@ -599,6 +599,18 @@ pub(crate) fn map_revision(map: &Map) -> String {
 // furniture marker must not invalidate a saved plan or recovery record.
 fn overlay_revision(map: &Map) -> String {
     let mut hash = DefaultHasher::new();
+    for area in &map.carpet_areas {
+        if let CarpetShape::Ellipse {
+            center,
+            size: (w, h),
+        } = &area.shape
+        {
+            "ellipse".hash(&mut hash);
+            [center.x, center.y, *w, *h]
+                .map(f64::to_bits)
+                .hash(&mut hash);
+        }
+    }
     for (layer, lines) in [
         ("thresholds", &map.restrictions.thresholds),
         (

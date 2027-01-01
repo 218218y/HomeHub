@@ -334,6 +334,7 @@ const mapFields = {
   gridSize: optional(checked(number, n => n > 0)),
   shapes: list(shape({ id: integer, d: string })),
   savedCarpet: optional(list(tuple4)),
+  carpetEllipses: optional(list(checked(tuple4, ([, , w, h]) => w > 0 && h > 0))),
   ignoredCarpet: optional(list(tuple4)),
   carpet: list(tuple4),
   noGo: list(tuple4),

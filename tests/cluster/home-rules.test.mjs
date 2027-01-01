@@ -432,3 +432,25 @@ test('a rule of a newer version is left to the computers that know it', async ()
   await pass(5, one);
   assert.deepEqual([one.engine.view(), one.failures], [{ connected: true, rules: [] }, []]);
 });
+
+test('one light step and a filter reading survive validation without mixing absolute targets', () => {
+  const step = { app: 'lighting', device: 'ceilb', name: 'Lamp', set: { main_brightness_step: -5 } };
+  const when = {
+    kind: 'state',
+    app: 'aircare',
+    device: purifier,
+    name: 'Purifier',
+    field: 'filterRemaining',
+    op: 'below',
+    value: 10,
+    minutes: 2,
+  };
+  const input = rule({ when, do: [step] });
+  assert.deepEqual(homeRule(input), input);
+  for (const set of [
+    { main_brightness_step: 0 },
+    { main_brightness_step: 5, main_power: true },
+    { main_kelvin_step: 50 },
+  ])
+    assert.throws(() => homeRule(rule({ do: [{ ...step, set }] })));
+});

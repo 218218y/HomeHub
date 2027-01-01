@@ -111,3 +111,46 @@ func TestSurveillanceBoundsAreQualifiedPerProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestPatrolWindowRequiresInactiveCruiseAndMatchingClock(t *testing.T) {
+	f := &surveillanceFixture{cameraReportFixture: cameraReportFixture{values: map[[2]int]json.RawMessage{
+		{11, 1}: json.RawMessage("true"), {11, 3}: json.RawMessage(`"22:00"`), {11, 4}: json.RawMessage(`"06:00"`),
+	}}}
+	change := &cameraSettingChange{Setting: "patrolWindow", Expected: json.RawMessage(`{"start":"22:00","end":"06:00"}`), Value: json.RawMessage(`{"start":"23:00","end":"06:00"}`)}
+	write := func(model string) error {
+		_, err := writeSurveillance(t.Context(), f, "camera", model, change)
+		return err
+	}
+	const model = "chuangmi.camera.061a03"
+	if write(model) == nil {
+		t.Fatal("active cruise")
+	}
+	f.values[[2]int{11, 1}] = json.RawMessage("false")
+	if write("mxiang.camera.c301") == nil || len(f.writes) != 0 {
+		t.Fatal("invalid model or active write")
+	}
+	if write(model) != nil || write(model) == nil || len(f.writes) != 1 || len(f.writes[0]) != 1 || f.writes[0][0].Siid != 11 || f.writes[0][0].Piid != 3 {
+		t.Fatal("unexpected patrol write")
+	}
+}
+
+func TestWarningWindowInactiveOnly(t *testing.T) {
+	f := &surveillanceFixture{cameraReportFixture: cameraReportFixture{values: map[[2]int]json.RawMessage{
+		{18, 2}: json.RawMessage(`"00:00:00-23:59:59"`), {2, 15}: json.RawMessage("true"),
+	}}}
+	change := &cameraSettingChange{Setting: "warningWindow", Expected: json.RawMessage(`{"start":"00:00","end":"23:59:59"}`), Value: json.RawMessage(`{"start":"22:00","end":"06:00"}`)}
+	run := func() error {
+		_, err := writeSurveillance(context.Background(), f, "did", "mxiang.camera.moc006", change)
+		return err
+	}
+	if run() == nil || len(f.writes) != 0 {
+		t.Fatal("active warning")
+	}
+	f.values[[2]int{2, 15}] = json.RawMessage("false")
+	if run() != nil || len(f.writes) != 1 || len(f.writes[0]) != 1 || f.writes[0][0].Value != "22:00:00-06:00:00" {
+		t.Fatal(f.writes)
+	}
+	if run() == nil || len(f.writes) != 1 {
+		t.Fatal("stale window")
+	}
+}

@@ -2,9 +2,14 @@ import { useState } from 'react';
 import { Icon } from '../../../shared/ui/react/Icon.tsx';
 import { clockWithSeconds, isWholeDay, type SurveillanceWindow } from '../device-observations.mts';
 
-export type WindowChange = { setting: 'surveillanceWindow'; expected: SurveillanceWindow; value: SurveillanceWindow };
+export type WindowChange = {
+  setting: 'surveillanceWindow' | 'patrolWindow' | 'warningWindow';
+  expected: SurveillanceWindow;
+  value: SurveillanceWindow;
+};
 type Draft = SurveillanceWindow & { wholeDay: boolean };
 type Props = {
+  setting?: WindowChange['setting'];
   window: SurveillanceWindow;
   writable: boolean;
   disabled: boolean;
@@ -23,14 +28,17 @@ function changed(window: SurveillanceWindow, draft: Draft): SurveillanceWindow {
   };
 }
 
-export function SurveillanceHours({ window, writable, disabled, save }: Props) {
+export function SurveillanceHours({ window, writable, disabled, save, setting = 'surveillanceWindow' }: Props) {
+  const patrol = setting === 'patrolWindow';
+  const warning = setting === 'warningWindow';
+  const title = warning ? 'שעות אזהרה' : patrol ? 'שעות סיור' : 'שעות ניטור ביתי';
   const [draft, setDraft] = useState<Draft>();
   return (
-    <section className="camera-observation camera-surveillance" aria-label="שעות ניטור ביתי">
+    <section className="camera-observation camera-surveillance" aria-label={title}>
       <div className="camera-surveillance-summary">
         <h3>
           <Icon name="calendar" />
-          שעות ניטור ביתי
+          {title}
         </h3>
         {isWholeDay(window) ? (
           <strong>כל היממה</strong>
@@ -39,7 +47,15 @@ export function SurveillanceHours({ window, writable, disabled, save }: Props) {
             {minutes(window.start)}–{minutes(window.end)}
           </strong>
         )}
-        {!writable && <small>קריאה בלבד במצלמה זו</small>}
+        {!writable && (
+          <small>
+            {warning
+              ? 'לעריכה יש לכבות את האזהרה האוטומטית ולרענן'
+              : patrol
+                ? 'לעריכה יש לכבות את הסיור ולרענן'
+                : 'קריאה בלבד במצלמה זו'}
+          </small>
+        )}
       </div>
       {writable &&
         (draft ? (
@@ -49,7 +65,7 @@ export function SurveillanceHours({ window, writable, disabled, save }: Props) {
             edit={setDraft}
             disabled={disabled}
             save={async value => {
-              if (await save({ setting: 'surveillanceWindow', expected: window, value })) setDraft(undefined);
+              if (await save({ setting, expected: window, value })) setDraft(undefined);
             }}
           />
         ) : (
@@ -61,7 +77,7 @@ export function SurveillanceHours({ window, writable, disabled, save }: Props) {
               setDraft({ start: minutes(window.start), end: minutes(window.end), wholeDay: isWholeDay(window) })
             }
           >
-            עריכת שעות ניטור
+            {warning ? 'עריכת שעות אזהרה' : patrol ? 'עריכת שעות סיור' : 'עריכת שעות ניטור'}
           </button>
         ))}
     </section>
@@ -138,7 +154,7 @@ function Editor({
               : same
                 ? 'בחרו שעות התחלה וסיום שונות.'
                 : start > end
-                  ? 'חלון הניטור נמשך עד היום הבא.'
+                  ? 'טווח השעות נמשך עד היום הבא.'
                   : 'השעות נשמרות לפי שעון המצלמה.'}
           </small>
         </>

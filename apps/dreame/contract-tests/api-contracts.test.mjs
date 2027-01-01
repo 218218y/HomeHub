@@ -445,6 +445,7 @@ test('live map responses require a device and revision while historical geometry
 test('optional map layers carry their own revision and reject malformed coordinates', () => {
   const overlays = {
     overlayRevision: 'draw-v2',
+    carpetEllipses: [[-100, 200, 1200, 900]],
     thresholds: [[1, 2, 3, 4]],
     impassableThresholds: [[5, 6, 7, 8]],
     furnitureItems: [{ kind: 1, center: [12, 15], width: 2000, height: 1000, angle: 270 }],
@@ -459,6 +460,7 @@ test('optional map layers carry their own revision and reject malformed coordina
     },
     { ...map, ramps: [{ bounds: [4, 2, 1, 5], angle: 90 }] },
     { ...map, thresholds: [[0, 0, Infinity, 1]] },
+    { ...map, carpetEllipses: [[1, 2, 0, 900]] },
   ]);
 });
 test('lifetime totals distinguish an unreported counter from zero', () => {

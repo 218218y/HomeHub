@@ -865,7 +865,7 @@ async function exerciseSwitcher(page, clients, actions) {
   assert.ok(await chart.isVisible());
   await energy.getByText('2.75 קוט״ש', { exact: true }).waitFor();
   assert.ok(Math.abs((await energy.boundingBox()).height - beforeHeight) < 2);
-  await energy.locator('summary').click();
+  await energy.getByText('פירוט לפי ימים', { exact: true }).click();
   assert.equal(await energy.locator('tbody tr').count(), 7);
   assert.equal(await energy.getByText('אין נתונים', { exact: true }).count(), 6);
   await energy.getByRole('button', { name: '24 שעות' }).click();
@@ -882,6 +882,14 @@ async function exerciseSwitcher(page, clients, actions) {
   await energy.getByLabel('תעריף לקוט״ש בשקלים').fill('1.5');
   await energy.locator('output').filter({ hasText: '1.88' }).waitFor();
   await energy.getByRole('button', { name: 'חזרה לתעריף הביתי' }).click();
+  await energy.getByText('יעד צריכה חודשי', { exact: true }).click();
+  const budget = energy.getByLabel('יעד בקוט״ש לשקע הזה');
+  await budget.fill('1');
+  await energy.getByText(/הגעתם ליעד/).waitFor();
+  await budget.fill('2');
+  assert.equal(await energy.getByRole('progressbar').getAttribute('max'), '2');
+  assert.equal(await energy.locator('tbody tr').count(), 2);
+  await budget.fill('');
   await button('סגירה').click();
   assert.equal(actions.length, beforeReport);
   await button('הפעלה ל־15 דק׳').click();
@@ -1010,10 +1018,12 @@ test(
               const period = url.searchParams.get('period');
               const interval = period === 'day' ? 3600 : 86400;
               const until = 1800000000;
-              const count = week ? 7 : period === 'month' ? 30 : period === 'custom' ? 2 : 24;
+              const budgetRange = period === 'custom' && url.searchParams.get('start') === '2026-12-01';
+              const count = budgetRange ? 31 : week ? 7 : period === 'month' ? 30 : period === 'custom' ? 2 : 24;
               if (
                 period === 'custom' &&
-                (url.searchParams.get('start') !== '2026-12-30' || url.searchParams.get('end') !== '2026-12-31')
+                ((!budgetRange && url.searchParams.get('start') !== '2026-12-30') ||
+                  url.searchParams.get('end') !== '2026-12-31')
               )
                 return json({}, 422);
               return json({

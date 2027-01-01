@@ -31,6 +31,7 @@ export function Settings(props: Props) {
       <HomeShortcutSettings devices={data?.device ? [{ id: data.device.id, name: data.name }] : []} />
       <div className="settings-grid">
         <LampSettings {...props} />
+        <LightSteps {...props} />
         <Section title="טיימר בהתקן וברירת מחדל">
           {data?.device && (
             <NativeTimer
@@ -219,6 +220,59 @@ function Flows({ commands, id, viewOnly, operation, liveUnavailable }: Props & {
           <button onClick={() => send(c, 'stop')}>עצירת רצף</button>
         </fieldset>
       ))}
+    </Section>
+  );
+}
+
+function LightSteps({ data, operation, viewOnly, liveUnavailable }: Props) {
+  const [size, setSize] = useState(5);
+  if (!data?.device) return null;
+  const { device, state } = data;
+  const groups = (['main', 'ambient'] as const).map(channel => {
+    const prefix = channel === 'main' ? '' : 'bg_';
+    const actions = (['brightness', 'kelvin'] as const).filter(field =>
+      device.commands.includes(prefix + (field === 'brightness' ? 'set_bright' : 'set_ct_abx')),
+    );
+    if (!actions.length) return null;
+    const on = channel === 'main' ? state.main_power && !state.main_night : state.ambient_power;
+    return (
+      <fieldset key={channel} className="flow-channel" disabled={viewOnly || operation.busy || liveUnavailable || !on}>
+        <legend>
+          {channel === 'main' ? 'תאורה ראשית' : 'הילה'}
+          {!on ? ' · לא פעיל' : ''}
+        </legend>
+        {actions.flatMap(field =>
+          [-size, size].map(delta => (
+            <button
+              key={field + delta}
+              disabled={channel === 'ambient' && field === 'kelvin' && state.ambient_mode !== 2}
+              onClick={() =>
+                void operation.perform(
+                  () => api('/devices/' + device.id + '/step', result, 'POST', { channel, field, delta }),
+                  r =>
+                    r.status === 'verified' ? 'השינוי אומת במנורה' : 'השינוי לא אומת. בדקו את התאורה לפני ניסיון נוסף',
+                  r => r.status !== 'verified',
+                )
+              }
+            >
+              {field === 'brightness' ? (delta > 0 ? 'בהיר יותר' : 'עמום יותר') : delta > 0 ? 'קר יותר' : 'חם יותר'}
+            </button>
+          )),
+        )}
+      </fieldset>
+    );
+  });
+  return (
+    <Section title="שינוי מדורג">
+      <label>
+        גודל הצעד
+        <select value={size} onChange={e => setSize(Number(e.target.value))}>
+          <option value={5}>5% · 190K</option>
+          <option value={10}>10% · 380K</option>
+        </select>
+      </label>
+      {groups}
+      <p>השינוי מתייחס לעוצמה או לגוון הנוכחיים בערוץ דולק. שינוי גוון בהילה זמין באור לבן.</p>
     </Section>
   );
 }
